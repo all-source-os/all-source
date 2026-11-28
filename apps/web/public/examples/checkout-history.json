@@ -1,0 +1,14 @@
+[
+  {
+    "event_id": "0afad8f8-f111-4f80-a8d4-ae1fa70be863",
+    "workspace": "review-engineering",
+    "title": "Released 2.4",
+    "source_recorded_at": "2026-11-26T23:05:48.746688Z"
+  },
+  {
+    "event_id": "fb030c1d-b48a-4e92-bbb9-0dbb5ec6cb94",
+    "workspace": "review-engineering",
+    "title": "Rolled back from 2.4 to 2.3",
+    "source_recorded_at": "2026-11-26T23:05:48.751607Z"
+  }
+]
