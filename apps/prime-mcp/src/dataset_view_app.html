@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prime dataset view</title>
+  <style>/* DATASET_STYLE */</style>
+</head>
+<body>
+  <main aria-live="polite"><p>Loading Prime view…</p></main>
+  <script>
+    const send = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+    const reportSize = () => send({
+      method: "ui/notifications/size-changed",
+      params: { height: document.body.scrollHeight },
+    });
+
+    window.addEventListener("message", ({ source, data }) => {
+      if (source !== parent || data?.jsonrpc !== "2.0") return;
+      if (data.id === 1 && data.result) {
+        send({ method: "ui/notifications/initialized" });
+        reportSize();
+      }
+      if (data.method !== "ui/notifications/tool-result") return;
+
+      const result = data.params;
+      const target = document.querySelector("main");
+      const html = result?.content?.find((item) => item.type === "resource" &&
+        item.resource?.uri === "prime://rendered-view/dataset.html")?.resource.text;
+      if (typeof html === "string") {
+        const template = document.createElement("template");
+        template.innerHTML = html;
+        const view = template.content.querySelector("main");
+        if (view) target.replaceWith(view);
+      } else {
+        target.textContent = result?.content?.find((item) => item.type === "text")?.text ??
+          "Prime returned no HTML view. Run the view again.";
+      }
+      reportSize();
+    });
+
+    send({
+      id: 1,
+      method: "ui/initialize",
+      params: {
+        appInfo: { name: "Prime dataset view", version: "1.0.0" },
+        appCapabilities: {},
+        protocolVersion: "2026-01-26",
+      },
+    });
+  </script>
+</body>
+</html>

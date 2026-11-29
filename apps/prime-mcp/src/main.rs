@@ -20,6 +20,7 @@ use tracing_subscriber::EnvFilter;
 mod analytics;
 mod contract;
 mod core_writer;
+mod dataset_view;
 mod dispatch;
 mod doc_extract;
 mod email_ingester;

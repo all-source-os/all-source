@@ -140,6 +140,7 @@ pub(crate) const REMOTE_WRITE_TOOLS: &[&str] = &["inbox_draft"];
 pub(crate) const READ_TOOLS: &[&str] = &[
     "prime_neighbors",
     "prime_search",
+    crate::dataset_view::TOOL,
     "prime_shortest_path",
     "prime_history",
     "prime_stats",
@@ -194,6 +195,7 @@ pub fn tool_definitions() -> Value {
     Value::Array(
         tools
             .into_iter()
+            .chain([crate::dataset_view::definition()])
             .map(|tool| match tool["name"].as_str() {
                 Some("prime_add_node" | "prime_update_node") => {
                     crate::contract::with_assertion_schema(tool, "source")
@@ -208,7 +210,7 @@ pub fn tool_definitions() -> Value {
                 let read_only = tool["name"]
                     .as_str()
                     .is_some_and(|name| READ_TOOLS.contains(&name));
-                tool["annotations"] = json!({ "readOnlyHint": read_only });
+                tool["annotations"]["readOnlyHint"] = json!(read_only);
                 tool
             })
             .collect(),
@@ -621,6 +623,10 @@ pub async fn call_tool(prime: &Prime, recall: &RecallEngine, name: &str, args: &
         "prime_set_enforcement" => call_set_enforcement(prime, args).await,
         "prime_neighbors" => call_neighbors(prime, args).await,
         "prime_search" => call_search(prime, args),
+        crate::dataset_view::TOOL => match crate::dataset_view::View::parse(args) {
+            Ok(view) => view.render(prime.nodes_by_type(view.node_type())),
+            Err(error) => error,
+        },
         "prime_shortest_path" => call_shortest_path(prime, args),
         "prime_forget" => call_forget(prime, args).await,
         "prime_history" => call_history(prime, args).await,

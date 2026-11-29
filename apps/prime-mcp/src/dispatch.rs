@@ -132,6 +132,10 @@ pub async fn handle_request(
                 .unwrap_or("");
 
             match uri {
+                crate::dataset_view::APP_URI => Some(Response::success(
+                    req.id.clone(),
+                    crate::dataset_view::app_resource(),
+                )),
                 "prime://cookbook" => Some(Response::success(
                     req.id.clone(),
                     serde_json::json!({

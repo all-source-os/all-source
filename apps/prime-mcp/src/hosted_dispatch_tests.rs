@@ -80,6 +80,76 @@ async fn add_node_then_search_round_trips_with_tenant() {
 }
 
 #[tokio::test]
+async fn render_view_returns_complete_escaped_html_for_the_authenticated_tenant() {
+    let server = MockServer::start().await;
+    mount_empty_core(&server).await;
+    let hosted = HostedPrime::connect(server.uri(), None, 8, Duration::from_mins(1));
+    for (tenant, name, company) in [
+        ("tenant-a", "Alice <script>", "WolvenTech"),
+        ("tenant-a", "Bob", "Other"),
+        ("tenant-b", "Carol", "WolvenTech"),
+    ] {
+        let add = req(
+            1,
+            "tools/call",
+            json!({
+                "name": "prime_add_node",
+                "arguments": {"type": "contact", "properties": {"name": name, "company": company}}
+            }),
+        );
+        let result = handle_request_hosted(&hosted, tenant, None, &add)
+            .await
+            .unwrap();
+        assert_ne!(
+            serde_json::to_value(result).unwrap()["result"]["isError"],
+            true
+        );
+    }
+    let render = req(
+        2,
+        "tools/call",
+        json!({
+            "name": "prime_render_view",
+            "arguments": {
+                "node_type": "contact",
+                "title": "WolvenTech leads",
+                "columns": [{"path": "/name", "label": "Recruiter"}],
+                "where": [{"path": "/company", "op": "equals", "values": ["wolventech"]}]
+            }
+        }),
+    );
+    let result = handle_request_hosted(&hosted, "tenant-a", None, &render)
+        .await
+        .unwrap();
+    let result = &serde_json::to_value(result).unwrap()["result"];
+    assert_eq!(result["structuredContent"]["row_count"], 1);
+    let resource = &result["content"][1]["resource"];
+    assert_eq!(resource["mimeType"], "text/html");
+    let html = resource["text"].as_str().unwrap();
+    assert!(html.starts_with("<!doctype html>") && html.ends_with("</html>"));
+    assert!(html.contains("Alice &lt;script&gt;"));
+    for excluded in ["<script>", "Bob", "Carol"] {
+        assert!(!html.contains(excluded), "{excluded} leaked into dataset");
+    }
+    let app = req(
+        3,
+        "resources/read",
+        json!({"uri": crate::dataset_view::APP_URI}),
+    );
+    let result = handle_request_hosted(&hosted, "tenant-a", None, &app)
+        .await
+        .unwrap();
+    let result = &serde_json::to_value(result).unwrap()["result"]["contents"][0];
+    assert_eq!(result["mimeType"], "text/html;profile=mcp-app");
+    assert!(
+        result["text"]
+            .as_str()
+            .unwrap()
+            .contains("ui/notifications/tool-result")
+    );
+}
+
+#[tokio::test]
 async fn an_unadvertised_tool_is_refused_without_crashing() {
     let server = MockServer::start().await;
     let hosted = HostedPrime::connect(server.uri(), None, 8, Duration::from_mins(1));
