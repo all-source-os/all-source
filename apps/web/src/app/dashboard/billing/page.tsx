@@ -42,7 +42,7 @@ const paidTierIds = siteConfig.pricing
   .map((plan) => plan.tier);
 
 async function loadBillingCatalog(): Promise<Catalog | null> {
-  const response = await fetch("/api/billing/catalog");
+  const response = await fetch("/api/billing/catalog?subscriber=1");
   if (!response.ok) return null;
   const catalog = (await response.json()) as Catalog;
   return catalog?.tiers?.length ? catalog : null;
@@ -77,7 +77,7 @@ export default function BillingPage() {
     }
   }, []);
   // Live LemonSqueezy prices (source of truth) fetched via the catalog proxy.
-  const { data: catalog = null } = useSWR("/api/billing/catalog", loadBillingCatalog, {
+  const { data: catalog = null } = useSWR("/api/billing/catalog?subscriber=1", loadBillingCatalog, {
     dedupingInterval: 2_000,
     refreshInterval: (latest) => (latest?.tiers?.length ? 300_000 : 5_000),
     revalidateOnFocus: false,
@@ -140,6 +140,10 @@ export default function BillingPage() {
       window.open("mailto:sales@wolventech.com?subject=Enterprise%20Plan%20Inquiry", "_blank");
       return;
     }
+    if (!catalog?.currency || !catalog.tiers.some((tier) => tier.tier === planTier && tier[billingPeriod])) {
+      setPlanError("Current price is unavailable. Refresh pricing before choosing a plan.");
+      return;
+    }
     setUpgradingTier(planTier);
     setPlanError(null);
 
@@ -168,6 +172,7 @@ export default function BillingPage() {
         tenantId: tenant?.id,
         email: user?.email,
         redirectUrl: `${window.location.origin}/dashboard/billing?checkout=success`,
+        currency: catalog.currency,
       });
       if (response.data?.checkout_url) {
         window.location.href = response.data.checkout_url;

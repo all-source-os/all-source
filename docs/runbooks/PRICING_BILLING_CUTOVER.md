@@ -1,5 +1,13 @@
 # Pricing & Billing Cutover Runbook (011)
 
+## Regional pricing
+
+Lemon Squeezy no longer accepts new stores and will stop processing transactions on 31 March 2027. Do not deploy the proposed three-store regional integration. Follow the [Stripe migration runbook](STRIPE_BILLING_MIGRATION.md) for the replacement.
+
+The pricing page resolves Fly's `Fly-Client-IP` against a local country database: GB selects GBP, EU members select EUR, and all other or unknown locations select USD. Visitor addresses are not sent to a geolocation service. Existing subscribers see and change plans within their original store. Currency-specific catalogs are cached independently.
+
+The web image downloads the country database during its build. Refresh the image's build cache regularly so new IP allocations are included. If the database cannot load, pricing is unavailable for visitors with a known IP rather than showing a potentially incorrect currency.
+
 Cutover from the legacy 4-tier model (`free` / `pro` / `growth` / `enterprise`,
 LemonSqueezy) to the 5-tier 011 model from
 [`docs/proposals/PRICING_EXPOSURE_PLAN.md`](../proposals/PRICING_EXPOSURE_PLAN.md) §2:

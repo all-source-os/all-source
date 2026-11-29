@@ -41,15 +41,19 @@ function controlPlaneUrl(): string {
  * No second cache here; the control plane refreshes every five minutes and
  * retains a provider-confirmed last-known-good snapshot for at most 14 days.
  */
-export async function fetchCatalog(): Promise<Catalog | null> {
+export async function fetchCatalog(currency?: string, provider?: string): Promise<Catalog | null> {
   try {
-    const res = await fetch(`${controlPlaneUrl()}/api/v1/billing/catalog`, {
+    const params = new URLSearchParams();
+    if (currency) params.set("currency", currency);
+    if (provider) params.set("provider", provider);
+    const query = params.size ? `?${params.toString()}` : "";
+    const res = await fetch(`${controlPlaneUrl()}/api/v1/billing/catalog${query}`, {
       cache: "no-store",
       signal: AbortSignal.timeout(CATALOG_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     const catalog = (await res.json()) as Catalog;
-    return catalog?.tiers?.length ? catalog : null;
+    return catalog?.tiers?.length && (!currency || catalog.currency === currency) ? catalog : null;
   } catch {
     return null;
   }

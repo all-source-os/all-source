@@ -107,6 +107,7 @@ func (h *AdminBillingHandler) ListInvoices(c *gin.Context) {
 	adminUserID := h.extractAdminUserID(c)
 
 	req := dto.AdminInvoiceListRequest{
+		Currency: c.Query("currency"),
 		TenantID: tenantID,
 		Status:   status,
 		Page:     page,

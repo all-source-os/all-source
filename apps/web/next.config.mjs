@@ -2,6 +2,7 @@
 const nextConfig = {
   // All production frontends run as Fly.io containers.
   output: "standalone",
+  serverExternalPackages: ["ip-location-api"],
   // Transpile monorepo packages and icon libraries for proper SSR bundling
   transpilePackages: ["@allsource/ui", "react-icons"],
   images: {

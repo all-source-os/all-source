@@ -299,16 +299,18 @@ export class ApiClient {
   async createCheckout(
     tier: string,
     billingPeriod: "monthly" | "annual" = "monthly",
-    options?: { tenantId?: string; email?: string; redirectUrl?: string }
+    options?: { tenantId?: string; email?: string; redirectUrl?: string; currency?: string }
   ): Promise<ApiResponse<CheckoutResponse>> {
     return this.request<CheckoutResponse>("/api/billing/checkout", {
       method: "POST",
+      headers: { "idempotency-key": crypto.randomUUID() },
       body: JSON.stringify({
         tenant_id: options?.tenantId,
         tier,
         billing_period: billingPeriod,
         email: options?.email,
         redirect_url: options?.redirectUrl,
+        currency: options?.currency,
       }),
     });
   }
