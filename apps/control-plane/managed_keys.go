@@ -353,6 +353,7 @@ func managedScope(c *gin.Context) string {
 			Method string `json:"method"`
 			Params struct {
 				Name string `json:"name"`
+				URI  string `json:"uri"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(body, &rpc) != nil {
@@ -361,11 +362,15 @@ func managedScope(c *gin.Context) string {
 		switch rpc.Method {
 		case "initialize", "tools/list", "notifications/initialized":
 			return "protocol"
+		case "resources/read":
+			if rpc.Params.URI == "ui://prime/dataset.html" {
+				return managedScopeRead
+			}
 		case "tools/call":
 			switch rpc.Params.Name {
 			case "prime_add_node", "prime_add_edge", "prime_embed", "prime_forget", "prime_consolidate", "prime_load":
 				return managedScopeWrite
-			case "prime_stats", "prime_index", "prime_context", "prime_recall", "prime_search", "prime_neighbors", "prime_history", "prime_get_node", "prime_path", "prime_export":
+			case "prime_stats", "prime_index", "prime_context", "prime_recall", "prime_search", "prime_render_view", "prime_neighbors", "prime_history", "prime_get_node", "prime_path", "prime_export":
 				return managedScopeRead
 			}
 		}

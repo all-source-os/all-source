@@ -28,6 +28,7 @@ pub const HOSTED_TOOLS: &[&str] = &[
     "prime_update_node",
     "prime_neighbors",
     "prime_search",
+    crate::dataset_view::TOOL,
     "prime_shortest_path",
     "prime_forget",
     "prime_history",
@@ -101,6 +102,10 @@ pub async fn handle_request_hosted(
             Some(Response::success(req.id.clone(), json!({ "tools": defs })))
         }
 
+        "resources/read" if crate::dataset_view::is_app_request(req.params.as_ref()) => Some(
+            Response::success(req.id.clone(), crate::dataset_view::app_resource()),
+        ),
+
         "tools/call" => {
             let params = req.params.as_ref();
             let tool_name = params
@@ -142,6 +147,15 @@ async fn call_tool_hosted(
         "prime_update_node" => call_update_node(hosted, tenant, principal, args).await,
         "prime_neighbors" => call_neighbors(hosted, tenant, args).await,
         "prime_search" => call_search(hosted, tenant, args).await,
+        crate::dataset_view::TOOL => match crate::dataset_view::View::parse(args) {
+            Ok(view) => match hosted.search(tenant, view.node_type()).await {
+                Ok(nodes) => view.render(nodes),
+                Err(_) => tool_error(
+                    "Prime could not load this tenant's dataset. Check the connection and run the view again.",
+                ),
+            },
+            Err(error) => error,
+        },
         "prime_shortest_path" => call_shortest_path(hosted, tenant, args).await,
         "prime_stats" => call_stats(hosted, tenant).await,
         "prime_recall" => call_recall(hosted, tenant, args).await,
