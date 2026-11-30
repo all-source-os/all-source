@@ -73,7 +73,7 @@ type SubscriptionMetadata struct {
 	Status             string     `json:"status,omitempty"`               // active, past_due, canceled, trialing, expired
 	Tier               string     `json:"tier"`
 	BillingPeriod      string     `json:"billing_period,omitempty"`   // "monthly" or "annual" — set by 011 checkout
-	PaymentProvider    string     `json:"payment_provider,omitempty"` // "lemonsqueezy" (or "comp" for vouchers)
+	PaymentProvider    string     `json:"payment_provider,omitempty"` // "lemonsqueezy", "stripe", or "comp"
 	TrialEndsAt        *time.Time `json:"trial_ends_at,omitempty"`
 	SubscriptionEndsAt *time.Time `json:"subscription_ends_at,omitempty"`
 	// GrandfatherUntil, when set, marks a tenant whose access is preserved past
@@ -209,7 +209,7 @@ func HighestActiveTier(subs map[string]SubscriptionRef) (tier, subscriptionID st
 		if !SubscriptionIsActive(s.Status) {
 			continue
 		}
-		if r := tierRank(s.Tier); r > bestRank {
+		if r := tierRank(s.Tier); r > bestRank || (r == bestRank && (bestID == "" || id < bestID)) {
 			bestRank, bestTier, bestID = r, s.Tier, id
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/allsource/control-plane/internal/domain/entities"
 	"github.com/allsource/control-plane/internal/domain/repositories"
@@ -14,6 +15,11 @@ import (
 // Payment provider constants.
 const (
 	providerLemonSqueezy = "lemonsqueezy"
+	providerStripe       = "stripe"
+	yearlyPeriodAlias    = "yearly"
+	intervalMonth        = "month"
+	intervalYear         = "year"
+	stripeStatusActive   = "active"
 
 	// monthlyBillingPeriod and annualBillingPeriod are the two canonical billing
 	// period values — the suffix of a LEMON_SQUEEZY_VARIANT_MAP key
@@ -36,6 +42,7 @@ type CheckoutRequest struct {
 	Email         string `json:"email,omitempty"`
 	Name          string `json:"name,omitempty"`
 	RedirectURL   string `json:"redirect_url,omitempty"`
+	Currency      string `json:"currency,omitempty"`
 }
 
 // CheckoutResult is the output of creating a billing checkout.
@@ -94,6 +101,13 @@ type CreateCheckoutUseCase struct {
 	tenantRepo repositories.TenantRepository
 	lsClient   clients.LemonSqueezyClient
 	auditRepo  repositories.AuditRepository
+	regional   clients.RegionalStores
+}
+
+// WithRegionalStores selects the store matching the requested currency.
+func (uc *CreateCheckoutUseCase) WithRegionalStores(stores clients.RegionalStores) *CreateCheckoutUseCase {
+	uc.regional = stores
+	return uc
 }
 
 // NewCreateCheckoutUseCase creates a new CreateCheckoutUseCase.
@@ -114,9 +128,85 @@ func NewCreateCheckoutUseCase(
 // (prorated, works across products) and optimistically applies the new tier;
 // the subscription_updated webhook later confirms.
 type ChangePlanUseCase struct {
-	tenantRepo  repositories.TenantRepository
-	lsClient    clients.LemonSqueezyClient
-	updateSubUC *UpdateSubscriptionMetadataUseCase
+	tenantRepo   repositories.TenantRepository
+	lsClient     clients.LemonSqueezyClient
+	updateSubUC  *UpdateSubscriptionMetadataUseCase
+	regional     clients.RegionalStores
+	stripe       StripeSubscriptionReader
+	stripePrices clients.VariantMap
+}
+
+// StripePlanManager verifies currency before changing a subscription.
+type StripePlanManager interface {
+	StripeSubscriptionReader
+	Price(context.Context, string, string, string) (int64, error)
+	ChangeSubscriptionPrice(context.Context, string, string, string) error
+}
+
+// WithStripe retains provider-specific handling for migrated subscriptions.
+func (uc *ChangePlanUseCase) WithStripe(reader StripeSubscriptionReader, prices clients.VariantMap) *ChangePlanUseCase {
+	uc.stripe = reader
+	uc.stripePrices = prices
+	return uc
+}
+
+// WithRegionalStores resolves existing subscriptions to their original store.
+func (uc *ChangePlanUseCase) WithRegionalStores(stores clients.RegionalStores) *ChangePlanUseCase {
+	uc.regional = stores
+	return uc
+}
+
+// SubscriptionProvider returns an empty provider for tenants without an active subscription.
+func (uc *ChangePlanUseCase) SubscriptionProvider(tenantID string) (string, error) {
+	tenant, err := uc.tenantRepo.FindByID(tenantID)
+	if err != nil {
+		return "", err
+	}
+	sub := extractSubscription(tenant.Metadata)
+	if !entities.SubscriptionIsActive(sub.Status) || sub.SubscriptionID == "" {
+		return "", nil
+	}
+	if sub.PaymentProvider == "" {
+		return providerLemonSqueezy, nil
+	}
+	return sub.PaymentProvider, nil
+}
+
+// SubscriptionCurrency follows the existing subscription rather than the visitor's location.
+func (uc *ChangePlanUseCase) SubscriptionCurrency(ctx context.Context, tenantID string) (string, error) {
+	tenant, err := uc.tenantRepo.FindByID(tenantID)
+	if err != nil {
+		return "", err
+	}
+	sub := extractSubscription(tenant.Metadata)
+	if !entities.SubscriptionIsActive(sub.Status) || sub.SubscriptionID == "" {
+		return "", nil
+	}
+	if sub.PaymentProvider == providerStripe {
+		if uc.stripe == nil {
+			return "", fmt.Errorf("stripe subscription unavailable")
+		}
+		current, err := uc.stripe.Subscription(ctx, sub.SubscriptionID)
+		if err != nil || current == nil {
+			return "", fmt.Errorf("stripe subscription unavailable")
+		}
+		currency := strings.ToUpper(current.Currency)
+		if currency != currencyGBP && currency != currencyEUR && currency != currencyUSD {
+			return "", fmt.Errorf("stripe currency unavailable")
+		}
+		return currency, nil
+	}
+	if uc.regional == nil {
+		return uc.lsClient.GetStoreCurrency(ctx)
+	}
+	current, err := uc.lsClient.GetSubscription(ctx, sub.SubscriptionID)
+	if err != nil {
+		return "", err
+	}
+	if current == nil {
+		return "", fmt.Errorf("subscription unavailable")
+	}
+	return uc.regional.CurrencyForSubscription(current)
 }
 
 // NewChangePlanUseCase constructs the change-plan use case.
@@ -143,9 +233,6 @@ type ChangePlanResult struct {
 
 // Execute swaps the tenant's active subscription to the requested tier+period.
 func (uc *ChangePlanUseCase) Execute(ctx context.Context, req ChangePlanRequest) (*ChangePlanResult, error) {
-	if uc.lsClient == nil {
-		return nil, fmt.Errorf("lemonsqueezy payment provider is not configured")
-	}
 	tenant, err := uc.tenantRepo.FindByID(req.TenantID)
 	if err != nil {
 		return nil, err
@@ -154,9 +241,33 @@ func (uc *ChangePlanUseCase) Execute(ctx context.Context, req ChangePlanRequest)
 	if !entities.SubscriptionIsActive(sub.Status) || sub.SubscriptionID == "" {
 		return nil, fmt.Errorf("no active subscription to change — start one via checkout")
 	}
+	if sub.PaymentProvider == providerStripe {
+		return uc.changeStripePlan(ctx, req, sub)
+	}
+	if uc.lsClient == nil {
+		return nil, fmt.Errorf("lemonsqueezy payment provider is not configured")
+	}
 
 	canonical := entities.MapRetiredTier(req.Tier)
-	variantStr, err := uc.lsClient.LookupVariantID(canonical, req.BillingPeriod)
+	store := uc.lsClient
+	if len(uc.regional) > 1 {
+		current, fetchErr := uc.lsClient.GetSubscription(ctx, sub.SubscriptionID)
+		if fetchErr != nil {
+			return nil, fmt.Errorf("read subscription for plan change: %w", fetchErr)
+		}
+		if current == nil {
+			return nil, fmt.Errorf("subscription unavailable for plan change")
+		}
+		var currency string
+		currency, err = uc.regional.CurrencyForSubscription(current)
+		if err == nil {
+			store, err = uc.regional.ForCurrency(currency)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	variantStr, err := store.LookupVariantID(canonical, req.BillingPeriod)
 	if err != nil {
 		return nil, fmt.Errorf("resolve variant for tier %q period %q: %w", req.Tier, req.BillingPeriod, err)
 	}
@@ -175,13 +286,13 @@ func (uc *ChangePlanUseCase) Execute(ctx context.Context, req ChangePlanRequest)
 	switch period {
 	case "", monthlyBillingPeriod:
 		period = monthlyBillingPeriod
-	case "yearly", annualBillingPeriod:
+	case yearlyPeriodAlias, annualBillingPeriod:
 		period = annualBillingPeriod
 	}
 	// Atomic per-tenant upsert + bubble-up (race-safe; see UpsertSubscription).
 	effective, _, err := uc.updateSubUC.UpsertSubscription(req.TenantID, sub.SubscriptionID, entities.SubscriptionRef{
 		Tier:            canonical,
-		Status:          "active",
+		Status:          stripeStatusActive,
 		CustomerID:      strconv.Itoa(lsSub.CustomerID),
 		BillingPeriod:   period,
 		PaymentProvider: providerLemonSqueezy,
@@ -193,7 +304,43 @@ func (uc *ChangePlanUseCase) Execute(ctx context.Context, req ChangePlanRequest)
 	return &ChangePlanResult{Tier: effective, SubscriptionID: sub.SubscriptionID}, nil
 }
 
-// Execute creates a checkout URL for the given tenant and tier.
+func (uc *ChangePlanUseCase) changeStripePlan(ctx context.Context, req ChangePlanRequest, sub entities.SubscriptionMetadata) (*ChangePlanResult, error) {
+	manager, ok := uc.stripe.(StripePlanManager)
+	if !ok {
+		return nil, fmt.Errorf("stripe plan changes unavailable")
+	}
+	current, err := manager.Subscription(ctx, sub.SubscriptionID)
+	if err != nil || current == nil || current.Metadata["tenant_id"] != req.TenantID || len(current.Items.Data) != 1 {
+		return nil, fmt.Errorf("stripe subscription unavailable")
+	}
+	period := req.BillingPeriod
+	if period == "" {
+		period = monthlyBillingPeriod
+	}
+	if period == yearlyPeriodAlias {
+		period = annualBillingPeriod
+	}
+	interval := intervalMonth
+	if period == annualBillingPeriod {
+		interval = intervalYear
+	} else if period != monthlyBillingPeriod {
+		return nil, fmt.Errorf("unsupported billing period")
+	}
+	tier := entities.MapRetiredTier(req.Tier)
+	price := uc.stripePrices[tier+":"+period]
+	if price == "" {
+		return nil, fmt.Errorf("stripe price unavailable")
+	}
+	if _, err := manager.Price(ctx, price, current.Currency, interval); err != nil {
+		return nil, fmt.Errorf("verify Stripe plan price: %w", err)
+	}
+	if err := manager.ChangeSubscriptionPrice(ctx, sub.SubscriptionID, current.Items.Data[0].ID, price); err != nil {
+		return nil, fmt.Errorf("change Stripe plan: %w", err)
+	}
+	return &ChangePlanResult{Tier: tier, SubscriptionID: sub.SubscriptionID}, nil
+}
+
+// Execute prevents a second checkout while an active subscription exists.
 func (uc *CreateCheckoutUseCase) Execute(ctx context.Context, req CheckoutRequest) (*CheckoutResult, error) {
 	// Verify tenant exists
 	tenant, err := uc.tenantRepo.FindByID(req.TenantID)
@@ -206,6 +353,9 @@ func (uc *CreateCheckoutUseCase) Execute(ctx context.Context, req CheckoutReques
 	// not create a second checkout. Return the portal URL instead.
 	if uc.lsClient != nil {
 		if sub := extractSubscription(tenant.Metadata); entities.SubscriptionIsActive(sub.Status) && sub.SubscriptionID != "" {
+			if sub.PaymentProvider == providerStripe {
+				return &CheckoutResult{TenantID: req.TenantID, Tier: sub.Tier, Provider: providerStripe, CheckoutURL: "https://link.com", IsPortal: true}, nil
+			}
 			if portalURL, perr := uc.lsClient.GetCustomerPortalURL(ctx, sub.SubscriptionID); perr == nil && portalURL != "" {
 				return &CheckoutResult{
 					TenantID:    req.TenantID,
@@ -215,6 +365,7 @@ func (uc *CreateCheckoutUseCase) Execute(ctx context.Context, req CheckoutReques
 					IsPortal:    true,
 				}, nil
 			}
+			return nil, fmt.Errorf("existing subscription portal unavailable")
 		}
 	}
 
@@ -238,7 +389,21 @@ func (uc *CreateCheckoutUseCase) executeLemonSqueezy(ctx context.Context, req Ch
 	// to a live 011 variant during cutover, and resolve the right variant for
 	// the requested billing period (monthly vs annual).
 	canonicalTier := entities.MapRetiredTier(req.Tier)
-	variantID, err := uc.lsClient.LookupVariantID(canonicalTier, req.BillingPeriod)
+	store := uc.lsClient
+	if req.Currency != "" && uc.regional != nil {
+		var err error
+		store, err = uc.regional.ForCurrency(req.Currency)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if req.Currency != "" {
+		currency, err := store.GetStoreCurrency(ctx)
+		if err != nil || currency != req.Currency {
+			return nil, fmt.Errorf("selected billing currency unavailable")
+		}
+	}
+	variantID, err := store.LookupVariantID(canonicalTier, req.BillingPeriod)
 	if err != nil {
 		return nil, fmt.Errorf("resolve variant for tier %q period %q: %w", req.Tier, req.BillingPeriod, err)
 	}
@@ -260,7 +425,7 @@ func (uc *CreateCheckoutUseCase) executeLemonSqueezy(ctx context.Context, req Ch
 		RedirectURL: req.RedirectURL,
 	}
 
-	checkout, err := uc.lsClient.CreateCheckout(ctx, checkoutReq)
+	checkout, err := store.CreateCheckout(ctx, checkoutReq)
 	if err != nil {
 		return nil, fmt.Errorf("create checkout: %w", err)
 	}
@@ -310,6 +475,9 @@ func (uc *GetPortalUseCase) Execute(ctx context.Context, tenantID string) (*Port
 	sub := extractSubscription(tenant.Metadata)
 	if sub.SubscriptionID == "" && sub.CustomerID == "" {
 		return nil, fmt.Errorf("tenant %s has no active subscription", tenantID)
+	}
+	if sub.PaymentProvider == providerStripe {
+		return &PortalResult{PortalURL: "https://link.com", TenantID: tenantID}, nil
 	}
 
 	if uc.lsClient == nil {
@@ -597,6 +765,9 @@ func subscriptionFromMap(m map[string]interface{}) entities.SubscriptionMetadata
 	}
 	if v, ok := m["payment_provider"].(string); ok {
 		s.PaymentProvider = v
+	}
+	if v, ok := m["billing_period"].(string); ok {
+		s.BillingPeriod = v
 	}
 	return s
 }

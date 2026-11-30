@@ -2,6 +2,7 @@ package dto
 
 // AdminInvoiceListRequest contains parameters for listing invoices.
 type AdminInvoiceListRequest struct {
+	Currency string `json:"currency"`
 	TenantID string `json:"tenant_id"`
 	Status   string `json:"status"`
 	Page     int    `json:"page"`

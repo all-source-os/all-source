@@ -20,6 +20,7 @@ var catalogTiers = []string{"indie", "studio", "scale"}
 const (
 	currencyUSD         = "USD"
 	currencyGBP         = "GBP"
+	currencyEUR         = "EUR"
 	catalogTTL          = 5 * time.Minute
 	catalogRetryDelay   = 30 * time.Second
 	catalogMaxStale     = 14 * 24 * time.Hour
@@ -54,8 +55,9 @@ type Catalog struct {
 // GetCatalogUseCase serves a two-week last-known-good Lemon Squeezy snapshot.
 // Refresh runs beyond an HTTP request deadline; empty results never replace it.
 type GetCatalogUseCase struct {
-	ls    clients.LemonSqueezyClient
-	store CatalogStore
+	ls       CatalogProvider
+	store    CatalogStore
+	storeKey string
 
 	loadOnce sync.Once
 	mu       sync.Mutex
@@ -67,13 +69,27 @@ type GetCatalogUseCase struct {
 	refresh  chan struct{}
 }
 
-// NewGetCatalogUseCase builds the catalog reader. The store is variadic because
-// it is optional for tests and for installations without persistent Core config.
-func NewGetCatalogUseCase(ls clients.LemonSqueezyClient, store ...CatalogStore) *GetCatalogUseCase {
-	uc := &GetCatalogUseCase{ls: ls}
+// CatalogProvider exposes only provider-confirmed prices for the selected currency.
+type CatalogProvider interface {
+	GetStoreCurrency(context.Context) (string, error)
+	LookupVariantID(string, string) (string, error)
+	GetVariant(context.Context, string) (*clients.VariantResponse, error)
+	VariantMap() clients.VariantMap
+	GetStoreID() string
+}
+
+// NewGetCatalogUseCase accepts an optional persistent snapshot store.
+func NewGetCatalogUseCase(ls CatalogProvider, store ...CatalogStore) *GetCatalogUseCase {
+	uc := &GetCatalogUseCase{ls: ls, storeKey: catalogStoreKey}
 	if len(store) > 0 {
 		uc.store = store[0]
 	}
+	return uc
+}
+
+// WithStoreKey isolates snapshots across providers and currencies.
+func (uc *GetCatalogUseCase) WithStoreKey(key string) *GetCatalogUseCase {
+	uc.storeKey = key
 	return uc
 }
 
@@ -86,7 +102,7 @@ func currencySymbol(code string) string {
 		return "$"
 	case currencyGBP:
 		return "£"
-	case "EUR":
+	case currencyEUR:
 		return "€"
 	case "JPY":
 		return "¥"
@@ -214,9 +230,9 @@ func (uc *GetCatalogUseCase) price(ctx context.Context, tier, period string, ann
 		return nil
 	}
 	v, err := uc.ls.GetVariant(ctx, variantID)
-	expectedInterval := "month"
+	expectedInterval := intervalMonth
 	if annual {
-		expectedInterval = "year"
+		expectedInterval = intervalYear
 	}
 	if err != nil || v == nil || v.Price <= 0 || v.Interval != expectedInterval {
 		log.Printf("billing catalog price unresolved: tier=%s period=%s", tier, period)

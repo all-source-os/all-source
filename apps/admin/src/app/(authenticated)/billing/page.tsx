@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DollarSign,
   TrendingUp,
@@ -47,6 +47,7 @@ import {
   type DunningEntry,
 } from "@/lib/billing-api";
 import { Area, AreaChart, XAxis, YAxis, CartesianGrid } from "recharts";
+import StripeInvoices from "./stripe-invoices";
 
 // ---------------------------------------------------------------------------
 // Revenue chart config
@@ -136,14 +137,18 @@ export default function BillingPage() {
   const [revenue, setRevenue] = useState<RevenueSummary | null>(null);
   const [revenueRange, setRevenueRange] = useState<RevenueRange>("30d");
   const [revenueLoading, setRevenueLoading] = useState(true);
+  const [revenueError, setRevenueError] = useState(false);
 
   // Invoices state
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [invoicesTotal, setInvoicesTotal] = useState(0);
   const [invoicePage, setInvoicePage] = useState(1);
+  const [invoiceCurrency, setInvoiceCurrency] = useState<"GBP" | "EUR" | "USD">("GBP");
   const [statusFilter, setStatusFilter] = useState<InvoiceStatus | "">("");
   const [tenantFilter, setTenantFilter] = useState("");
   const [invoicesLoading, setInvoicesLoading] = useState(true);
+  const [invoiceError, setInvoiceError] = useState(false);
+  const invoiceRequest = useRef(0);
 
   // Dunning state
   const [dunning, setDunning] = useState<DunningEntry[]>([]);
@@ -159,31 +164,44 @@ export default function BillingPage() {
 
   const loadRevenue = useCallback(async (range: RevenueRange) => {
     setRevenueLoading(true);
+    setRevenueError(false);
     try {
       const data = await fetchRevenue(range);
       setRevenue(data);
     } catch (err) {
       console.error("Failed to load revenue:", err);
+      setRevenue(null);
+      setRevenueError(true);
     } finally {
       setRevenueLoading(false);
     }
   }, []);
 
   const loadInvoices = useCallback(
-    async (page: number, status: InvoiceStatus | "", tenant: string) => {
+    async (page: number, status: InvoiceStatus | "", tenant: string, currency: "GBP" | "EUR" | "USD") => {
+      const requestId = ++invoiceRequest.current;
       setInvoicesLoading(true);
+      setInvoiceError(false);
       try {
         const data = await fetchInvoices({
           page,
           status: status || undefined,
           tenant_id: tenant || undefined,
+          currency,
         });
-        setInvoices(data.invoices);
-        setInvoicesTotal(data.total);
+        if (requestId === invoiceRequest.current) {
+          setInvoices(data.invoices);
+          setInvoicesTotal(data.total);
+        }
       } catch (err) {
         console.error("Failed to load invoices:", err);
+        if (requestId === invoiceRequest.current) {
+          setInvoices([]);
+          setInvoicesTotal(0);
+          setInvoiceError(true);
+        }
       } finally {
-        setInvoicesLoading(false);
+        if (requestId === invoiceRequest.current) setInvoicesLoading(false);
       }
     },
     []
@@ -201,12 +219,9 @@ export default function BillingPage() {
     }
   }, []);
 
-  // Initial load
   useEffect(() => {
-    loadRevenue(revenueRange);
-    loadInvoices(invoicePage, statusFilter, tenantFilter);
     loadDunning();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loadDunning]);
 
   // Reload revenue when range changes
   useEffect(() => {
@@ -215,8 +230,8 @@ export default function BillingPage() {
 
   // Reload invoices when filters change
   useEffect(() => {
-    loadInvoices(invoicePage, statusFilter, tenantFilter);
-  }, [invoicePage, statusFilter, tenantFilter, loadInvoices]);
+    loadInvoices(invoicePage, statusFilter, tenantFilter, invoiceCurrency);
+  }, [invoicePage, statusFilter, tenantFilter, invoiceCurrency, loadInvoices]);
 
   // ---------------------------------------------------------------------------
   // Refund handler
@@ -228,7 +243,7 @@ export default function BillingPage() {
     try {
       await processRefund(refundTarget.id);
       // Reload invoices after refund
-      await loadInvoices(invoicePage, statusFilter, tenantFilter);
+      await loadInvoices(invoicePage, statusFilter, tenantFilter, invoiceCurrency);
       setRefundTarget(null);
     } catch (err) {
       console.error("Refund failed:", err);
@@ -339,7 +354,12 @@ export default function BillingPage() {
         <CardContent>
           {revenueLoading || !revenue?.trend?.length ? (
             <div className="flex h-[300px] items-center justify-center text-muted-foreground text-sm">
-              {revenueLoading ? "Loading chart..." : "No trend data available"}
+              {revenueLoading ? "Loading chart..." : revenueError ? (
+                <div className="space-y-2 text-center" role="alert">
+                  <p>Revenue data is unavailable. <a className="text-primary underline" href="https://dashboard.stripe.com/" target="_blank" rel="noreferrer">Open Stripe reporting</a> for current totals.</p>
+                  <Button variant="outline" onClick={() => void loadRevenue(revenueRange)}>Retry</Button>
+                </div>
+              ) : "No trend data available"}
             </div>
           ) : (
             <ChartContainer config={chartConfig} className="h-[300px] w-full">
@@ -378,15 +398,22 @@ export default function BillingPage() {
         </CardContent>
       </Card>
 
+      <StripeInvoices />
+
       {/* Invoices */}
       <Card data-testid="invoices-section">
         <CardHeader>
-          <CardTitle>Invoices</CardTitle>
+          <CardTitle>Lemon Squeezy invoices</CardTitle>
           <CardDescription>
-            View and manage tenant invoices. Showing {invoices.length} of{" "}
-            {invoicesTotal} invoices.
+            Showing {invoices.length} of {invoicesTotal} invoices. {" "}
+            <a className="text-primary underline" href="https://dashboard.stripe.com/invoices" target="_blank" rel="noreferrer">Open Stripe invoices</a> for Stripe payments and refunds.
           </CardDescription>
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <Select aria-label="Invoice currency" value={invoiceCurrency} onChange={(e) => { setInvoiceCurrency(e.target.value as "GBP" | "EUR" | "USD"); setInvoicePage(1); }} className="w-full sm:w-40">
+              <option value="GBP">GBP store</option>
+              <option value="EUR">EUR store</option>
+              <option value="USD">USD store</option>
+            </Select>
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -420,6 +447,11 @@ export default function BillingPage() {
           {invoicesLoading ? (
             <div className="flex h-32 items-center justify-center text-muted-foreground text-sm">
               Loading invoices...
+            </div>
+          ) : invoiceError ? (
+            <div role="alert" className="flex h-32 flex-col items-center justify-center gap-2 text-muted-foreground text-sm">
+              <span>Invoices could not be loaded for this store.</span>
+              <Button variant="outline" onClick={() => loadInvoices(invoicePage, statusFilter, tenantFilter, invoiceCurrency)}>Retry</Button>
             </div>
           ) : invoices.length === 0 ? (
             <div className="flex h-32 items-center justify-center text-muted-foreground text-sm">

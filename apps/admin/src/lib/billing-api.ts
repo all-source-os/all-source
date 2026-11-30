@@ -108,11 +108,13 @@ export async function fetchRevenue(range: RevenueRange): Promise<RevenueSummary>
 // ---------------------------------------------------------------------------
 
 export async function fetchInvoices(params: {
+	 currency?: "GBP" | "EUR" | "USD";
   tenant_id?: string;
   status?: InvoiceStatus;
   page?: number;
 }): Promise<InvoicesResponse> {
   const searchParams = new URLSearchParams();
+  if (params.currency) searchParams.set("currency", params.currency);
   if (params.tenant_id) searchParams.set("tenant_id", params.tenant_id);
   if (params.status) searchParams.set("status", params.status);
   if (params.page) searchParams.set("page", String(params.page));
@@ -125,7 +127,20 @@ export async function fetchInvoices(params: {
     throw new Error(`Failed to fetch invoices: ${res.status}`);
   }
   const data = (await res.json()) ?? {};
-  return { ...data, invoices: asList<Invoice>(data, "invoices") };
+  const invoices = asList<{
+    id: string;
+    tenant_id?: string;
+    total: number;
+    currency: string;
+    status: InvoiceStatus;
+    created_at: string;
+  }>(data, "invoices").map((invoice) => ({
+    ...invoice,
+    tenant_id: invoice.tenant_id ?? "",
+    tenant_name: invoice.tenant_id ?? "Unknown tenant",
+    amount: invoice.total / 100,
+  }));
+  return { ...data, invoices };
 }
 
 // ---------------------------------------------------------------------------

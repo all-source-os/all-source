@@ -13,6 +13,8 @@ function controlPlaneUrl(): string {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const token = request.cookies.get("auth_token")?.value;
   const headers: Record<string, string> = { "content-type": "application/json" };
+  const attempt = request.headers.get("idempotency-key");
+  if (attempt) headers["idempotency-key"] = attempt;
   if (token) {
     headers.authorization = `Bearer ${token}`;
   }

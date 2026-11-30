@@ -15,6 +15,13 @@ type AdminListInvoicesUseCase struct {
 	tenantRepo repositories.TenantRepository
 	auditRepo  repositories.AuditRepository
 	lsClient   clients.LemonSqueezyClient
+	regional   clients.RegionalStores
+}
+
+// WithRegionalStores keeps each invoice query within its selected store.
+func (uc *AdminListInvoicesUseCase) WithRegionalStores(stores clients.RegionalStores) *AdminListInvoicesUseCase {
+	uc.regional = stores
+	return uc
 }
 
 // NewAdminListInvoicesUseCase creates a new AdminListInvoicesUseCase.
@@ -39,9 +46,42 @@ func (uc *AdminListInvoicesUseCase) Execute(ctx context.Context, req dto.AdminIn
 
 	// If tenant_id is provided, we could filter by customer_id in the future.
 	// For now, we fetch all invoices and let the admin filter client-side.
-	storeID := uc.lsClient.GetStoreID()
+	client := uc.lsClient
+	if req.Currency != "" && uc.regional != nil {
+		var err error
+		client, err = uc.regional.ForCurrency(req.Currency)
+		if err != nil {
+			return nil, err
+		}
+	} else if req.TenantID != "" && len(uc.regional) > 1 {
+		tenant, err := uc.tenantRepo.FindByID(req.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		sub := extractSubscriptionEntity(tenant.Metadata)
+		if sub.SubscriptionID != "" {
+			current, err := uc.lsClient.GetSubscription(ctx, sub.SubscriptionID)
+			if err != nil {
+				return nil, err
+			}
+			if current == nil {
+				return nil, fmt.Errorf("subscription unavailable")
+			}
+			client, err = uc.regional.ForVariant(current.VariantID)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	storeID := client.GetStoreID()
+	if req.Currency != "" {
+		currency, err := client.GetStoreCurrency(ctx)
+		if err != nil || currency != req.Currency {
+			return nil, fmt.Errorf("billing currency unavailable")
+		}
+	}
 
-	invoiceResp, err := uc.lsClient.ListInvoices(ctx, storeID, page, req.Status)
+	invoiceResp, err := client.ListInvoices(ctx, storeID, page, req.Status)
 	if err != nil {
 		return nil, fmt.Errorf("list invoices from LemonSqueezy: %w", err)
 	}
