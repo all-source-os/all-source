@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUpRight } from "lucide-react";
-import GraphPlate from "./graph-plate";
+import ReleaseConsole from "./release-console";
 import styles from "./harness-home.module.css";
 
 export default function Hero() {
@@ -8,14 +8,15 @@ export default function Hero() {
       <div className={styles.heroCopy}>
         <p className={styles.kicker}>
           <span className={styles.trace} aria-hidden="true" />
-          Self-service for engineering teams
+          Self-service engineering harness
         </p>
         <h1 id="harness-title">
-          Give your AI a memory <em>your team owns.</em>
+          From terminal to <em>work delivered.</em>
         </h1>
         <p className={styles.lead}>
-          Record releases in AllSource and link services to the people and decisions behind them.
-          Even in a fresh chat, your agent can tell you who owns checkout and why it queues requests.
+          Build your own release harness. Keep the rules in Git and share approved skills
+          across your team’s coding agents. When a release stalls, the next engineer can see
+          which check failed and what finally shipped.
         </p>
         <div className={styles.actions}>
           <a className={styles.primary} href="#build-your-first-harness">
@@ -26,10 +27,10 @@ export default function Hero() {
           </a>
         </div>
         <p className={styles.clientLine}>
-          AllSource Prime keeps records in your project. Use <strong>Codex</strong> or <strong>Claude Code</strong>.
+          Share skills with <strong>Wolf Pack</strong>. Keep release evidence in <strong>AllSource Prime</strong>.
         </p>
       </div>
-      <GraphPlate />
+      <ReleaseConsole />
     </section>
   );
 }
