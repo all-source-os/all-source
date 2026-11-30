@@ -83,7 +83,7 @@ dashmap = "6.2"
 datafusion = "55.1"
 
 # Optional features
-fastembed = { version = "5" }
+fastembed = { version = "7" }
 
 # Compression
 flate2 = "1.0"
