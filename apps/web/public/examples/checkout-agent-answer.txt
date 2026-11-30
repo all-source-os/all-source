@@ -1,0 +1,10 @@
+Checkout-adapter **2.5.0 passed staging with one charge on one attempt**. The production gate held it after two attempts produced two charges. Production stayed on **2.4.0**.
+
+**2.5.1 was the delivered repair.** Its production replay produced one charge across two attempts, passed the gate, and the release record shows **2.5.1** serving. Both releases used workflow `promote-checkout@3` and skill `replay-payment@2`.
+
+| Release | Git commit | Staging charges / attempts | Production charges / attempts | Production gate record ID |
+|---|---|---:|---:|---|
+| 2.5.0 | `d17598b227c39ffcedcadc6348eb7cdffa80e082` | 1 / 1 | 2 / 2 | `node:gate:9d7df1e4-ea5b-45d7-b64a-a1be3c60f56a` |
+| 2.5.1 | `c7d52956ee7b90f56d8daa9f7dbaabb0230934f5` | 1 / 1 | 1 / 2 | `node:gate:850da24f-eb3c-43ba-9288-c7753c6de39f` |
+
+The checkout release and gate records were available. They show that 2.5.1 prevented the duplicate charge in replay. The implementation details of the repair were unavailable in those records.

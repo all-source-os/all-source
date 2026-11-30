@@ -295,6 +295,13 @@
 .event[open] summary svg { transform: rotate(45deg); }
 .event dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; padding-bottom: 1rem; }
 .event dd { margin: 0; overflow-wrap: anywhere; }
+.recordGroup { display: contents; }
+.boundaries { padding: clamp(1.5rem, 4vw, 3rem) 0; border-top: 1px solid var(--rule); }
+.boundaries h2 { font-size: clamp(1.6rem, 3vw, 2.4rem); letter-spacing: -.04em; }
+.boundaries p, .boundaries dd { max-width: 70ch; color: var(--quiet); line-height: 1.6; margin: .55rem 0 1rem; }
+.boundaries summary { cursor: pointer; padding: .5rem 0; color: var(--brand-ice); }
+.boundaries dl { margin: 1.2rem 0; }
+.receiptFoot a { text-decoration: underline; }
 .workflowLinks span {
   color: var(--brand-ice);
 }

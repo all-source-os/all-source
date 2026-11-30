@@ -5,85 +5,54 @@ import styles from "./harness-home.module.css";
 
 const primeGuide = "https://github.com/all-source-os/all-source/tree/main/apps/prime-mcp";
 
-const registerCommand =
-  'codex mcp add allsource-example -- allsource-prime --mode mcp --data-dir "$PWD/.allsource-example"';
-
 function Starter() {
   return (
     <section id="build-your-first-harness" className={styles.starter} aria-labelledby="setup-title">
       <div className={styles.sectionIntro}>
-        <p className={styles.kicker}>
-          <Terminal size={15} /> Self-service setup
-        </p>
+        <p className={styles.kicker}><Terminal size={15} /> Self-service setup</p>
         <h2 id="setup-title">Build your first harness.</h2>
-        <p>
-          Teach your agent who owns checkout and why it uses a queue. Start in a new directory
-          with Rust and a signed-in coding agent.
-        </p>
-        <a href={primeGuide} className={styles.textLink}>
-          Prime installation guide <ArrowUpRight size={15} />
-        </a>
+        <p>Run the checkout workflow on your laptop. It creates a disposable Git repo, runs two
+          candidate releases and saves their evidence in Prime. Both environments are simulated.</p>
+        <a href="/examples/checkout-release.mjs" download className={styles.primary}>Download the runnable example <ArrowUpRight size={16} /></a>
+        <p><a href={primeGuide} className={styles.textLink}>Prime installation guide ↗</a></p>
       </div>
       <ol className={styles.steps}>
-        <li>
-          <h3>Connect your coding agent</h3>
-          <p>
-            Install Prime, then register it from the scratch directory. Codex stores the
-            registration in your profile.
-          </p>
-          <pre>
-            <code>{`cargo install allsource-prime\n${registerCommand}`}</code>
-          </pre>
-          <details>
-            <summary>Connect Claude Code instead</summary>
-            <p>
-              Install Prime as above. Use this registration in the scratch project in place of the
-              Codex command.
-            </p>
-            <pre>
-              <code>
-                {
-                  'claude mcp add --scope local allsource-example -- allsource-prime --mode mcp --data-dir "$PWD/.allsource-example"'
-                }
-              </code>
-            </pre>
-            <p>Use one client at a time with this local store.</p>
+        <li><h3>Run the release workflow</h3>
+          <p>Start in the download directory with Git, Node 22+ and Rust installed.</p>
+          <pre><code>{"cargo install allsource-prime --version 0.30.2 --locked\nnode checkout-release.mjs"}</code></pre>
+          <p>The runner prints the project path and both releases. Open the <code>repo</code> directory
+            inside that project to inspect the lockfile, review skill and Git history.</p>
+        </li>
+        <li><h3>Connect a fresh coding agent</h3>
+          <p>From that <code>repo</code> directory, register its sibling memory store with your client.</p>
+          <pre><code>{'codex mcp add checkout-example -- allsource-prime --mode mcp --data-dir "$PWD/../memory"'}</code></pre>
+          <details><summary>Connect Claude Code instead</summary>
+            <pre><code>{'claude mcp add --scope local checkout-example -- allsource-prime --mode mcp --data-dir "$PWD/../memory"'}</code></pre>
           </details>
         </li>
-        <li>
-          <h3>Give it a decision to remember</h3>
-          <p>
-            Open your coding agent in this project and send the prompt below. If it asks for
-            permission, approve the example’s graph writes. Close the session after it saves them.
-          </p>
-          <blockquote>
-            Use allsource-example to save a service named Checkout and a team named Payments. Save
-            the decision “Queue checkout requests during payment provider outages” with source
-            ADR-17. Link Checkout to Payments with owned_by and to the decision with governed_by.
-          </blockquote>
-        </li>
-        <li>
-          <h3>Check what a fresh session knows</h3>
-          <p>Reopen the same project with the same client and ask:</p>
-          <blockquote>
-            Use allsource-example to find Checkout. Who owns it, why does it use a queue, and what
-            source is on the decision? Show the saved evidence.
-          </blockquote>
-          <p>
-            Check for Payments and ADR-17. Then try one of your own services, with a source your
-            team can inspect.
-          </p>
-          <details>
-            <summary>Remove the example registration</summary>
-            <p>Codex</p>
-            <pre>
-              <code>codex mcp remove allsource-example</code>
-            </pre>
-            <p>Claude Code</p>
-            <pre>
-              <code>claude mcp remove --scope local allsource-example</code>
-            </pre>
+        <li><h3>Hand off the release</h3>
+          <p>Open a new agent session in the same project and ask the following question.</p>
+          <blockquote>Use checkout-example. Why did staging pass and production hold? Which fix shipped?
+            Cite the Git commits, skill version and production checks.</blockquote>
+          <details><summary>Try the handoff before the fix ships</summary>
+            <p>From the download directory, run <code>node checkout-release.mjs start</code>.
+              It stops after the failed gate. Connect your agent to that project and inspect
+              the hold. Resume with the supplied repair in a separate process:</p>
+            <pre><code>{'node checkout-release.mjs repair "<printed project path>"'}</code></pre>
           </details>
+          <details><summary>Remove the example registration</summary>
+            <pre><code>codex mcp remove checkout-example</code></pre>
+            <pre><code>claude mcp remove --scope local checkout-example</code></pre>
+          </details>
+        </li>
+        <li><h3>Share the checkout skill with your team</h3>
+          <p>The checkout skill tells an agent how to spot a duplicate charge and which
+            evidence to cite. <a className={styles.textLink} href="/examples/replay-payment/SKILL.md"
+              download>Download the checkout skill <ArrowDownRight size={14} /></a></p>
+          <p>If your team uses Wolf Pack, submit that skill for review. Once accepted, bundle it
+            in a checkout plugin and generate your team’s marketplaces. Engineers can install
+            the reviewed skill in Codex or Claude Code. Later runs keep their own skill version
+            and evidence in Prime.</p>
         </li>
       </ol>
     </section>
@@ -94,6 +63,29 @@ export default function HarnessHome() {
   return (
     <>
       <CheckoutHistory />
+      <section className={styles.boundaries} aria-label="How the release harness fits together">
+        <h2>Where AllSource fits</h2>
+        <p>Your team writes the checkout skill once. Wolf Pack, a skill hub built on AllSource,
+          lets a reviewer approve it and package it for teammates using Codex or Claude Code.
+          Your runner decides which build ships. Prime links each release to the skill version
+          and check results so the next agent can explain that decision.</p>
+        <p>Postgres can store the same records. AllSource gives you the release history and
+          agent queries, plus a skill hub that turns review decisions into installable plugins.</p>
+        <details><summary>Inspect the twelve-factor design</summary>
+          <p>The sample runs on one laptop. These are the operating choices behind the example
+            and the boundaries a team would handle in a deployed harness.</p>
+          <dl>
+            <dt>Codebase &amp; dependencies</dt><dd>Each candidate pins the fixture adapter in Git beside the skill and workflow.</dd>
+            <dt>Config &amp; backing services</dt><dd>The replay reads its attempt count from the environment. The agent attaches to a project-specific Prime store over MCP.</dd>
+            <dt>Build, release &amp; run</dt><dd>A commit produces a hashed build. Both environment gates run that build. Passing both updates the sample’s serving version.</dd>
+            <dt>Processes &amp; disposability</dt><dd>Each candidate runs in a separate process. Workers exit before a new reader opens the saved history.</dd>
+            <dt>Ports &amp; concurrency</dt><dd>This local worker uses standard I/O. A hosted service would bind a port and coordinate concurrent promotions. The sample runs candidates in sequence.</dd>
+            <dt>Environment parity</dt><dd>Staging and production use identical skill code and build bytes. Only the replay input changes.</dd>
+            <dt>Logs &amp; admin jobs</dt><dd>The runner emits results to stdout. A one-off <code>inspect</code> command reads the saved release graph after the workers exit.</dd>
+          </dl>
+          <a className={styles.textLink} href="https://12factor.net/">The Twelve-Factor App ↗</a>
+        </details>
+      </section>
       <Starter />
       <section className={styles.workflows} aria-labelledby="workflows-title">
         <div className={styles.sectionIntro}>

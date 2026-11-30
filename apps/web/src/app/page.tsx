@@ -7,9 +7,9 @@ import Hero from "@/components/sections/hero";
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
-  title: "Give Your AI a Memory Your Team Owns | AllSource",
+  title: "From Terminal to Work Delivered | AllSource",
   description:
-    "Build your own engineering harness with agent memory and an event store. Ask what changed in checkout and inspect the release and rollback behind the answer.",
+    "Build a release harness with agent memory and an event store. Trace checkout from a Git commit through staging and production, then hand the evidence to a fresh agent.",
   canonical: "/",
 });
 

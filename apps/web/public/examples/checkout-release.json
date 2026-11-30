@@ -1,0 +1,68 @@
+[
+  {
+    "commit": "d17598b227c39ffcedcadc6348eb7cdffa80e082",
+    "digest": "5b3ded5ce89898551b6ea638729f67ba4c43b394818bc2887227f3ee0ac03991",
+    "domain": "checkout",
+    "name": "2.5.0",
+    "outcome": "held",
+    "previous": "2.4.0",
+    "serving": "2.4.0",
+    "skill": "replay-payment@2",
+    "workflow": "promote-checkout@3",
+    "source": "node:release:c28b7b5a-3dcc-4237-b19d-716d4d211695",
+    "checks": [
+      {
+        "attempts": 1,
+        "charges": 1,
+        "digest": "5b3ded5ce89898551b6ea638729f67ba4c43b394818bc2887227f3ee0ac03991",
+        "domain": "checkout",
+        "name": "staging",
+        "outcome": "passed",
+        "source": "node:gate:d1836dd9-4b15-49c5-878d-3b8bf4caf5ce"
+      },
+      {
+        "attempts": 2,
+        "charges": 2,
+        "digest": "5b3ded5ce89898551b6ea638729f67ba4c43b394818bc2887227f3ee0ac03991",
+        "domain": "checkout",
+        "name": "production",
+        "outcome": "held",
+        "source": "node:gate:9d7df1e4-ea5b-45d7-b64a-a1be3c60f56a"
+      }
+    ],
+    "recordedAt": "2026-11-30T11:58:48.040164+00:00"
+  },
+  {
+    "commit": "c7d52956ee7b90f56d8daa9f7dbaabb0230934f5",
+    "digest": "70164114049fa85350967b3483bb55956644ab4d2a0f9df5454880a97fbe16dd",
+    "domain": "checkout",
+    "name": "2.5.1",
+    "outcome": "delivered",
+    "previous": "2.4.0",
+    "serving": "2.5.1",
+    "skill": "replay-payment@2",
+    "workflow": "promote-checkout@3",
+    "source": "node:release:eb7a9786-702f-4ad7-9726-c093bc8c96ef",
+    "checks": [
+      {
+        "attempts": 1,
+        "charges": 1,
+        "digest": "70164114049fa85350967b3483bb55956644ab4d2a0f9df5454880a97fbe16dd",
+        "domain": "checkout",
+        "name": "staging",
+        "outcome": "passed",
+        "source": "node:gate:1d32d4cf-cf2f-434a-b7e8-80affc95b4b1"
+      },
+      {
+        "attempts": 2,
+        "charges": 1,
+        "digest": "70164114049fa85350967b3483bb55956644ab4d2a0f9df5454880a97fbe16dd",
+        "domain": "checkout",
+        "name": "production",
+        "outcome": "passed",
+        "source": "node:gate:850da24f-eb3c-43ba-9288-c7753c6de39f"
+      }
+    ],
+    "recordedAt": "2026-11-30T11:58:49.097345+00:00"
+  }
+]
