@@ -114,7 +114,10 @@ impl<DB: DatabaseAdapter> AuthPlugin<DB> for EmailCredentialsPlugin {
             200,
             &serde_json::json!({"token":session.token(),"user":user}),
         )?
-        .with_header("Set-Cookie", create_session_cookie(session.token(), ctx));
+        .with_header(
+            "Set-Cookie",
+            create_session_cookie(session.token(), ctx.config.as_ref()),
+        );
         Ok(Some(response))
     }
 }

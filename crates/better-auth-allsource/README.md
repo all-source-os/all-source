@@ -13,8 +13,8 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-better-auth-allsource = "0.14"
-better-auth-core = "0.8"
+better-auth-allsource = "0.15"
+better-auth-core = "0.10"
 ```
 
 Wire it up:
@@ -38,6 +38,12 @@ let auth = BetterAuth::builder()
 
 That's it. All 10 `DatabaseAdapter` sub-traits are implemented — users, sessions, accounts, organizations, members, invitations, verification tokens, two-factor auth, API keys, and passkeys all work out of the box.
 
+### Upgrading from 0.14
+
+Use Better Auth Core 0.10 with adapter 0.15. Existing session tokens and auth event streams stay in place. Session, sign-in account, and verification lookups honor deletion markers that lack lookup fields.
+
+Verification consumption requires an AllSource endpoint that honors version-checked appends. Switch verification consumers together: the atomic guarantee applies only to clients that use the conditional write. Keep existing event streams if rolling back binaries.
+
 ### With a registered client key
 
 Against the hosted gateway, the adapter can sign every request with a P-256 key that an AllSource operator registered on your tenant, instead of holding a long-lived API key. `AllsourceAuthAdapter::with_credential_provider` asks its provider for the bearer before every request. The adapter does not depend on the `allsource` SDK, so add it with the `es256-assertion` feature and wrap its `Es256AssertionProvider` in a closure:
@@ -45,7 +51,7 @@ Against the hosted gateway, the adapter can sign every request with a P-256 key 
 ```toml
 [dependencies]
 allsource = { version = "0.30", features = ["es256-assertion"] }
-better-auth-allsource = "0.14.16"
+better-auth-allsource = "0.15"
 ```
 
 ```rust,ignore
@@ -122,10 +128,10 @@ let adapter = AllsourceAuthAdapter::new(core_url, query_url, api_key)
 
 ```toml
 # Default: rustls
-better-auth-allsource = "0.14"
+better-auth-allsource = "0.15"
 
 # Or use native-tls
-better-auth-allsource = { version = "0.14", default-features = false, features = ["native-tls"] }
+better-auth-allsource = { version = "0.15", default-features = false, features = ["native-tls"] }
 ```
 
 ## Architecture

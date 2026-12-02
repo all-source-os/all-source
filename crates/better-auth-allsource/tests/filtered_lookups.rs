@@ -10,7 +10,10 @@ use better_auth_core::{
 };
 use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
@@ -95,6 +98,17 @@ fn http_response(status: &str, headers: &str, body: &str) -> String {
 
 /// Answers every GET with `respond(target)` and every POST with 200.
 async fn serve_with(respond: impl Fn(&str) -> String + Send + Sync + 'static) -> Recorded {
+    serve_exchange(move |request| {
+        if request.method == "POST" {
+            http_response("200 OK", "", "{}")
+        } else {
+            respond(&request.target)
+        }
+    })
+    .await
+}
+
+async fn serve_exchange(respond: impl Fn(&Request) -> String + Send + Sync + 'static) -> Recorded {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -126,16 +140,13 @@ async fn serve_with(respond: impl Fn(&str) -> String + Send + Sync + 'static) ->
             let mut parts = line.split_whitespace();
             let method = parts.next().unwrap_or("").to_string();
             let target = parts.next().unwrap_or("").to_string();
-            log.lock().unwrap().push(Request {
-                method: method.clone(),
-                target: target.clone(),
+            let request = Request {
+                method,
+                target,
                 body: String::from_utf8(body).unwrap(),
-            });
-            let response = if method == "POST" {
-                http_response("200 OK", "", "{}")
-            } else {
-                respond(&target)
             };
+            let response = respond(&request);
+            log.lock().unwrap().push(request);
             write_half.write_all(response.as_bytes()).await.unwrap();
             write_half.shutdown().await.ok();
         }
@@ -201,14 +212,14 @@ async fn lookup(recorded: &Recorded) -> Option<Verification> {
 }
 
 #[tokio::test]
-async fn verification_lookup_is_one_filtered_read() {
+async fn verification_lookup_uses_a_filtered_read_and_checks_current_state() {
     let recorded = serve_with(|_| ok(vec![created(1, TAGGED, live())])).await;
 
     let got = lookup(&recorded).await.expect("live verification");
     assert_eq!(got.id, TAGGED);
 
     let reads = recorded.reads();
-    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads.len(), 2, "{reads:?}");
     assert_eq!(
         query_param(&reads[0], "event_type_prefix").as_deref(),
         Some("auth.verification.")
@@ -217,6 +228,10 @@ async fn verification_lookup_is_one_filtered_read() {
         .expect("payload_filter is JSON");
     assert_eq!(filter, json!({"identifier": STATE}));
     assert_eq!(query_param(&reads[0], "limit").as_deref(), Some("16"));
+    assert_eq!(
+        query_param(&reads[1], "entity_id"),
+        Some(format!("auth-verification:{TAGGED}"))
+    );
 }
 
 #[tokio::test]
@@ -262,6 +277,90 @@ async fn a_verification_issued_before_tagged_ids_is_checked_against_its_entity()
         query_param(&reads[1], "entity_id"),
         Some(format!("auth-verification:{legacy}"))
     );
+    assert!(recorded
+        .adapter()
+        .get_verification_by_value("payload")
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn independent_adapters_can_only_consume_a_legacy_nonce_once() {
+    let legacy = "00000000-0000-0000-0000-0000000000aa";
+    let claimed = AtomicBool::new(false);
+    let snapshots = AtomicUsize::new(0);
+    let nonce = created(1, legacy, live());
+    let recorded = serve_exchange(move |request| {
+        if request.method == "POST" {
+            let write: Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(write["entity_id"], format!("auth-verification:{legacy}"));
+            assert_eq!(write["event_type"], "auth.verification.consumed");
+            assert_eq!(write["expected_version"], 1);
+            assert_eq!(write["payload"], json!({"_deleted": true, "id": legacy}));
+            return if claimed.swap(true, Ordering::SeqCst) {
+                http_response("409 Conflict", "", "{}")
+            } else {
+                http_response("200 OK", "", "{}")
+            };
+        }
+        if query_param(&request.target, "entity_id").is_some()
+            && snapshots.fetch_add(1, Ordering::SeqCst) >= 2
+        {
+            return ok(vec![event(
+                2,
+                &format!("auth-verification:{legacy}"),
+                "auth.verification.consumed",
+                json!({"_deleted": true, "id": legacy}),
+            )]);
+        }
+        ok(vec![nonce.clone()])
+    })
+    .await;
+    let first = recorded.adapter();
+    let second = recorded.adapter();
+    let (left, right) = tokio::join!(
+        first.consume_verification(STATE, "payload"),
+        second.consume_verification(STATE, "payload"),
+    );
+    assert_ne!(left.unwrap().is_some(), right.unwrap().is_some());
+    assert_eq!(
+        recorded.writes().len(),
+        2,
+        "both readers had the same version"
+    );
+    assert!(recorded
+        .adapter()
+        .consume_verification(STATE, "payload")
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(recorded.writes().len(), 2);
+    let reads = recorded.reads();
+    let filters: Vec<_> = reads
+        .iter()
+        .filter_map(|target| query_param(target, "payload_filter"))
+        .collect();
+    assert_eq!(filters.len(), 3);
+    assert!(filters.iter().all(|filter| {
+        serde_json::from_str::<Value>(filter).unwrap()
+            == json!({"identifier": STATE, "value": "payload"})
+    }));
+}
+
+#[tokio::test]
+async fn a_nonce_without_a_revision_cannot_be_consumed() {
+    let mut nonce = created(1, TAGGED, live());
+    nonce.as_object_mut().unwrap().remove("version");
+    let recorded = serve_with(move |_| ok(vec![nonce.clone()])).await;
+    assert!(matches!(
+        recorded
+            .adapter()
+            .consume_verification(STATE, "payload")
+            .await,
+        Err(AuthError::Database(_))
+    ));
+    assert!(recorded.writes().is_empty());
 }
 
 #[tokio::test]
@@ -336,7 +435,7 @@ fn account(n: i64, token: &str) -> Value {
 }
 
 #[tokio::test]
-async fn account_lookup_is_one_filtered_read_of_the_current_state() {
+async fn account_lookup_is_filtered_then_checks_current_state() {
     let recorded = serve_with(|_| {
         ok(vec![
             event(
@@ -364,7 +463,7 @@ async fn account_lookup_is_one_filtered_read_of_the_current_state() {
     assert_eq!(got.access_token.as_deref(), Some("new"));
 
     let reads = recorded.reads();
-    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads.len(), 2, "{reads:?}");
     assert_eq!(
         query_param(&reads[0], "event_type_prefix").as_deref(),
         Some("auth.account.")
@@ -375,6 +474,47 @@ async fn account_lookup_is_one_filtered_read_of_the_current_state() {
         filter,
         json!({"providerId": "google", "accountId": "google-123"})
     );
+    assert_eq!(
+        query_param(&reads[1], "entity_id").as_deref(),
+        Some("auth-account:a1")
+    );
+}
+
+#[tokio::test]
+async fn legacy_account_revocation_is_honoured_without_filter_fields() {
+    let recorded = serve_with(|target| {
+        let created = event(
+            1,
+            "auth-account:a1",
+            "auth.account.created",
+            json!({
+                "id": "a1", "accountId": "google-123", "providerId": "google", "userId": "u1",
+                "createdAt": at(0), "updatedAt": at(1)
+            }),
+        );
+        if query_param(target, "entity_id").is_some() {
+            ok(vec![
+                event(
+                    2,
+                    "auth-account:a1",
+                    "auth.account.deleted",
+                    json!({"_deleted": true, "id": "auth-account:a1"}),
+                ),
+                created,
+            ])
+        } else {
+            ok(vec![created])
+        }
+    })
+    .await;
+
+    assert!(recorded
+        .adapter()
+        .get_account("google", "google-123")
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(recorded.reads().len(), 2);
 }
 
 #[tokio::test]

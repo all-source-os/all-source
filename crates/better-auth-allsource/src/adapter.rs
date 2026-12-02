@@ -200,19 +200,7 @@ impl AllsourceAuthAdapter {
         Ok(None)
     }
 
-    /// The newest live, unexpired verification for `identifier` that `keep`
-    /// accepts, in one filtered read: a verification issued by this version
-    /// carries its identifier in its tombstone too, so the same query returns
-    /// it ahead of the creation event it hides. Only a verification created
-    /// before that (an id without `#`) costs a second read of its entity.
-    async fn find_live_verification<F>(
-        &self,
-        identifier: &str,
-        keep: F,
-    ) -> AuthResult<Option<Verification>>
-    where
-        F: Fn(&Verification) -> bool,
-    {
+    async fn find_live_verification(&self, identifier: &str) -> AuthResult<Option<Verification>> {
         let events = self
             .client
             .find_recent_matching(
@@ -234,21 +222,20 @@ impl AllsourceAuthAdapter {
             let Ok(v) = serde_json::from_value::<Verification>(event.payload) else {
                 continue;
             };
-            if dead.contains(&v.id) || v.expires_at <= now || !keep(&v) {
+            if !dead.insert(v.id.clone()) || v.expires_at <= now {
                 continue;
             }
-            if identifier_of(&v.id).is_some() {
-                return Ok(Some(v));
-            }
+            // Older writers can tombstone even tagged IDs without the lookup fields.
             let current: Option<Verification> = self
                 .client
                 .get_latest_windowed(&verification_entity(&v.id), ENTITY_WINDOW)
                 .await
                 .map_err(AuthError::from)?;
-            if current.is_some() {
-                return Ok(current);
+            if let Some(current) = current.filter(|current| {
+                current.identifier == identifier && current.expires_at > Utc::now()
+            }) {
+                return Ok(Some(current));
             }
-            dead.insert(v.id);
         }
         Ok(None)
     }
@@ -257,15 +244,23 @@ impl AllsourceAuthAdapter {
     /// identifier, which is what lets [`Self::find_live_verification`] see
     /// the tombstone in its single filtered read.
     async fn tombstone_verification(&self, id: &str, event_type: &str) -> AuthResult<()> {
-        let mut payload = serde_json::json!({ "_deleted": true, "id": id });
-        if let Some(identifier) = identifier_of(id) {
-            payload["identifier"] = serde_json::Value::String(identifier.to_string());
-        }
         self.client
-            .append_event(&verification_entity(id), event_type, payload)
+            .append_event(
+                &verification_entity(id),
+                event_type,
+                verification_tombstone(id),
+            )
             .await
             .map_err(AuthError::from)
     }
+}
+
+fn verification_tombstone(id: &str) -> serde_json::Value {
+    let mut payload = serde_json::json!({ "_deleted": true, "id": id });
+    if let Some(identifier) = identifier_of(id) {
+        payload["identifier"] = serde_json::Value::String(identifier.to_string());
+    }
+    payload
 }
 
 /// A verification id is `<identifier>#<uuid>`; ids issued before that, or
@@ -699,9 +694,6 @@ impl AccountOps for AllsourceAuthAdapter {
         provider: &str,
         provider_account_id: &str,
     ) -> AuthResult<Option<Account>> {
-        // Created and updated events both carry the full account, and a
-        // tombstone written by `delete_account` names the same pair, so the
-        // newest match is the account's current state in one read.
         let events = self
             .client
             .find_recent_matching(
@@ -726,7 +718,19 @@ impl AccountOps for AllsourceAuthAdapter {
                 continue;
             };
             if seen.insert(account.id.clone()) {
-                return Ok(Some(account));
+                // A legacy tombstone may not carry this query's lookup fields.
+                let current: Option<Account> = self
+                    .client
+                    .get_latest_windowed(&account_entity(&account.id), ENTITY_WINDOW)
+                    .await
+                    .map_err(AuthError::from)?;
+                if let Some(current) = current.filter(|current| {
+                    current.id == account.id
+                        && current.provider_id == provider
+                        && current.account_id == provider_account_id
+                }) {
+                    return Ok(Some(current));
+                }
             }
         }
         Ok(None)
@@ -840,8 +844,15 @@ impl VerificationOps for AllsourceAuthAdapter {
         identifier: &str,
         value: &str,
     ) -> AuthResult<Option<Verification>> {
-        self.find_live_verification(identifier, |v| v.value == value)
-            .await
+        self.find_live_created(
+            "auth.verification.created",
+            &[("identifier", identifier), ("value", value)],
+            verification_entity,
+            |v: &Verification| {
+                v.identifier == identifier && v.value == value && v.expires_at > Utc::now()
+            },
+        )
+        .await
     }
 
     async fn get_verification_by_value(&self, value: &str) -> AuthResult<Option<Verification>> {
@@ -859,7 +870,7 @@ impl VerificationOps for AllsourceAuthAdapter {
         &self,
         identifier: &str,
     ) -> AuthResult<Option<Verification>> {
-        self.find_live_verification(identifier, |_| true).await
+        self.find_live_verification(identifier).await
     }
 
     async fn consume_verification(
@@ -867,12 +878,49 @@ impl VerificationOps for AllsourceAuthAdapter {
         identifier: &str,
         value: &str,
     ) -> AuthResult<Option<Verification>> {
-        let verification = self.get_verification(identifier, value).await?;
-        if let Some(ref v) = verification {
-            self.tombstone_verification(&v.id, "auth.verification.consumed")
+        let candidates = self
+            .client
+            .find_recent_matching(
+                "auth.verification.created",
+                &[("identifier", identifier), ("value", value)],
+                MATCH_CANDIDATES,
+            )
+            .await
+            .map_err(AuthError::from)?;
+        let mut seen = std::collections::HashSet::new();
+        for event in candidates {
+            let Some(id) = event.payload.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if !seen.insert(id.to_owned()) {
+                continue;
+            }
+            let entity = verification_entity(id);
+            let current: Option<(Verification, u64)> = self
+                .client
+                .get_latest_versioned(&entity, ENTITY_WINDOW)
+                .await
+                .map_err(AuthError::from)?;
+            let Some((v, revision)) = current.filter(|(v, _)| {
+                v.id == id
+                    && v.identifier == identifier
+                    && v.value == value
+                    && v.expires_at > Utc::now()
+            }) else {
+                continue;
+            };
+            let consumed = self
+                .client
+                .compare_append(
+                    &entity,
+                    "auth.verification.consumed",
+                    verification_tombstone(id),
+                    revision,
+                )
                 .await?;
+            return Ok(consumed.then_some(v));
         }
-        Ok(verification)
+        Ok(None)
     }
 
     async fn delete_verification(&self, id: &str) -> AuthResult<()> {

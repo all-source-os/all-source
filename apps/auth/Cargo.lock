@@ -272,9 +272,9 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "better-auth"
-version = "0.8.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7af9b98ae78cf58964df7c79dc8be5ae7c899ad1ea2532aa5957117d8a416de0"
+checksum = "c13f256cc4f6d4bfadbddc7509e60775127ada519c3cfdfec3e7ca43dc211dd6"
 dependencies = [
  "argon2",
  "async-trait",
@@ -290,12 +290,13 @@ dependencies = [
  "serde_yaml",
  "thiserror 2.0.18",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
 [[package]]
 name = "better-auth-allsource"
-version = "0.14.15"
+version = "0.15.0"
 dependencies = [
  "async-trait",
  "better-auth-core",
@@ -311,9 +312,9 @@ dependencies = [
 
 [[package]]
 name = "better-auth-api"
-version = "0.8.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4f84768d8210ef32e30dda7d891262ed16705d2930b4abd5be17e75de36988b"
+checksum = "2c6995dff3b66876d0e380465232ab1bb9577276dc6c3fe0086f2c170bfbe23e"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -342,24 +343,39 @@ dependencies = [
 
 [[package]]
 name = "better-auth-core"
-version = "0.8.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c12ff9542e61404e4c9584ab86752b8350490452414d934e89df150d2672b79"
+checksum = "e89143c5bb1cb496a68d9c224c3e839bf6acab7199ca5e861b7104b2ad9a72af"
 dependencies = [
  "argon2",
  "async-trait",
  "base64",
+ "better-auth-derive",
  "chrono",
  "cookie",
  "glob-match",
+ "idna",
  "jsonwebtoken",
  "rand 0.8.5",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
  "tokio",
+ "tracing",
+ "url",
  "uuid",
  "validator",
+]
+
+[[package]]
+name = "better-auth-derive"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b2790280c6e40e478142f00ee7977136c7d6b890f720e847e6fe8afacfe521"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]
