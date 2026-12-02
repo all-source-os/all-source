@@ -109,6 +109,8 @@ struct IngestEvent<'a> {
     entity_id: &'a str,
     event_type: &'a str,
     payload: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_version: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -377,12 +379,35 @@ impl AllsourceClient {
         event_type: &str,
         payload: serde_json::Value,
     ) -> Result<(), AllsourceAuthError> {
+        self.append(entity_id, event_type, payload, None).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn compare_append(
+        &self,
+        entity_id: &str,
+        event_type: &str,
+        payload: serde_json::Value,
+        expected_version: u64,
+    ) -> Result<bool, AllsourceAuthError> {
+        self.append(entity_id, event_type, payload, Some(expected_version))
+            .await
+    }
+
+    async fn append(
+        &self,
+        entity_id: &str,
+        event_type: &str,
+        payload: serde_json::Value,
+        expected_version: Option<u64>,
+    ) -> Result<bool, AllsourceAuthError> {
         let url = format!("{}/api/v1/events", self.core_url);
         let event = IngestEvent {
             tenant_id: self.tenant_id.as_deref(),
             entity_id,
             event_type,
             payload,
+            expected_version,
         };
 
         self.fail_fast()?;
@@ -395,12 +420,16 @@ impl AllsourceClient {
             .await?;
 
         let status = resp.status();
+        if expected_version.is_some() && status == reqwest::StatusCode::CONFLICT {
+            self.reads().clear();
+            return Ok(false);
+        }
         if !status.is_success() {
             return Err(self.error_from(resp).await);
         }
 
         self.reads().clear();
-        Ok(())
+        Ok(true)
     }
 
     /// Query the latest event for an entity and deserialize the payload.
@@ -420,11 +449,44 @@ impl AllsourceClient {
         entity_id: &str,
         window: usize,
     ) -> Result<Option<T>, AllsourceAuthError> {
+        let events = self.windowed_events(entity_id, window).await?;
+        latest_payload(&events)
+    }
+
+    pub(crate) async fn get_latest_versioned<T: DeserializeOwned>(
+        &self,
+        entity_id: &str,
+        window: usize,
+    ) -> Result<Option<(T, u64)>, AllsourceAuthError> {
+        let events = self.windowed_events(entity_id, window).await?;
+        let Some(event) = newest_event(&events).filter(|event| !is_deleted(&event.payload)) else {
+            return Ok(None);
+        };
+        // Use the inspected event's version because the entity head can advance after the query snapshot.
+        let version = event
+            .version
+            .and_then(|version| u64::try_from(version).ok())
+            .filter(|version| *version > 0)
+            .ok_or_else(|| AllsourceAuthError::Api {
+                status: 0,
+                message: "AllSource did not return a version for the current verification".into(),
+            })?;
+        Ok(Some((
+            serde_json::from_value(event.payload.clone())?,
+            version,
+        )))
+    }
+
+    async fn windowed_events(
+        &self,
+        entity_id: &str,
+        window: usize,
+    ) -> Result<Arc<Vec<StoredEvent>>, AllsourceAuthError> {
         let mut events = self.entity_events(entity_id, window).await?;
         if events.len() >= window {
             events = self.entity_events(entity_id, ENTITY_HISTORY_LIMIT).await?;
         }
-        latest_payload(&events)
+        Ok(events)
     }
 
     /// The bounded session read; see [`SESSION_WINDOW`].
@@ -783,6 +845,7 @@ mod tests {
             entity_id: "auth-user:test",
             event_type: "auth.user.created",
             payload: serde_json::json!({"id":"test"}),
+            expected_version: None,
         };
         assert_eq!(
             serde_json::to_value(event).unwrap()["tenant_id"],

@@ -1,6 +1,6 @@
 [package]
 name = "better-auth-allsource"
-version = "0.14.16"
+version = "0.15.0"
 edition = "2021"
 description = "Allsource DatabaseAdapter for better-auth-rs — event-sourced auth persistence"
 license = "MIT"
@@ -15,7 +15,7 @@ native-tls = ["reqwest/native-tls"]
 
 [dependencies]
 async-trait = "0.1"
-better-auth-core = "0.8"
+better-auth-core = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 reqwest = { version = "0.13", features = ["json", "query"], default-features = false }
 serde = { version = "1", features = ["derive"] }

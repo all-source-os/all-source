@@ -3,7 +3,10 @@
 //! not honour `order`, and a rate-limit refusal fails fast.
 
 use better_auth_allsource::AllsourceAuthAdapter;
-use better_auth_core::{adapters::traits::SessionOps, error::AuthError, types::Session};
+use better_auth_core::{
+    adapters::traits::SessionOps, config::AuthConfig, error::AuthError, session::SessionManager,
+    types::Session,
+};
 use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -232,6 +235,53 @@ async fn a_newest_tombstone_beyond_the_window_still_hides_the_session() {
     let recorded = serve(events, Core::IgnoresOrder).await;
     assert!(read_session(&recorded).await.is_none());
     assert_eq!(limits(&recorded), ["16", "1000"]);
+}
+
+#[tokio::test]
+async fn core_010_session_manager_accepts_legacy_records_but_not_revoked_sessions() {
+    let created = event(
+        1,
+        "auth.session.created",
+        json!({
+            "id": "legacy-session",
+            "token": TOKEN,
+            "userId": "legacy-user",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "createdAt": "2026-10-01T00:00:00Z",
+            "updatedAt": "2026-10-01T00:00:00Z",
+            "activeOrganizationId": "legacy-org"
+        }),
+    );
+    for revoked in [false, true] {
+        let mut events = vec![created.clone()];
+        if revoked {
+            events.push(event(
+                2,
+                "auth.session.deleted",
+                json!({"_deleted": true, "id": format!("auth-session:{TOKEN}")}),
+            ));
+        }
+        let recorded = serve(events, Core::IgnoresOrder).await;
+        let adapter = AllsourceAuthAdapter::new(&recorded.url, &recorded.url, "test-key");
+        let mut config = AuthConfig::new("synthetic-only-config-secret-0000");
+        config.session.disable_session_refresh = true;
+        let session = SessionManager::new(Arc::new(config), Arc::new(adapter))
+            .get_session(TOKEN)
+            .await
+            .unwrap();
+        if revoked {
+            assert!(session.is_none());
+        } else {
+            let session = session.expect("unexpired legacy session");
+            assert!(session.active);
+            assert_eq!(session.user_id, "legacy-user");
+            assert_eq!(
+                session.active_organization_id.as_deref(),
+                Some("legacy-org")
+            );
+        }
+        assert_eq!(limits(&recorded), ["16"]);
+    }
 }
 
 #[tokio::test]
