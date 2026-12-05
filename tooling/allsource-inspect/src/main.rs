@@ -1,3 +1,4 @@
+mod archive_ratios;
 mod filter;
 mod lifecycle;
 mod read_models;
@@ -154,6 +155,24 @@ enum Command {
     /// Replay every read model's commit journal: commits, resets, bytes before the
     /// last reset, folded state, and changes that rewrite an identical value
     ReadModels,
+    /// Per-tenant compression ratios from Parquet footers (opens no store, reads
+    /// no column data): the calibration input for the decoded-byte admission ratio
+    ArchiveRatios {
+        /// Archive root, laid out `<tenant>/<yyyy-mm>/*.parquet`
+        storage: PathBuf,
+
+        /// Tenants below this many decoded bytes are left out of the maximum and aggregate
+        #[arg(long, default_value_t = archive_ratios::DECODED_FLOOR_BYTES)]
+        floor_bytes: u64,
+
+        /// Files whose footer declares more decoded bytes than this are counted
+        #[arg(long, default_value_t = archive_ratios::MAX_DECODED_BYTES_PER_FILE)]
+        decoded_limit_bytes: u64,
+
+        /// The deployed compressed-byte admission ratio
+        #[arg(long, default_value_t = archive_ratios::DEPLOYED_BYTE_RATIO)]
+        byte_ratio: u64,
+    },
 }
 
 #[tokio::main]
@@ -162,6 +181,14 @@ async fn main() -> anyhow::Result<()> {
 
     if let Command::Stores { root, max_depth } = &cli.command {
         return cmd_stores(root, *max_depth, &cli.format);
+    }
+    if let Command::ArchiveRatios { storage, floor_bytes, decoded_limit_bytes, byte_ratio } = &cli.command {
+        let options = archive_ratios::Options {
+            floor_bytes: *floor_bytes,
+            decoded_limit_bytes: *decoded_limit_bytes,
+            byte_ratio: *byte_ratio,
+        };
+        return cmd_archive_ratios(storage, &options, &cli.format);
     }
 
     let data_dir = cli
@@ -172,7 +199,7 @@ async fn main() -> anyhow::Result<()> {
     let core = stores::open_read_only(data_dir).await?;
 
     match cli.command {
-        Command::Stores { .. } => {}
+        Command::Stores { .. } | Command::ArchiveRatios { .. } => {}
         Command::Events {
             entity_id,
             event_type,
@@ -309,6 +336,19 @@ async fn cmd_lifecycle(
         .filter(|line| state.is_none_or(|s| line["state"] == s))
         .collect();
     print_lifecycle(format, &lines);
+    Ok(())
+}
+
+fn cmd_archive_ratios(
+    storage: &std::path::Path,
+    options: &archive_ratios::Options,
+    format: &OutputFormat,
+) -> anyhow::Result<()> {
+    let report = archive_ratios::measure(storage, options)?;
+    match format {
+        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+        OutputFormat::Table => archive_ratios::print_table(&report),
+    }
     Ok(())
 }
 
