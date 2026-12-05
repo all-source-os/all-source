@@ -9,7 +9,7 @@ use crate::{
     },
     error::{AllSourceError, Result},
     infrastructure::{
-        hash_state::{FastDashMap, fast_dashmap, fast_map},
+        hash_state::{FastDashMap, FastMap, fast_dashmap, fast_map},
         persistence::archive_budget::ArchiveReadBudget,
     },
 };
@@ -135,6 +135,39 @@ pub fn commit_head(payload: &Value) -> Result<CommitHead> {
 /// building it.
 pub fn commit_head_json(payload: &str) -> Result<CommitHead> {
     Ok(serde_json::from_str(payload)?)
+}
+
+/// Collects one model's commits, keeping only those at or above the newest
+/// decodable reset seen so far. A payload whose head cannot be decoded counts
+/// as not a reset; below the newest reset it is dropped, above it the fold
+/// reaches it and fails, as a restore from revision 0 would.
+struct JournalFromNewestReset {
+    commits: FastMap<uuid::Uuid, Event>,
+    newest_reset: Option<i64>,
+}
+
+impl Default for JournalFromNewestReset {
+    fn default() -> Self {
+        Self {
+            commits: fast_map(),
+            newest_reset: None,
+        }
+    }
+}
+
+impl JournalFromNewestReset {
+    fn add(&mut self, event: &Event) {
+        let version = event.version();
+        if self.newest_reset.is_some_and(|reset| version < reset) {
+            return;
+        }
+        let is_reset = commit_head(event.payload()).is_ok_and(|head| head.reset);
+        if is_reset && self.newest_reset.is_none_or(|reset| version > reset) {
+            self.newest_reset = Some(version);
+            self.commits.retain(|_, kept| kept.version() >= version);
+        }
+        self.commits.entry(event.id).or_insert_with(|| event.clone());
+    }
 }
 
 /// Folds commit payloads in journal order, starting from an empty model at
@@ -320,22 +353,24 @@ fn row_bytes(key: &str, state: Option<&Value>) -> Result<usize> {
 }
 
 impl EventStore {
-    /// The model's journal is one entity, so only that entity's archived rows
-    /// are decoded; the rest of the tenant's history never counts against the
-    /// strict budget.
+    /// The model's journal from its newest reset, or whole when it has none.
+    /// The journal is one entity, so only that entity's archived rows are
+    /// decoded; the rest of the tenant's history never counts against the
+    /// strict budget. Commits below the newest reset seen so far are dropped
+    /// as they are read, since a reset clears everything before it.
     pub(super) fn read_model_journal(&self, tenant: &str, entity: &str) -> Result<Vec<Event>> {
         let mut budget = ArchiveReadBudget::new(self.strict_archive_limits.clone());
         // Held across both reads so eviction cannot drop a flushed commit
         // from memory between the archive scan and the memory scan.
         let _resident = self.cache_residency_gate.read();
-        let mut journal = fast_map();
+        let mut journal = JournalFromNewestReset::default();
         if let Some(storage) = &self.storage {
             storage
                 .read()
                 .visit_retained_entity(tenant, entity, &mut budget, |event, work| {
                     work.check()?;
                     if event.event_type_str() == MODEL_EVENT {
-                        journal.insert(event.id, event.clone());
+                        journal.add(event);
                     }
                     Ok(())
                 })?;
@@ -346,9 +381,9 @@ impl EventStore {
                 && e.entity_id_str() == entity
                 && e.event_type_str() == MODEL_EVENT
         }) {
-            journal.entry(event.id).or_insert_with(|| event.clone());
+            journal.add(event);
         }
-        let mut commits: Vec<_> = journal.into_values().collect();
+        let mut commits: Vec<_> = journal.commits.into_values().collect();
         // Id breaks version ties so the replay order is reproducible.
         commits.sort_by_key(|event| (event.version(), event.id));
         Ok(commits)
@@ -356,7 +391,12 @@ impl EventStore {
 
     fn restore_read_model(&self, tenant: &str, entity: &str) -> Result<ReadModel> {
         let commits = self.read_model_journal(tenant, entity)?;
-        fold_journal(0, commits.iter().map(Event::payload))
+        let seed = commits
+            .first()
+            .and_then(|event| commit_head(event.payload()).ok())
+            .filter(|head| head.reset)
+            .map_or(0, |head| head.expected_revision);
+        fold_journal(seed, commits.iter().map(Event::payload))
     }
 
     pub fn commit_read_model(&self, tenant: &str, name: &str, commit: ModelCommit) -> Result<u64> {
