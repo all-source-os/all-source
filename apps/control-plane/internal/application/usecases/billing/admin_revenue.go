@@ -49,9 +49,16 @@ func TenantPlan(t *entities.Tenant) (tier, status string, monthlyUSD float64) {
 
 // AdminRevenueUseCase computes revenue metrics from subscription data.
 type AdminRevenueUseCase struct {
-	tenantRepo repositories.TenantRepository
-	auditRepo  repositories.AuditRepository
-	lsClient   clients.LemonSqueezyClient
+	tenantRepo    repositories.TenantRepository
+	auditRepo     repositories.AuditRepository
+	lsClient      clients.LemonSqueezyClient
+	multiCurrency bool
+}
+
+// WithMultiCurrency disables USD-only estimates when multiple currencies may exist.
+func (uc *AdminRevenueUseCase) WithMultiCurrency(enabled bool) *AdminRevenueUseCase {
+	uc.multiCurrency = enabled
+	return uc
 }
 
 // NewAdminRevenueUseCase creates a new AdminRevenueUseCase.
@@ -69,6 +76,9 @@ func NewAdminRevenueUseCase(
 
 // Execute computes revenue metrics for the given time range.
 func (uc *AdminRevenueUseCase) Execute(ctx context.Context, req dto.AdminRevenueRequest, adminUserID string) (*dto.AdminRevenueResponse, error) {
+	if uc.multiCurrency {
+		return nil, fmt.Errorf("multi-currency revenue reporting is unavailable")
+	}
 	months := rangeToMonths(req.Range)
 
 	tenants, err := uc.tenantRepo.FindAll()

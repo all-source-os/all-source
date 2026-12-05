@@ -1,4 +1,6 @@
 import { Section } from "@allsource/ui";
+import { headers } from "next/headers";
+import { currencyForRequest } from "@/lib/billing-geolocation";
 import FAQ from "@/components/sections/faq";
 import PricingSection from "@/components/sections/pricing";
 import { siteConfig } from "@/lib/config";
@@ -63,7 +65,9 @@ export default async function PricingPage() {
   // the cards, matrix, and price row all start at Indie. (siteConfig.pricing still
   // carries Self-Host for the authenticated dashboard's legacy-tenant rendering.)
   const tiers = siteConfig.pricing.filter((p) => !p.isSelfHost);
-  const catalog = await fetchCatalog();
+  const regional = process.env.BILLING_REGIONAL_PRICING_ENABLED === "true";
+  const currency = regional ? await currencyForRequest(new Headers(await headers())) : undefined;
+  const catalog = currency === null ? null : await fetchCatalog(currency);
   const prices = indexByTier(catalog);
   const productJsonLd = softwareApplicationSchema(catalog);
 

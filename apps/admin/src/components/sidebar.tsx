@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  Globe2,
   Gauge,
   Handshake,
   HeartPulse,
@@ -37,6 +38,7 @@ const navigation = [
   { name: "Efficiency", href: "/comms-efficiency", icon: Gauge },
   { name: "Monitoring", href: "/monitoring", icon: Activity },
   { name: "Billing", href: "/billing", icon: CreditCard },
+  { name: "Regional pricing", href: "/regional-pricing", icon: Globe2 },
   { name: "Security", href: "/security", icon: ShieldCheck },
 ];
 

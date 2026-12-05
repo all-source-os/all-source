@@ -103,6 +103,7 @@ type CheckoutResponse struct {
 // SubscriptionResponse contains subscription details from LemonSqueezy.
 type SubscriptionResponse struct {
 	ID                     string `json:"id"`
+	StoreID                int    `json:"store_id"`
 	Status                 string `json:"status"`
 	VariantID              int    `json:"variant_id"`
 	ProductID              int    `json:"product_id"`
@@ -392,6 +393,7 @@ func (c *lemonSqueezyClient) GetSubscription(ctx context.Context, subscriptionID
 
 	return &SubscriptionResponse{
 		ID:                     respEnvelope.Data.ID,
+		StoreID:                attrs.StoreID,
 		Status:                 attrs.Status,
 		VariantID:              attrs.VariantID,
 		ProductID:              attrs.ProductID,
@@ -437,6 +439,7 @@ func (c *lemonSqueezyClient) UpdateSubscription(ctx context.Context, subscriptio
 	}
 	return &SubscriptionResponse{
 		ID:         respEnvelope.Data.ID,
+		StoreID:    attrs.StoreID,
 		Status:     attrs.Status,
 		VariantID:  attrs.VariantID,
 		ProductID:  attrs.ProductID,
@@ -549,7 +552,7 @@ func (c *lemonSqueezyClient) getVariantCategory(ctx context.Context, variantID, 
 	if fmt.Sprint(price.VariantID) != variantID || price.Category != category || price.Scheme != "standard" ||
 		price.UsageAggregation != nil || price.UnitPrice == nil || *price.UnitPrice <= 0 ||
 		price.SetupFeeEnabled ||
-		(category == "subscription" && (price.RenewalIntervalQuantity != 1 || (price.RenewalIntervalUnit != "month" && price.RenewalIntervalUnit != "year"))) ||
+		(category == "subscription" && (price.RenewalIntervalQuantity != 1 || (price.RenewalIntervalUnit != billingIntervalMonth && price.RenewalIntervalUnit != billingIntervalYear))) ||
 		(category == "one_time" && (price.RenewalIntervalQuantity != 0 || price.RenewalIntervalUnit != "")) {
 		return nil, fmt.Errorf("variant %s has an unsupported current Price model", variantID)
 	}

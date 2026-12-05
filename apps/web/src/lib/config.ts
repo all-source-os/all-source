@@ -311,7 +311,7 @@ export const siteConfig = {
     {
       question: "How much does AllSource cost?",
       answer:
-        "Hosted AllSource starts at £18.99/month for Indie (500K events/month, 25 GB outbound data, 3 streams). Studio is £78.99/month (5M events, 150 GB outbound data, unlimited streams) and Scale is £298.99/month (50M events, 750 GB outbound data). Data allowances reset each UTC calendar month, including annual plans. Enterprise has a custom finite allowance. The live LemonSqueezy catalog is authoritative for subscription prices.",
+        "Hosted AllSource offers Indie, Studio, and Scale plans, with prices shown above in your local billing currency. Data allowances reset each UTC calendar month, including annual plans. Enterprise pricing and allowances are custom.",
     },
     {
       question: "Does AllSource have a free tier?",

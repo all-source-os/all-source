@@ -29,7 +29,7 @@ func (uc *GetCatalogUseCase) loadSnapshot(ctx context.Context, now time.Time) {
 	if uc.store == nil {
 		return
 	}
-	entry, err := uc.store.GetConfig(ctx, catalogStoreKey)
+	entry, err := uc.store.GetConfig(ctx, uc.storeKey)
 	if err != nil || entry == nil {
 		return // missing entry is normal on first deployment
 	}
@@ -135,7 +135,7 @@ func (uc *GetCatalogUseCase) refreshCatalog(now time.Time) {
 		data, err := json.Marshal(snap)
 		if err == nil {
 			err = uc.store.SetConfig(ctx, clients.SetConfigRequest{
-				Key: catalogStoreKey, Value: string(data), ChangedBy: "billing-catalog",
+				Key: uc.storeKey, Value: string(data), ChangedBy: "billing-catalog",
 			})
 		}
 		if err != nil {

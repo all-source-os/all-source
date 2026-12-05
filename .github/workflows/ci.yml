@@ -190,6 +190,7 @@ jobs:
               - 'apps/control-plane/**'
             web:
               - 'apps/web/**'
+              - 'apps/admin/**'
               - 'packages/ui/**'
               - 'package.json'
               - 'bun.lock'
@@ -231,6 +232,27 @@ jobs:
 
       - name: Verify public backdrop matches supplied logo
         run: bun --cwd apps/web test src/__tests__/brand-background.test.ts
+
+  admin-regional-pricing:
+    name: Admin Regional Pricing
+    needs: [workflow-lint, workflow-validate, changes]
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.9
+      - name: Install dependencies
+        run: timeout -k 15 240 bun install --frozen-lockfile
+      - name: Install browser
+        run: timeout -k 15 240 bunx playwright install --with-deps chromium
+      - name: Verify stakeholder access and invoices
+        working-directory: apps/admin
+        env:
+          CI: ''
+        run: timeout -k 15 180 bun run test:e2e:regional --reporter=line
 
   # ============================================================================
   # Rust Quality Gates (Core Service)
@@ -1045,6 +1067,7 @@ jobs:
       - version-check
       - changes
       - web-brand
+      - admin-regional-pricing
       - rust-quality
       - prime-quality
       - better-auth-quality
@@ -1095,6 +1118,7 @@ jobs:
             # suite is waved through green.
             check_job "Detect Changes" "${{ needs.changes.result }}" "true"
             check_job "Web Brand Color" "${{ needs.web-brand.result }}" "${{ needs.changes.outputs.web == 'true' || needs.changes.outputs.workflows == 'true' }}"
+            check_job "Admin Regional Pricing" "${{ needs.admin-regional-pricing.result }}" "${{ needs.changes.outputs.web == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Rust Quality" "${{ needs.rust-quality.result }}" "${{ needs.changes.outputs.rust == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Prime MCP Quality" "${{ needs.prime-quality.result }}" "${{ needs.changes.outputs.prime == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "better-auth-allsource Quality" "${{ needs.better-auth-quality.result }}" "${{ needs.changes.outputs.better-auth == 'true' || needs.changes.outputs.workflows == 'true' }}"

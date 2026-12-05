@@ -34,6 +34,13 @@ type SyncSubscriptionsUseCase struct {
 	lsClient    clients.LemonSqueezyClient
 	updateSubUC *UpdateSubscriptionMetadataUseCase
 	variantTier VariantTierMap // variant id → tier (reverse of LEMON_SQUEEZY_VARIANT_MAP)
+	stripe      *StripeSubscriptionUseCase
+}
+
+// WithStripe reconciles Stripe subscriptions through their own provider.
+func (uc *SyncSubscriptionsUseCase) WithStripe(stripe *StripeSubscriptionUseCase) *SyncSubscriptionsUseCase {
+	uc.stripe = stripe
+	return uc
 }
 
 // NewSyncSubscriptionsUseCase constructs the reconciliation use case.
@@ -65,6 +72,18 @@ func (uc *SyncSubscriptionsUseCase) Execute(ctx context.Context, tenantID string
 	changed := false
 	effective := ""
 	for id, ref := range subs {
+		if ref.PaymentProvider == providerStripe {
+			if uc.stripe == nil {
+				continue
+			}
+			if err := uc.stripe.Sync(ctx, id); err != nil {
+				return &SubSyncResult{TenantID: tenantID, Error: err}, err
+			}
+			continue
+		}
+		if uc.lsClient == nil {
+			continue
+		}
 		lsSub, err := uc.lsClient.GetSubscription(ctx, id)
 		if err != nil || lsSub == nil {
 			// Leave the tracked record as-is on a transient read failure.
@@ -99,7 +118,7 @@ func (uc *SyncSubscriptionsUseCase) Execute(ctx context.Context, tenantID string
 
 // ExecuteAll reconciles every active tenant. nil LS client → no-op.
 func (uc *SyncSubscriptionsUseCase) ExecuteAll(ctx context.Context) []SubSyncResult {
-	if uc.lsClient == nil {
+	if uc.lsClient == nil && uc.stripe == nil {
 		return nil
 	}
 	tenants, err := uc.tenantRepo.FindActive()
