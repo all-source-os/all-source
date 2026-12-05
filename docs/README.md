@@ -317,6 +317,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Gateway config strip outage (2026-11-06)](reports/2026-11-06-gateway-config-strip-outage.md): `api.all-source.xyz` served nothing for 32.5 minutes after a config file was replaced by an empty one.
 - [Infrastructure costs status (2026-11-08)](reports/2026-11-08-infra-costs-status.html): Fly machines, volumes, gateway egress and the actions that cut cost.
 - [Infrastructure costs status (2026-11-28)](reports/2026-11-28-infra-costs-status.html): Fly down $17.19/month to $127.68, gateway egress down to 2.25 GB/day, Core's 16 GB sizing.
+- [Infrastructure costs status (2026-12-04)](reports/2026-12-04-infra-costs-status.md): effect of the November measures, the Fly dashboard questions answered, Longhand's remaining read load, Core ready for 12 GB.
 
 ### Verification reports
 
