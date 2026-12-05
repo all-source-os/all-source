@@ -117,6 +117,44 @@ pub struct ModelCommit {
     pub changes: BTreeMap<String, Option<Value>>,
 }
 
+/// The fields of a commit that decide where a fold may start. Restore and the
+/// archive trim both read resets through this, so they agree on which commit is
+/// a model's newest reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct CommitHead {
+    pub expected_revision: u64,
+    #[serde(default)]
+    pub reset: bool,
+}
+
+pub fn commit_head(payload: &Value) -> Result<CommitHead> {
+    Ok(CommitHead::deserialize(payload)?)
+}
+
+/// Folds commit payloads in journal order, starting from an empty model at
+/// `seed_revision`. Seeding with a reset's `expected_revision` gives the same
+/// state as folding from 0, because a reset clears everything a fold carries
+/// except the revision.
+pub fn fold_journal<'a>(
+    seed_revision: u64,
+    payloads: impl IntoIterator<Item = &'a Value>,
+) -> Result<ReadModel> {
+    let mut model = ReadModel {
+        revision: seed_revision,
+        ..ReadModel::default()
+    };
+    for payload in payloads {
+        let commit: ModelCommit = serde_json::from_value(payload.clone())?;
+        if commit.expected_revision != model.revision {
+            return Err(AllSourceError::StorageError(
+                "read model journal is incomplete".into(),
+            ));
+        }
+        model.apply(&commit, model.revision + 1)?;
+    }
+    Ok(model)
+}
+
 #[derive(Debug, Serialize)]
 pub struct ModelPage {
     pub revision: u64,
@@ -216,6 +254,28 @@ impl ReadModel {
         Ok(())
     }
 
+    /// Every field a fold produces, so a field added to `ReadModel` fails to
+    /// compile here until it is either compared or named as excluded.
+    pub fn same_fold_state(&self, other: &ReadModel) -> bool {
+        let ReadModel {
+            revision,
+            checkpoint,
+            ready,
+            rows,
+            bytes,
+            versions,
+            reset_revision,
+            accessed: _,
+        } = self;
+        *revision == other.revision
+            && *checkpoint == other.checkpoint
+            && *ready == other.ready
+            && *rows == other.rows
+            && *bytes == other.bytes
+            && *versions == other.versions
+            && *reset_revision == other.reset_revision
+    }
+
     fn meta(&self) -> ModelMeta {
         ModelMeta {
             revision: self.revision,
@@ -290,17 +350,7 @@ impl EventStore {
 
     fn restore_read_model(&self, tenant: &str, entity: &str) -> Result<ReadModel> {
         let commits = self.read_model_journal(tenant, entity)?;
-        let mut model = ReadModel::default();
-        for event in commits {
-            let commit: ModelCommit = serde_json::from_value(event.payload().clone())?;
-            if commit.expected_revision != model.revision {
-                return Err(AllSourceError::StorageError(
-                    "read model journal is incomplete".into(),
-                ));
-            }
-            model.apply(&commit, model.revision + 1)?;
-        }
-        Ok(model)
+        fold_journal(0, commits.iter().map(Event::payload))
     }
 
     pub fn commit_read_model(&self, tenant: &str, name: &str, commit: ModelCommit) -> Result<u64> {
@@ -612,3 +662,7 @@ impl EventStore {
         Ok(page)
     }
 }
+
+#[cfg(test)]
+#[path = "store_read_model_tests.rs"]
+mod tests;
