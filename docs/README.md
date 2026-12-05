@@ -294,6 +294,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Prime voice file](proposals/PRIME_VOICE_FILE.md): a durable, queryable identity index; a proposal with a shipped thin layer.
 - [Regional independence](proposals/REGIONAL_INDEPENDENCE.md): steps 1 and 2 of the proposal; steps 3 to 5 not planned.
 - [Self-service onboarding gap analysis](proposals/SELF_SERVICE_ONBOARDING.md): gaps in self-service onboarding, dated 2026-03-27.
+- [Skill and text storage in Core](proposals/SKILL_TEXT_STORAGE.md): content-addressed blobs, a hash manifest for the skill catalog, and payloads as bytes in memory; proposal, 2026-12-05.
 - [Sustainable data strategy](proposals/SUSTAINABLE_DATA_STRATEGY.md): draft proposal, 2026-04-26.
 - [Team sync setup](proposals/TEAM_SYNC_SETUP.md): priority assessment for sharing chronis tasks through the hosted instance.
 - [Unified auth, teams and roles](proposals/UNIFIED_AUTH_TEAMS.md): OAuth bridge, teams, and agent and human roles.
