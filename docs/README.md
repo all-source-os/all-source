@@ -274,6 +274,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Core memory bound: review round 17](plans/2026-11-12-core-memory-bound-design-review-r17.md): review round record.
 - [Core memory bound: plan](plans/2026-11-12-core-memory-bound-plan.md): quality gates, the testing approach and the stories from manifest commits through the S1 run.
 - [SDK work queues: brief](plans/2026-12-05-sdk-work-queues-brief.md): a queue API in all four SDKs over OCC claims, an open-set view and change-driven workers; Longhand's queue reads ~1,800 times per changed item today.
+- [SDK work queues: design](plans/2026-12-05-sdk-work-queues-design.md): item entities with `seq`-stamped OCC claims, a `queue_<name>` open-set view, an opt-in `status.initial`/`on_reject` fold change, 25 contract fixtures and a Semantic ISA section.
 
 ### Proposals
 
