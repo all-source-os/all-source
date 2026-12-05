@@ -173,6 +173,11 @@ pub struct EventStore {
 
     feed_indexes: FastDashMap<String, feed::FeedIndex>,
     feed_indexes_charge: MapCharge,
+    /// Per tenant, odd while one of its archive files is being renamed in
+    /// place; see [`feed::ArchiveRename`]. Outlives the tenant's feed index,
+    /// which a rename must not reset.
+    archive_generations: FastDashMap<String, u64>,
+    archive_generations_charge: MapCharge,
     /// `ALLSOURCE_FEED_DURABLE_LOG`; `None` when off.
     feed_log: Option<Arc<crate::infrastructure::persistence::feed_log::FeedLog>>,
     read_models: parking_lot::Mutex<std::collections::HashMap<String, read_model::ReadModel>>,
@@ -517,6 +522,11 @@ impl EventStore {
             feed_indexes_charge: MapCharge::new(
                 Owner::FeedIndex,
                 size_of::<(String, feed::FeedIndex)>(),
+            ),
+            archive_generations: fast_dashmap(),
+            archive_generations_charge: MapCharge::new(
+                Owner::FeedIndex,
+                size_of::<(String, u64)>(),
             ),
             feed_log: feed::open_feed_log(config.wal_dir.as_deref(), config.read_only),
             read_models: parking_lot::Mutex::new(std::collections::HashMap::new()),
