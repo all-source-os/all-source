@@ -183,7 +183,26 @@ evidence. Blocked by US-002 through US-008.
 
 ### Calibration result
 
-Filled by US-002: `decoded_ratio`, the over-limit file count, the confirmed compaction decoded cap.
+Measured on 2026-12-05 from a read-only copy of the production archive (69 tenants, 126 files, 874,294 rows,
+379,095,961 bytes on disk, 1,405,296,888 decoded, all Snappy):
+[2026-12-05-parquet-zstd-archive-ratios.json](../reports/data/2026-12-05-parquet-zstd-archive-ratios.json).
+Summary only; per-tenant rows are withheld because tenant ids are customer emails.
+
+| Figure | Value |
+|---|---|
+| Tenants at or above the 1 MiB decoded floor | 8 |
+| file ÷ decoded: max, min, aggregate | 0.9203, 0.1653, 0.2694 |
+| `decoded_ratio = ceil(16 × max)` | 15 |
+| Files over `MAX_DECODED_BYTES_PER_FILE` | **1** |
+| Decoded bytes per row, tenants above the floor | 152 to 7,556 |
+
+**The flow stops here (design Acceptance 1).** One existing file already declares more than 128 MiB decoded,
+so it cannot be erased today either, and a repair path is designed before this ships. That is a design change:
+the flow returns to Spec. US-003 onward wait for the new approval.
+
+The 128 MiB compaction decoded cap is not confirmed. Design item 4 assumed it matches a 32 MiB Snappy input at
+about 4×; at the minimum ratio, 0.1653, a 32 MiB input decodes to about 194 MiB, so the cap would bind under
+Snappy for that tenant. The revised design sets the cap.
 
 ### Functional requirements
 - FR-1: New and rewritten archive files are written with ZSTD level 3 through `archive_compression()`.
@@ -203,4 +222,5 @@ Filled by US-002: `decoded_ratio`, the over-limit file count, the confirmed comp
   Recorded in `docs/manual-and-external-actions.md`.
 
 ### Open questions
-- None. US-002 can stop the flow if any existing file is over the decoded limit.
+- The repair path for existing files over the decoded limit, and the compaction decoded cap: both go to a
+  revised design (see Calibration result).

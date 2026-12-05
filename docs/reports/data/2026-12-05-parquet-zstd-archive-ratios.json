@@ -1,0 +1,29 @@
+{
+  "source": "read-only copy of allsource-core /app/data/storage, taken 2026-12-05 with fly ssh sftp get. Every file is Snappy.",
+  "command": "allsource-inspect --format json archive-ratios <copy>/storage. Summary only: per-tenant rows are withheld because tenant ids are customer emails.",
+  "totals": {
+    "tenants": 69,
+    "files": 126,
+    "rows": 874294,
+    "file_bytes": 379095961,
+    "decoded_bytes": 1405296888,
+    "codecs": [
+      "SNAPPY"
+    ]
+  },
+  "summary": {
+    "floor_bytes": 1048576,
+    "decoded_limit_bytes": 134217728,
+    "byte_ratio": 16,
+    "tenants_above_floor": 8,
+    "max_file_to_decoded": 0.9203478622286326,
+    "min_file_to_decoded": 0.1653417510675327,
+    "aggregate_file_to_decoded": 0.2693571802295187,
+    "decoded_ratio": 15,
+    "files_over_decoded_limit": 1
+  },
+  "above_floor_decoded_bytes_per_row": {
+    "min": 152,
+    "max": 7556
+  }
+}
