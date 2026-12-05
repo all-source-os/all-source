@@ -1,4 +1,4 @@
-use super::EventStore;
+use super::{EntityVersionKey, EventStore};
 use crate::{
     domain::entities::Event,
     infrastructure::{
@@ -6,7 +6,11 @@ use crate::{
         observability::heap::{StructureSize, hash_entry_bytes, json_heap_bytes},
     },
 };
-use std::mem::size_of;
+use std::{hash::Hash, mem::size_of};
+
+fn version_key_bytes((tenant_id, entity_id): &EntityVersionKey) -> usize {
+    tenant_id.len() + entity_id.len()
+}
 
 /// Events walked per estimate; the rest are extrapolated from them, which
 /// keeps the read lock short on a store holding hundreds of thousands.
@@ -20,10 +24,14 @@ fn event_heap_bytes(event: &Event) -> usize {
         + event.metadata.as_ref().map_or(0, json_heap_bytes)
 }
 
-fn keyed_map<V>(name: &'static str, map: &FastDashMap<String, V>) -> StructureSize {
+fn keyed_map<K: Eq + Hash, V>(
+    name: &'static str,
+    map: &FastDashMap<K, V>,
+    key_heap_bytes: impl Fn(&K) -> usize,
+) -> StructureSize {
     let bytes: usize = map
         .iter()
-        .map(|item| hash_entry_bytes::<String, V>() + item.key().len())
+        .map(|item| hash_entry_bytes::<K, V>() + key_heap_bytes(item.key()))
         .sum();
     StructureSize {
         name,
@@ -38,14 +46,20 @@ impl EventStore {
     pub fn resident_structures(&self) -> Vec<StructureSize> {
         let mut sizes = vec![self.resident_events()];
         sizes.extend(self.index.resident_structures());
-        sizes.push(keyed_map("entity_versions", &self.entity_versions));
+        sizes.push(keyed_map(
+            "entity_versions",
+            &self.entity_versions,
+            version_key_bytes,
+        ));
         sizes.push(keyed_map(
             "version_index_tenants",
             &self.version_index_tenants,
+            String::len,
         ));
         sizes.push(keyed_map(
             "version_index_entities",
             &self.version_index_entities,
+            version_key_bytes,
         ));
         sizes.push(StructureSize {
             name: "feed_indexes",

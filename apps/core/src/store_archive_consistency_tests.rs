@@ -15,7 +15,7 @@ fn cold_archive_window_reports_version_before_filtering_and_paging() {
         store.flush_storage().unwrap();
     }
     let store = EventStore::with_config(EventStoreConfig::with_persistence(directory.path()));
-    assert_eq!(store.get_entity_version("synthetic-entity"), 0);
+    assert_eq!(store.get_entity_version(TENANT, "synthetic-entity"), 0);
     let request = QueryEventsRequest {
         as_of_valid: None,
         since_valid: None,
@@ -37,11 +37,11 @@ fn cold_archive_window_reports_version_before_filtering_and_paging() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].version, 1);
     assert_eq!(total, 3);
-    assert_eq!(store.get_entity_version("synthetic-entity"), 3);
+    assert_eq!(store.get_entity_version(TENANT, "synthetic-entity"), 3);
     assert_eq!(store.total_events(), 0);
     assert!(!store.is_tenant_loaded(TENANT));
     let store = EventStore::with_config(EventStoreConfig::with_persistence(directory.path()));
-    assert_eq!(store.get_entity_version("synthetic-entity"), 0);
+    assert_eq!(store.get_entity_version(TENANT, "synthetic-entity"), 0);
     let (events, total) = store
         .query_window_from_archive(
             &QueryEventsRequest {
@@ -59,7 +59,7 @@ fn cold_archive_window_reports_version_before_filtering_and_paging() {
         .unwrap();
     assert!(events.is_empty());
     assert_eq!(total, 0);
-    assert_eq!(store.get_entity_version("synthetic-entity"), 3);
+    assert_eq!(store.get_entity_version(TENANT, "synthetic-entity"), 3);
 }
 
 fn event() -> Event {
@@ -225,7 +225,7 @@ fn eviction_does_not_lower_an_entity_version() {
         .ingest_with_expected_version(&event(), Some(1))
         .unwrap();
     store.flush_storage().unwrap();
-    assert_eq!(store.get_entity_version("synthetic-entity"), 2);
+    assert_eq!(store.get_entity_version(TENANT, "synthetic-entity"), 2);
 
     store.evict_tenant(TENANT);
     assert_eq!(
@@ -234,7 +234,7 @@ fn eviction_does_not_lower_an_entity_version() {
         "the cache should have been dropped"
     );
     assert_eq!(
-        store.get_entity_version("synthetic-entity"),
+        store.get_entity_version(TENANT, "synthetic-entity"),
         2,
         "eviction lowered a version that is still on disk"
     );
@@ -263,7 +263,10 @@ fn ingest_persists_the_version_it_reports() {
         let store = EventStore::with_config(EventStoreConfig::with_persistence(directory.path()));
         for expected in 1..=3 {
             store.ingest(&event()).unwrap();
-            assert_eq!(store.get_entity_version("synthetic-entity"), expected);
+            assert_eq!(
+                store.get_entity_version(TENANT, "synthetic-entity"),
+                expected
+            );
         }
         let stored = store
             .query(&QueryEventsRequest {
@@ -431,7 +434,7 @@ async fn eviction_between_hydration_and_version_check_cannot_authorize_a_stale_w
     tokio::time::timeout(Duration::from_secs(1), async {
         while !store
             .version_index_entities
-            .contains_key("synthetic-entity")
+            .contains_key(&(TENANT.to_string(), "synthetic-entity".to_string()))
         {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }

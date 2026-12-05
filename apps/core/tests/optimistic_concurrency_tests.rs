@@ -27,7 +27,7 @@ fn create_test_event(entity_id: &str, event_type: &str) -> Event {
 #[test]
 fn test_entity_version_starts_at_zero() {
     let store = EventStore::new();
-    assert_eq!(store.get_entity_version("nonexistent"), 0);
+    assert_eq!(store.get_entity_version("default", "nonexistent"), 0);
 }
 
 #[test]
@@ -37,9 +37,9 @@ fn test_entity_version_increments_on_ingest() {
     for i in 1..=3 {
         let event = create_test_event("e1", "user.created");
         store.ingest(&event).unwrap();
-        assert_eq!(store.get_entity_version("e1"), i);
+        assert_eq!(store.get_entity_version("default", "e1"), i);
     }
-    assert_eq!(store.get_entity_version("e1"), 3);
+    assert_eq!(store.get_entity_version("default", "e1"), 3);
 }
 
 #[test]
@@ -56,8 +56,8 @@ fn test_entity_versions_independent_per_entity() {
         .ingest(&create_test_event("e2", "user.created"))
         .unwrap();
 
-    assert_eq!(store.get_entity_version("e1"), 2);
-    assert_eq!(store.get_entity_version("e2"), 1);
+    assert_eq!(store.get_entity_version("default", "e1"), 2);
+    assert_eq!(store.get_entity_version("default", "e2"), 1);
 }
 
 #[test]
@@ -84,8 +84,8 @@ fn test_entity_version_survives_wal_restart() {
             .ingest(&create_test_event("e2", "user.created"))
             .unwrap();
 
-        assert_eq!(store.get_entity_version("e1"), 3);
-        assert_eq!(store.get_entity_version("e2"), 1);
+        assert_eq!(store.get_entity_version("default", "e1"), 3);
+        assert_eq!(store.get_entity_version("default", "e2"), 1);
     }
 
     // Phase 2: Restart — recover from WAL
@@ -97,8 +97,8 @@ fn test_entity_version_survives_wal_restart() {
         };
         let store = EventStore::with_config(config);
 
-        assert_eq!(store.get_entity_version("e1"), 3);
-        assert_eq!(store.get_entity_version("e2"), 1);
+        assert_eq!(store.get_entity_version("default", "e1"), 3);
+        assert_eq!(store.get_entity_version("default", "e2"), 1);
     }
 }
 
@@ -145,7 +145,7 @@ fn test_expected_version_mismatch_returns_conflict() {
     }
 
     // Entity version should still be 1 (write was rejected)
-    assert_eq!(store.get_entity_version("e1"), 1);
+    assert_eq!(store.get_entity_version("default", "e1"), 1);
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn test_concurrent_writes_one_wins_one_loses() {
         other => panic!("Expected VersionConflict, got: {other:?}"),
     }
 
-    assert_eq!(store.get_entity_version("e1"), 2);
+    assert_eq!(store.get_entity_version("default", "e1"), 2);
 }
 
 #[test]
@@ -240,13 +240,13 @@ fn test_query_by_entity_includes_entity_version() {
     assert_eq!(events.len(), 3);
     // entity_version is returned by the HTTP handler, not the store.query() method.
     // Verify get_entity_version works correctly.
-    assert_eq!(store.get_entity_version("e1"), 3);
+    assert_eq!(store.get_entity_version("default", "e1"), 3);
 }
 
 #[test]
 fn test_entity_version_zero_for_unknown_entity() {
     let store = EventStore::new();
-    assert_eq!(store.get_entity_version("nonexistent"), 0);
+    assert_eq!(store.get_entity_version("default", "nonexistent"), 0);
 }
 
 #[test]

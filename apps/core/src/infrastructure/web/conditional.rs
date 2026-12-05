@@ -1,8 +1,7 @@
 //! Conditional GET for latest-state reads (`docs/contracts/latest-state`).
 //!
-//! The tag is derived from the response body, never from a store counter:
-//! `entity_versions` is keyed by entity id across tenants, so a counter-based
-//! tag would let one tenant observe another tenant's writes.
+//! The tag is derived from the response body, never from a store counter, so
+//! it changes exactly when the bytes the caller would receive change.
 use crate::error::Result;
 use axum::{
     body::Body,

@@ -270,7 +270,7 @@ async fn http_probe(
         .unwrap();
         eprintln!("verified HTTP warmup: elapsed={:?}", started.elapsed());
         assert_eq!(store.total_events(), events_count);
-        assert_eq!(store.get_entity_version("synthetic-entity-0"), 1);
+        assert_eq!(store.get_entity_version(TENANT, "synthetic-entity-0"), 1);
         assert_eq!(
             client
                 .post(&url)
@@ -284,7 +284,7 @@ async fn http_probe(
     } else {
         assert_eq!(response.status(), 200, "{}", response.text().await.unwrap());
     }
-    assert_eq!(store.get_entity_version("synthetic-entity-0"), 2);
+    assert_eq!(store.get_entity_version(TENANT, "synthetic-entity-0"), 2);
     assert_eq!(store.total_events(), events_count + 1);
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());

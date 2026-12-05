@@ -132,6 +132,13 @@ impl ReadScope {
     }
 }
 
+/// `(tenant_id, entity_id)`: the scope an entity version belongs to.
+pub(crate) type EntityVersionKey = (String, String);
+
+fn entity_version_key(tenant_id: &str, entity_id: &str) -> EntityVersionKey {
+    (tenant_id.to_string(), entity_id.to_string())
+}
+
 pub struct EventStore {
     /// In-memory event storage
     events: Arc<RwLock<Vec<Event>>>,
@@ -201,9 +208,11 @@ pub struct EventStore {
     schema_evolution: Arc<SchemaEvolutionManager>,
 
     /// Per-entity version marks for optimistic concurrency control (v0.14 feature)
-    /// Key: entity_id string, Value: highest version persisted for that entity.
+    /// Key: (tenant_id, entity_id), Value: highest version persisted for that
+    /// entity. Entity ids are not unique across tenants, so a key without the
+    /// tenant lets one tenant's writes move another's version.
     /// Monotonic, and never lowered by a cache eviction.
-    entity_versions: Arc<FastDashMap<String, u64>>,
+    entity_versions: Arc<FastDashMap<EntityVersionKey, u64>>,
     entity_versions_charge: MapCharge,
 
     /// Tenants whose archived versions have been folded into `entity_versions`.
@@ -216,9 +225,10 @@ pub struct EventStore {
     version_index_tenants: Arc<FastDashMap<String, ()>>,
     version_tenants_charge: MapCharge,
 
-    /// Entities whose archived version has been resolved. See
+    /// Entities whose archived version has been resolved, keyed like
+    /// `entity_versions`. See
     /// [`version_index_tenants`](Self::version_index_tenants).
-    version_index_entities: Arc<FastDashMap<String, ()>>,
+    version_index_entities: Arc<FastDashMap<EntityVersionKey, ()>>,
     version_entities_charge: MapCharge,
 
     /// Durable consumer registry for subscription cursor tracking (v0.14 feature)
@@ -533,7 +543,7 @@ impl EventStore {
             entity_versions: Arc::new(fast_dashmap()),
             entity_versions_charge: MapCharge::new(
                 Owner::EntityVersions,
-                size_of::<(String, u64)>(),
+                size_of::<(EntityVersionKey, u64)>(),
             ),
             version_index_tenants: Arc::new(fast_dashmap()),
             version_tenants_charge: MapCharge::new(
@@ -543,7 +553,7 @@ impl EventStore {
             version_index_entities: Arc::new(fast_dashmap()),
             version_entities_charge: MapCharge::new(
                 Owner::VersionIndexEntities,
-                size_of::<(String, ())>(),
+                size_of::<(EntityVersionKey, ())>(),
             ),
             consumer_registry: Arc::new(ConsumerRegistry::new()),
             event_broadcast_tx,
@@ -626,11 +636,17 @@ impl EventStore {
                             tracing::error!("Failed to re-process WAL event {}: {}", event.id, e);
                         }
 
-                        store.charge_entity_version(event.entity_id_str());
-                        *store
+                        // A WAL tail starts above versions already checkpointed, so
+                        // counting it alone understates the mark; events from before
+                        // versions were stamped all carry 1, so reading it alone does too.
+                        let stamped = u64::try_from(event.version).unwrap_or(0);
+                        let key = entity_version_key(event.tenant_id_str(), event.entity_id_str());
+                        store.charge_entity_version(&key);
+                        store
                             .entity_versions
-                            .entry(event.entity_id_str().to_string())
-                            .or_insert(0) += 1;
+                            .entry(key)
+                            .and_modify(|mark| *mark = (*mark + 1).max(stamped))
+                            .or_insert(stamped.max(1));
 
                         let mut events = store.events.write();
                         store.observe_feed_head(&event, events.len() + 1);
@@ -811,7 +827,7 @@ impl EventStore {
         }
 
         let _resident = self.cache_residency_gate.read();
-        let entity_id = event.entity_id_str().to_string();
+        let key = entity_version_key(event.tenant_id_str(), event.entity_id_str());
         let _durable = self.durability_gate.read();
         check_cancelled(cancellation.map(Arc::as_ref))?;
         let mut stored_event = event.clone();
@@ -819,8 +835,8 @@ impl EventStore {
         // Atomic version check + append: hold the DashMap entry lock
         // to prevent TOCTOU races between check and write.
         let new_version = {
-            self.charge_entity_version(&entity_id);
-            let mut version_entry = self.entity_versions.entry(entity_id.clone()).or_insert(0);
+            self.charge_entity_version(&key);
+            let mut version_entry = self.entity_versions.entry(key).or_insert(0);
             check_cancelled(cancellation.map(Arc::as_ref))?;
             let current = *version_entry;
 
@@ -977,11 +993,9 @@ impl EventStore {
         // The WAL append stays inside the entry lock: a version handed out but
         // not persisted is one the next reader hands out again.
         let stored_event = {
-            self.charge_entity_version(event.entity_id_str());
-            let mut version_entry = self
-                .entity_versions
-                .entry(event.entity_id_str().to_string())
-                .or_insert(0);
+            let key = entity_version_key(event.tenant_id_str(), event.entity_id_str());
+            self.charge_entity_version(&key);
+            let mut version_entry = self.entity_versions.entry(key).or_insert(0);
             let next = version_entry.checked_add(1).ok_or_else(|| {
                 crate::error::AllSourceError::InvalidInput("Entity version exhausted".into())
             })?;
@@ -1120,11 +1134,9 @@ impl EventStore {
         // failure after a bump leaves the mark above what is persisted, which
         // only ever skips a version — the reverse would reissue one.
         for event in &mut batch {
-            self.charge_entity_version(event.entity_id_str());
-            let mut version_entry = self
-                .entity_versions
-                .entry(event.entity_id_str().to_string())
-                .or_insert(0);
+            let key = entity_version_key(event.tenant_id_str(), event.entity_id_str());
+            self.charge_entity_version(&key);
+            let mut version_entry = self.entity_versions.entry(key).or_insert(0);
             let next = version_entry.checked_add(1).ok_or_else(|| {
                 crate::error::AllSourceError::InvalidInput("Entity version exhausted".into())
             })?;
@@ -1275,11 +1287,13 @@ impl EventStore {
         Ok(())
     }
 
-    /// Get the current version for an entity, as persisted on its latest event.
-    /// Returns 0 if the entity has no events.
+    /// Get the current version for an entity in `tenant_id`, as persisted on
+    /// its latest event. Returns 0 if the entity has no events in that tenant.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
-    pub fn get_entity_version(&self, entity_id: &str) -> u64 {
-        self.entity_versions.get(entity_id).map_or(0, |v| *v)
+    pub fn get_entity_version(&self, tenant_id: &str, entity_id: &str) -> u64 {
+        self.entity_versions
+            .get(&entity_version_key(tenant_id, entity_id))
+            .map_or(0, |v| *v)
     }
 
     fn broadcast_store_ring(&self, event: Arc<Event>, resident_bytes: u64) {
@@ -1295,13 +1309,13 @@ impl EventStore {
         self.websocket_manager.broadcast_event(for_websocket);
     }
 
-    fn charge_entity_version(&self, entity_id: &str) {
+    fn charge_entity_version(&self, key: &EntityVersionKey) {
         self.entity_versions_charge.ensure(
             &self.entity_versions,
-            entity_id,
-            || entity_id.to_string(),
+            key,
+            || key.clone(),
             || 0,
-            entity_id.len() as u64,
+            (key.0.len() + key.1.len()) as u64,
         );
     }
 
@@ -1316,11 +1330,27 @@ impl EventStore {
     /// archive, or loading the same event twice, cannot lower the mark.
     fn observe_entity_version(&self, event: &Event) {
         let version = u64::try_from(event.version).unwrap_or(0);
-        self.charge_entity_version(event.entity_id_str());
+        self.raise_entity_version(event.tenant_id_str(), event.entity_id_str(), version);
+    }
+
+    fn raise_entity_version(&self, tenant_id: &str, entity_id: &str, version: u64) {
+        let key = entity_version_key(tenant_id, entity_id);
+        self.charge_entity_version(&key);
         self.entity_versions
-            .entry(event.entity_id_str().to_string())
+            .entry(key)
             .and_modify(|current| *current = (*current).max(version))
             .or_insert(version);
+    }
+
+    fn mark_entity_version_resolved(&self, tenant_id: &str, entity_id: &str) {
+        let key = entity_version_key(tenant_id, entity_id);
+        self.version_entities_charge.ensure(
+            &self.version_index_entities,
+            &key,
+            || key.clone(),
+            || (),
+            (key.0.len() + key.1.len()) as u64,
+        );
     }
 
     /// Get the consumer registry for durable subscriptions.
@@ -1879,7 +1909,9 @@ impl EventStore {
     ) -> bool {
         self.storage.is_some()
             && !self.version_index_tenants.contains_key(tenant_id)
-            && !self.version_index_entities.contains_key(entity_id)
+            && !self
+                .version_index_entities
+                .contains_key(&entity_version_key(tenant_id, entity_id))
     }
 
     fn ensure_version_for_entity(
@@ -1889,19 +1921,15 @@ impl EventStore {
         cancellation: Option<&Arc<std::sync::atomic::AtomicBool>>,
     ) -> Result<()> {
         if self.version_index_tenants.contains_key(tenant_id)
-            || self.version_index_entities.contains_key(entity_id)
+            || self
+                .version_index_entities
+                .contains_key(&entity_version_key(tenant_id, entity_id))
         {
             return Ok(());
         }
 
         let Some(storage) = self.storage.as_ref().map(Arc::clone) else {
-            self.version_entities_charge.ensure(
-                &self.version_index_entities,
-                entity_id,
-                || entity_id.to_string(),
-                || (),
-                entity_id.len() as u64,
-            );
+            self.mark_entity_version_resolved(tenant_id, entity_id);
             return Ok(());
         };
 
@@ -1914,19 +1942,9 @@ impl EventStore {
         {
             ResolvedVersion::Complete(archived) => {
                 if let Some(version) = archived {
-                    self.charge_entity_version(entity_id);
-                    self.entity_versions
-                        .entry(entity_id.to_string())
-                        .and_modify(|current| *current = (*current).max(version))
-                        .or_insert(version);
+                    self.raise_entity_version(tenant_id, entity_id, version);
                 }
-                self.version_entities_charge.ensure(
-                    &self.version_index_entities,
-                    entity_id,
-                    || entity_id.to_string(),
-                    || (),
-                    entity_id.len() as u64,
-                );
+                self.mark_entity_version_resolved(tenant_id, entity_id);
                 Ok(())
             }
             ResolvedVersion::Incomplete { remaining, reason } => {
@@ -2349,7 +2367,7 @@ impl EventStore {
 
         // Rebuild the index — Vec offsets shifted under retain().
         //
-        // entity_versions is global and must NOT be rebuilt here: it is a
+        // entity_versions must NOT be rebuilt here: it is a
         // high-water mark of persisted versions, not a census of resident
         // events, and dropping one tenant's cache lowers no entity's version
         // on disk.

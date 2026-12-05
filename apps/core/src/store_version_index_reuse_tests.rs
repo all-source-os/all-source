@@ -77,7 +77,7 @@ fn verified_archive_observes_versions_before_event_id_deduplication() {
     let (_, total) = verify(&store, TENANT, ENTITY).unwrap();
     assert_eq!(total, 1);
     store.strict_archive_limits.timeout = Duration::ZERO;
-    assert_eq!(store.get_entity_version(ENTITY), 7);
+    assert_eq!(store.get_entity_version(TENANT, ENTITY), 7);
     assert_eq!(
         store
             .ingest_with_expected_version(&event(TENANT, ENTITY, 0), Some(7))
@@ -110,9 +110,17 @@ fn verified_entity_does_not_certify_another_entity_in_same_tenant() {
         .write_atomic_parquet(TENANT, "events-other", &[event(TENANT, "other-entity", 9)])
         .unwrap();
     verify(&store, TENANT, ENTITY).unwrap();
-    assert!(store.version_index_entities.contains_key(ENTITY));
+    assert!(
+        store
+            .version_index_entities
+            .contains_key(&(TENANT.to_string(), ENTITY.to_string()))
+    );
     assert!(!store.version_index_tenants.contains_key(TENANT));
-    assert!(!store.version_index_entities.contains_key("other-entity"));
+    assert!(
+        !store
+            .version_index_entities
+            .contains_key(&(TENANT.to_string(), "other-entity".to_string()))
+    );
     store.strict_archive_limits.timeout = Duration::ZERO;
     assert!(
         store
@@ -170,7 +178,9 @@ fn failed_strict_hydration_does_not_certify_the_version_index() {
         // index, so certifying the entity is correct there.
         if failure != "unrepresentable version" {
             assert!(
-                !store.version_index_entities.contains_key(ENTITY),
+                !store
+                    .version_index_entities
+                    .contains_key(&(TENANT.to_string(), ENTITY.to_string())),
                 "a resolve that could not finish must not certify the entity: {failure}"
             );
         }
@@ -195,7 +205,11 @@ fn cancelled_strict_hydration_does_not_certify_or_append() {
     );
     assert!(!store.version_index_tenants.contains_key(TENANT));
     assert!(!store.tenant_loader.is_complete(TENANT));
-    assert!(!store.version_index_entities.contains_key(ENTITY));
+    assert!(
+        !store
+            .version_index_entities
+            .contains_key(&(TENANT.to_string(), ENTITY.to_string()))
+    );
     assert_eq!(store.total_events(), 0);
     cancellation.store(false, Ordering::Release);
     verify(&store, TENANT, ENTITY).unwrap();
@@ -348,7 +362,7 @@ fn verified_version_index_survives_event_cache_eviction() {
     store.evict_tenant(TENANT);
     assert!(!store.is_tenant_loaded(TENANT));
     store.strict_archive_limits.timeout = Duration::ZERO;
-    assert_eq!(store.get_entity_version(ENTITY), 3);
+    assert_eq!(store.get_entity_version(TENANT, ENTITY), 3);
     assert_eq!(
         store
             .ingest_with_expected_version(&event(TENANT, ENTITY, 0), Some(3))

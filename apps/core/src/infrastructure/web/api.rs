@@ -724,7 +724,7 @@ pub async fn query_events_counted(
     // Include entity_version only when filtering by a single entity_id
     let entity_version = queried_entity_id
         .as_deref()
-        .map(|eid| store.get_entity_version(eid));
+        .map(|eid| store.get_entity_version(&tenant, eid));
 
     tracing::debug!("Query returned {} events (total: {})", count, total_count);
 

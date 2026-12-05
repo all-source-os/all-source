@@ -200,7 +200,7 @@ fn assert_strict_histories(store: &EventStore, expected: &[Event]) {
             .map(|event| event.version)
             .max()
             .expect("entity history");
-        assert_eq!(store.get_entity_version(entity), highest as u64);
+        assert_eq!(store.get_entity_version(TENANT, entity), highest as u64);
     }
     assert_eq!(seen.len(), expected.len());
 }
@@ -368,7 +368,10 @@ fn recovery_flow(directory: &Path) {
     assert_archived_events(&legacy, &expected);
     let restarted_again = reopened_store(&legacy);
     assert_strict_histories(&restarted_again, &expected);
-    assert_eq!(restarted_again.get_entity_version("synthetic-entity-0"), 12);
+    assert_eq!(
+        restarted_again.get_entity_version(TENANT, "synthetic-entity-0"),
+        12
+    );
     assert_eq!(fingerprint(&backup), source_hash);
 }
 

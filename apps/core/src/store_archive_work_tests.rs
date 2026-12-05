@@ -233,7 +233,7 @@ async fn cancellation_is_checked_after_waiting_for_durability_gate() {
     tokio::time::timeout(Duration::from_secs(1), async {
         while !store
             .version_index_entities
-            .contains_key("synthetic-entity")
+            .contains_key(&(TENANT.to_string(), "synthetic-entity".to_string()))
         {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -245,7 +245,7 @@ async fn cancellation_is_checked_after_waiting_for_durability_gate() {
     assert!(worker.await.unwrap().is_err());
     holder.join().unwrap().unwrap();
     assert_eq!(store.total_events(), 0);
-    assert_eq!(store.get_entity_version("synthetic-entity"), 0);
+    assert_eq!(store.get_entity_version(TENANT, "synthetic-entity"), 0);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -405,7 +405,7 @@ async fn timed_out_http_append_leaves_no_trace_of_the_cancelled_command() {
     assert!(
         !store
             .version_index_entities
-            .contains_key("synthetic-entity")
+            .contains_key(&(TENANT.to_string(), "synthetic-entity".to_string()))
     );
     assert!(subscriber.try_recv().is_err());
     let response = client
@@ -415,7 +415,7 @@ async fn timed_out_http_append_leaves_no_trace_of_the_cancelled_command() {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    assert_eq!(store.get_entity_version("synthetic-entity"), 2);
+    assert_eq!(store.get_entity_version(TENANT, "synthetic-entity"), 2);
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
     // test-hang-allow: prove all request/worker store leases ended before reopening WAL.

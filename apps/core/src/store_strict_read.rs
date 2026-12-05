@@ -140,12 +140,8 @@ impl EventStore {
             })
             .collect();
         budget.check()?;
-        self.entity_versions
-            .entry(entity_id.to_string())
-            .and_modify(|current| *current = (*current).max(version))
-            .or_insert(version);
-        self.version_index_entities
-            .insert(entity_id.to_string(), ());
+        self.raise_entity_version(tenant_id, entity_id, version);
+        self.mark_entity_version_resolved(tenant_id, entity_id);
         Ok((result, total))
     }
 }
