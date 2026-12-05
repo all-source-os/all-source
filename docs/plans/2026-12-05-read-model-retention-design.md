@@ -6,7 +6,7 @@ Evidence: [read-model commit retention](../proposals/READ_MODEL_COMMIT_RETENTION
 [text storage measurements](../reports/data/2026-12-05-text-storage-measurements.json).
 Review history: rounds 1–3 (r1a … r3b) reviewed a design that also moved commits out of the resident event
 set; after round 3 the owner split it, and that change continues from
-[the draft](2026-12-05-read-model-resident-commits-design-draft.md). The trim design's reviews are t1a … t8b,
+[the draft](2026-12-05-read-model-resident-commits-design-draft.md). The trim design's reviews are t1a … t9b,
 resolved below. After t7 the owner chose to drop the online fold comparison: the pass checks continuity from
 the newest archived reset on an index, and the fold comparison runs offline in `--check-trim` and a property
 test.
@@ -101,13 +101,18 @@ part is small, step 1 ships alone and step 2 is not bet.
 - **Entity state** `/api/v1/entities/{id}/state` returns `version` = the number of events folded
   (`store.rs:2995-3006`); the global `event_counters` projection counts events by type (`store.rs:398`).
   `admit_hydration` sizes the tenant's archive (`store.rs:1984-2022`).
-- **Replication:** followers write their own archives from shipped WAL entries and refuse writes
-  (`is_read_only`, `store.rs:755, 797-798`; `wal_receiver.rs:21-26, 448-453`); a follower caught up by
+- **Replication:** followers write their own archives from shipped WAL entries
+  (`wal_receiver.rs:21-26, 448-453`). Follower status is `NodeRole` in `AppState.role`, read from
+  `ALLSOURCE_ROLE` / `ALLSOURCE_READ_ONLY`, enforced by `read_only_middleware` and switched to `Leader` at
+  runtime by `promote_handler` (`main.rs:115, 393`; `web/api_v1.rs:45-65, 664-680, 754-775`).
+  `EventStore::is_read_only` is a different flag, set only by Prime when it cannot take the data-dir lock
+  (`store.rs:755, 3715-3718`). Compaction derives its first delay from the last recorded sweep, so a process
+  restarting more often than the interval still sweeps (`main.rs:304-307`, gh#321). A follower caught up by
   snapshot receives the leader's current Parquet files by name, each read whole, and nothing else
   (`wal_shipper.rs:360-401`). Fly volume snapshots are block-level.
 - **Errors:** event ingest refuses commits and `read-model:` entities with
   `InvalidInput("read model journals require the read-model commit API")` (`web/read_model_api.rs:28-34`).
-- **Production:** strict archive reads 805,306,368 decoded bytes (about 6.3 GiB of heap) and 60 s; tenant
+- **Production:** strict archive reads 805,306,368 decoded bytes (about 6.2 GiB of heap at 8.25×) and 60 s; tenant
   cache 2 GiB; no cold tier; TTL only for `system`; checkpoint every 60 s; one snapshot already decodes to
   149,338,384 B (`apps/core/fly.toml:33, 37-49, 53-64`).
 - **Measured** on Longhand's tenant: 3 models, 28,836 commits, 440.9 MB journal, 50.0 MB folded state; per model
@@ -128,7 +133,8 @@ part is small, step 1 ships alone and step 2 is not bet.
 - **Trim record:** `_read_model_trim.json` in the tenant's storage directory; temporary
   `_read_model_trim.json.<uuid>.tmp`. It is bookkeeping only: losing it costs one full pass, never safety. An
   unparseable record reads as absent, as `VersionManifest::load` does (`version_manifest.rs:43-51`). Per
-  tenant: `files`, a digest of the tenant's `.parquet` paths and fingerprints. Per model entity: `max_version`
+  tenant: `files`, a digest of the tenant's `.parquet` paths and fingerprints; `unindexed`, files over 256 MiB
+  with their fingerprints; `last_pass_at`. Per model entity: `max_version`
   (its highest indexed version), `floor` (R's version and id when it has candidates, else null), `complete`
   (every reachable file holding a candidate was rewritten, or there are none), `unreachable` (path, fingerprint
   and reason of files holding candidates the rewrite cannot reach; read by the
@@ -149,9 +155,13 @@ test and `--check-trim` use it, and compare `rows`, `versions`, `revision`, `res
 ### Step 2: trim
 
 **Where and when.** The pass is started only by the server binary, never by embedded stores (which alone
-register the `entity_snapshots` projection, `store.rs:395-398, 3723-3725`, `embedded/core.rs:1075-1080`), and
-runs only where `is_read_only()` is false (the leader), as its own background task every
-`ALLSOURCE_READ_MODEL_TRIM_INTERVAL_SECONDS` (default 3600), never inside `sweep_tenant`. It does not start
+register the `entity_snapshots` projection, `store.rs:395-398, 3723-3725`, `embedded/core.rs:1075-1080`), from
+`main.rs` where `AppState` is available. It runs only while `AppState.role` is `NodeRole::Leader`, re-read at
+the start of each pass and before each tenant, so a follower never trims and a follower promoted at runtime
+starts trimming at its next tenant boundary. It is its own background task every
+`ALLSOURCE_READ_MODEL_TRIM_INTERVAL_SECONDS` (default 3600), never inside `sweep_tenant`. Each tenant record
+stores `last_pass_at`; at start the task derives its first delay from the newest one, as compaction does with
+its last sweep, so a process restarted more often than the interval still trims. It does not start
 when `CompactionConfig.archive` is set: the trim drops rows without archiving them, which the brief allows only
 when no cold tier exists, so such a deployment counts `read_model_trim_skipped_total{reason="cold_tier"}` and
 trims nothing. It visits tenants in order with one 240 s deadline for the whole pass and keeps a cursor, as
@@ -166,13 +176,14 @@ or memory admission. Its memory, estimated: the index (about 64 bytes per commit
 commits), plus the parquet reader's predicate evaluation and one output batch (step 2), or one rewrite: the
 reader's current 64-row batch and the writer's open row group, which the rewrite caps at the source's own row
 groups (step 6), so about the largest source row group encoded and at most the file's 64 MiB. It shares CPU and
-disk I/O with requests, flush and compaction. Worst case beside it is one strict decode (about 6.3 GiB) as
+disk I/O with requests, flush and compaction. Worst case beside it is one strict decode (about 6.2 GiB) as
 today; `--check-trim` measures the index's and the rewrite's peak RSS.
 
 1. **Budgets.** Three new profiles in `archive_budget.rs`, each setting all seven fields:
    - `maintenance_listing()`: one budget per tenant for the file listing; `max_files` 100,000 and
      `max_entries` 200,000 (one tenant has reached 20,359 files, `version_manifest.rs:6-8`); `max_file_bytes`
-     256 MiB; the byte and row fields unbounded.
+     unbounded, since the index records files over 256 MiB as unindexed rather than failing the listing; the
+     byte and row fields unbounded.
    - `maintenance_file()`: a fresh budget per file, created before the reader's `build()`, which in parquet
      59.3 evaluates the `RowFilter` over every selected row group before returning
      (`parquet-59.3.0/src/arrow/arrow_reader/mod.rs:1221-1276`). It is charged up front with the predicate
@@ -194,8 +205,13 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
    after the read. A file that changed or vanished mid-read skips the tenant with
    `read_model_trim_skipped_total{reason="file_changed"}`; a listing that finds a flush's
    `.archive-output.*.pending` marker (`storage.rs:1949, 1968-1972`) skips it with `reason="publishing"`. A file
-   over 256 MiB cannot be indexed, so its commits are unknown: the tenant is skipped with `reason="index_size"`
-   until the sweep repacks the file.
+   over 256 MiB is not indexed and is recorded in the tenant's `unindexed` list with its fingerprint; the
+   sweep cannot repack it either (`archive_repack.rs:113-119` refuses a source over 256 MiB), so this is
+   permanent until an operator acts, and the `read_model_trim_unindexed_files` gauge shows it. The rest of the
+   tenant is indexed and trimmed: rows in an unindexed file can only be duplicates, candidates (left in place,
+   ignored by restore), or commits at or above R the index misses. A missed commit between R and the newest
+   indexed commit shows as a gap and refuses; a missed newer reset makes R lower, so less is trimmed. Neither
+   drops a row restore needs.
 3. **Skip.** A tenant is skipped after the listing and stats, before reading any file, when its record's
    `files` digest equals a fresh one and every entity in the record is `complete` or `refused`. An equal digest
    means the same files with the same fingerprints, hence the same indexed entities, which is what makes the
@@ -203,14 +219,18 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
    change the digest or leave `complete` unset. On an active tenant the digest changes with every flush, so most
    passes index the tenant.
 4. **Continuity**, per entity, on the index sorted by `(version, id)` after deduplicating by id (a WAL re-flush
-   or a pending repack can hold the same commit twice): from R, seeding `revision` from R's
-   `expected_revision`, every following archived commit's `expected_revision` equals the previous commit's
-   version, with no gap and no version under two ids. R is computed from the decodable rows. An undecodable row
+   or a pending repack can hold the same commit twice), the pass replays restore's own counter
+   (`store_read_model.rs:291-302`): seed `counter` with R's `expected_revision`; for R and each following
+   archived commit, require `expected_revision == counter` and `version == counter + 1`, then advance `counter`.
+   A commit that fails the first refuses `broken_continuity`, the second `version_mismatch`; two ids at one
+   version refuse `duplicate_version`. Checking the version too makes the index agree with what step 1's restore
+   applies, since restore counts applied commits and never reads the version. R is computed from the decodable
+   rows. An undecodable row
    at or above R refuses the entity (`undecodable`), since continuity cannot pass through it and it may itself
    be a newer reset; an undecodable row below R is a candidate. Commits below R are not checked: no restore after
    step 1 reads them. An entity with no archived reset, or whose first archived commit is R, has no candidates.
-   A failure refuses the entity (`broken_continuity`, `duplicate_version`, `undecodable`); step 1's restore of
-   such a model fails today and after this change, independently of the trim.
+   A failure refuses the entity (`broken_continuity`, `version_mismatch`, `duplicate_version`, `undecodable`);
+   step 1's restore of such a model fails today and after this change, independently of the trim.
 5. **Record before change.** After step 4 has run for every entity of the tenant, the record is written once:
    each entity gets `max_version`, `floor` (R, or null without candidates), `complete: false` when it has
    candidates (else `true`), and `refused`. The write is the temporary file, fsync, rename, then fsync of the
@@ -236,6 +256,8 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
      trimmed. The next sweep completes a pending repack, which renames its source out of the listing and so
      changes the digest; a later pass trims its outputs.
    - `on_disk` (over 64 MiB), `decoded` (over 128 MiB declared), `hard_link`: properties of the file itself.
+     Removing an extra link changes only `nlink`, not the fingerprint, so the skip check in step 3 also
+     re-stats each recorded `hard_link` file and does not skip a tenant where one now has a single link.
 
    Two further checks are transient and skip the file like `busy`, leaving its entities incomplete and the file
    out of `unreachable`, so the next pass retries it even on an unchanged tenant:
@@ -249,20 +271,23 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
    compares the tenant path component with the tenant id as storage writes it, without `ErasureScope`. Its
    transform reads one source row group at a time in 64-row batches, drops a row only when its `event_id` is in
    `ids`, its `event_type` is `MODEL_EVENT`, its `entity_id` is in `floors` and its version is below that
-   floor, and refuses the file if any id in `ids` fails that check. Every other row keeps its values and its
-   order; each source row group becomes one output row group (the writer flushes at each source group's end),
-   so `entity_id` row-group pruning (`storage.rs:1796-1807`) is unchanged and the writer holds one row group at
-   a time. The file is still physically re-encoded: it keeps the source's codec, as erasure does
-   (`erasure.rs:376-386`), writes untruncated statistics as archive outputs do
-   (`archive_output.rs:97-100`). It reports `removed` = rows dropped. A file whose rows are all candidates becomes a valid zero-row file; the trim never
-   deletes a file.
+   floor. If any id in `ids` fails that check, the file is refused: a file-scoped `transform` skip that leaves
+   every entity with candidates in it incomplete, not refused, counted once per file per digest. Every other
+   row keeps its values and its order; each source row group with kept rows becomes one output row group (the
+   writer flushes at each source group's end; a group with no kept rows writes none), so `entity_id` row-group
+   pruning (`storage.rs:1796-1807`) is unchanged and the writer holds one row group at a time. The file is still
+   physically re-encoded: it keeps the source's codec, as erasure does (`erasure.rs:376-386`), and writes
+   untruncated statistics as archive outputs do (`archive_output.rs:97-100`). It reports `removed` = rows
+   dropped. A file whose rows are all candidates becomes a valid zero-row file; the trim never deletes a file.
 
    When every reachable file holding an entity's candidates has been rewritten, a final record write (same
    fsyncs) sets `complete: true` for it and stores the `files` digest recomputed from the rewritten files' new
    fingerprints and the others' indexed ones. A pass that rewrites nothing stores the indexed digest. At the
    start of each tenant the pass takes `try_archive_mutation_guard()` and each partition's
-   `try_archive_directory_guard` and removes `.erasure-*.pending` temporaries left by a crashed rewrite and
-   `_read_model_trim.json.*.tmp` left by a crashed record write; if a guard is busy it skips the tenant as
+   `try_archive_directory_guard` and removes `.erasure-<uuid>.pending` temporaries left by a crashed rewrite and
+   `_read_model_trim.json.<uuid>.tmp` left by a crashed record write. Both names are matched by an exact prefix,
+   a part that parses as a UUID, and the suffix, as `interrupted_temporary` does (`erasure_inventory.rs:104-114`),
+   so the offline tool's `.erasure-meta-<uuid>.pending` never matches. If a guard is busy it skips the tenant as
    `busy`. An `allsource-erase` run against a live Core then fails on the directory lock instead of losing its
    temporary.
 7. **Feed.** `storage_feed.rs` returns a typed `PastEnd` outcome for a row past the end of an existing file
@@ -277,14 +302,15 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
    scans; `--check-trim` measures one scan on Longhand's tenant. Positions and the epoch do not change.
 8. **Retry and recovery.** A read, write or rename error leaves the original in place and `complete` unset;
    the next pass indexes again. A directory fsync error after a successful rename leaves the trimmed file in
-   place, which restores the same model; `complete` stays unset and the next pass indexes again. A crash after some files were rewritten, a WAL re-flush of trimmed commits on
-   boot, or candidates left in an unreachable file leave commits below R in the archive: they are candidates
-   again, and restore ignores them. A lost record makes the next pass index the tenant in full.
-9. **Refusals** (an undecodable row at or above R, broken continuity from R, duplicate version, a transform
-   check) skip the entity, log tenant, entity and reason, record `refused`, and count
+   place, which restores the same model; `complete` stays unset and the next pass indexes again. A crash after
+   some files were rewritten, a WAL re-flush of trimmed commits on boot, or candidates left in an unreachable
+   file leave commits below R in the archive: they are candidates again, and restore ignores them. A lost record
+   makes the next pass index the tenant in full.
+9. **Refusals** (an undecodable row at or above R, broken continuity, version mismatch or duplicate version
+   from R) skip the entity, log tenant, entity and reason, record `refused`, and count
    `read_model_trim_refused_total{reason}` once per change of the entity's max or the tenant's digest. Skips
-   (`file_changed`, `publishing`, `busy`, `deadline`, `index_size`, `cold_tier`, `receipt_unreadable`, `disk`,
-   and the unreachable reasons) are counted separately and are not refusals.
+   (`file_changed`, `publishing`, `busy`, `deadline`, `cold_tier`, `receipt_unreadable`, `disk`, `transform`,
+   and the unreachable and unindexed reasons) are counted separately and are not refusals.
 
 Lock order: the index takes `storage.read()` only to list files; a rewrite unit takes the mutation guard, then
 the directory guard, each in one attempt, and never `read_models`, `storage` or the strict slot.
@@ -303,7 +329,13 @@ trim is safe because:
 - Snapshot catch-up reads each file with one `tokio::fs::read` (`wal_shipper.rs:399`), so a rename never tears
   a transfer; a follower gets the old or the new file, and both restore the same model.
 - Fly volume snapshots are block-level; the rename is atomic in the filesystem, so a snapshot holds the old or
-  the new file.
+  the new file. The in-process backup path takes events, not archive files, and is embedded-only
+  (`backup.rs:106`, `embedded/core.rs:890-907`), where the pass never runs.
+- Readers that list a tenant's files and later open each by path (restore's `visit_retained_entity`,
+  hydration, strict history reads, `scan_feed_keys`, `storage_retained_entity.rs:82-92`) can list before a
+  rename and open after it. They then read the trimmed file, which holds every row the old one held except
+  candidates. Restore needs only rows at or above the newest reset, which both copies hold; hydration loads no
+  candidate from that file; evidence lookups already answer `partial`.
 
 The mutation guard is held per file for two full digests and the rewrite, up to 64 MiB on disk, which blocks
 compaction and repack for that time; `--check-trim` reports the per-file rewrite time on a scratch copy. The
@@ -342,12 +374,14 @@ tenant against less memory.
 - **Certified history** of a `read-model:` entity (any selection naming one) is refused with the error event
   ingest already uses, `InvalidInput("read model journals require the read-model commit API")`. A certified
   evidence lookup by id that finds nothing answers `coverage: "partial"` instead of `"complete"` when the
-  tenant holds any `read-model:` entity, in its resident index or as an entity of its version manifest, because
-  the id may be a trimmed commit. The rule does not depend on the trim record, the flag or file contents: a trim
-  never removes R, so a tenant that was ever trimmed keeps a `read-model:` entity in its archive, on the leader,
-  on a follower bootstrapped by snapshot, after compaction and after the record is lost. Only an erasure that
-  removes the model entirely removes it, and then the ids are erased, not trimmed. The check is new work: a
-  prefix lookup over the tenant's resident entity ids and its manifest entities, with no payload read.
+  tenant's version manifest holds any `read-model:` entity, because the id may be a trimmed commit. The rule
+  does not depend on the trim record, the flag or file contents: a trim never removes R, so R stays in a
+  covered file and its entity in the manifest, on the leader, on a follower bootstrapped by snapshot and after
+  compaction. Certification already requires the manifest's covered set to equal the listed files
+  (`storage_retained_entity.rs:172-190`), so a missing manifest is already uncertified and answers `partial`.
+  Only an erasure that removes the model entirely removes the entity, and then the ids are erased, not trimmed.
+  The manifest's entities are a `HashMap` (`version_manifest.rs:34`), so the check is new work: a
+  `holds_read_model` flag on `VersionManifest`, set by `observe` and on load, read without a scan.
 - **Event-level reads** that select commits by name (`/api/v1/events/query` by type or entity, entity history,
   `/api/v1/entities/{id}/state` on a `read-model:` id, whose `version` counts folded events and falls after a
   trim and rehydration) return fewer commits; no caller in `apps/`, `sdks/` or `crates/` does. Unfiltered
@@ -369,7 +403,8 @@ tenant against less memory.
 - **Small and empty files.** A snapshot that shrinks below `small_file_threshold` (10 MB,
   `compaction.rs:210, 861-866`) becomes compaction input again and is merged when grouped with files that hold
   events. A group of only zero-row files is skipped and its files kept (`compaction.rs:1032-1038`), so they are
-  re-selected each sweep at the cost of reading their footers.
+  re-selected each sweep at the cost of reading their footers and one `warn` log, "candidate files had no
+  readable events; skipping snapshot", per sweep.
 - **Replicas:** the pass does not run on followers, so their own files keep every commit. A follower
   bootstrapped by snapshot after a trim receives trimmed files and no record; if promoted, its first pass
   indexes every tenant in full. Step 1 must run on every machine before the flag is set.
@@ -425,6 +460,8 @@ history stops certifying what it can no longer show.
 | Mutation guard held per file rewrite | Core process | yes | compaction and repack wait |
 | Index reads the predicate columns of every file of an active tenant each pass | Core process, volume I/O | yes | ingest, flush, compaction and strict requests share CPU and I/O |
 | Feed remaps, each a whole-tenant `scan_feed_keys` under `storage.read()`; up to 4 per read; retryable error after 3 moves | Core memory and I/O, API responses | yes | feed consumers of the tenant |
+| A feed row past the end of a file becomes a remap instead of an immediate error, on every feed read; a miss after the remap with the generation even and unchanged drops the index as for compaction | Core memory, API responses | yes, by redeploy | feed consumers of any tenant; no non-trim path reaches the drop |
+| Files over 256 MiB left unindexed, with a gauge | Core volume, `/metrics` | yes | operators: such a tenant keeps those files' candidates |
 | Archive generation counter per tenant | Core memory | yes | feed reads |
 | New `read_model_trim_*` metric series | `/metrics` | yes | metrics consumers |
 | Trim skipped on cold-tier deployments | operations | yes | none: nothing is dropped |
@@ -442,13 +479,16 @@ history stops certifying what it can no longer show.
 | `VERIFY(continuity_from_R)` | Normative | Deterministic checkpoint on the index | no |
 | `WRITE(trim record)` | Execution | Deterministic action | **yes** |
 | `REWRITE(archive file)` | Execution | Deterministic action | **yes** |
-| `REMOVE(.erasure-*.pending)` | Execution | Deterministic action | **yes** |
+| `REMOVE(.erasure-<uuid>.pending)` | Execution | Deterministic action | **yes** |
+| `REMOVE(_read_model_trim.json.<uuid>.tmp)` | Execution | Deterministic action | **yes** |
 
 Bindings: `DECODE` reads the payload as `ModelCommit` with `changes` as `IgnoredAny` (serde, unknown fields
 ignored) or fails. `WRITE(trim record)` takes `{tenant, files_digest, entities: {entity: {max_version, floor:
 null | {version, id}, complete, unreachable: [{path, len, mtime, inode, dev, reason}], refused: null |
 reason}}}`. `REWRITE` takes `{file, expected: {len, mtime, inode, dev}, ids, floors: {entity: version}}`.
-`REMOVE` takes a path inside the tenant directory matching `.erasure-*.pending`.
+`REMOVE(.erasure-<uuid>.pending)` takes a path in a partition directory of the tenant whose name is the prefix
+`.erasure-`, a UUID and `.pending`. `REMOVE(_read_model_trim.json.<uuid>.tmp)` takes a path in the tenant
+directory whose name is `_read_model_trim.json.`, a UUID and `.tmp`.
 
 ### Taint and sinks
 
@@ -458,24 +498,26 @@ reason}}}`. `REWRITE` takes `{file, expected: {len, mtime, inode, dev}, ids, flo
 |---|---|---|
 | `WRITE(trim record)` | `VERIFY(continuity_from_R)` | indexed fields decode; ids deduplicated, no version under two ids; from R every `expected_revision` equals the previous version, no gap; no file changed during the index. Soundness: the reset invariant, pinned by the property test and shown on real data by `--check-trim` |
 | `REWRITE(archive file)` | the record durably written (file and tenant directory fsynced) with each entity's floor | under both guards the file's fingerprint equals the one indexed; not the source or an output of a pending repack; every row dropped has its id in `ids`, type `MODEL_EVENT`, and a version below its entity's floor, else the file is refused; every other row is copied unchanged |
-| `REMOVE(.erasure-*.pending)` | `archive_mutation_guard` and the partition's directory guard held | name matches; path inside the tenant directory; regular file |
+| `REMOVE(.erasure-<uuid>.pending)` | `archive_mutation_guard` and the partition's directory guard held | prefix, UUID parse and suffix match; path in a partition directory of the tenant; regular file |
+| `REMOVE(_read_model_trim.json.<uuid>.tmp)` | `archive_mutation_guard` held; no record write in flight (the pass is the only writer and is at tenant start) | prefix, UUID parse and suffix match; path in the tenant directory; regular file |
 
 ### Violations
 
 | Violation | Evidence recorded | Recovery |
 |---|---|---|
-| undecodable row at or above R, broken continuity from R, duplicate version | tenant, entity, reason, version | entity recorded `refused`; `read_model_trim_refused_total{reason}`; files untouched |
+| undecodable row at or above R, broken continuity, version mismatch or duplicate version from R | tenant, entity, reason, version | entity recorded `refused`; `read_model_trim_refused_total{reason}`; files untouched |
+| node is not the leader | — | pass or tenant not started; re-checked at the next tenant |
 | a flush is publishing during the listing | tenant | skipped `publishing`; next pass |
 | a repack receipt in the partition is unreadable | file, receipt | partition's files skipped `receipt_unreadable`; entities stay incomplete; next pass |
 | file changed or vanished during the index | tenant, file | tenant skipped; `read_model_trim_skipped_total{reason="file_changed"}`; next pass |
 | mutation or directory guard busy | file or tenant | released; skipped `busy`; entities stay incomplete; next pass |
 | pass deadline reached mid-tenant | tenant | skipped `deadline`; cursor moves past it |
-| a file over 256 MiB | tenant, file | tenant skipped `index_size` until the sweep repacks the file |
+| a file over 256 MiB | tenant, file | file recorded `unindexed`; gauge; the rest of the tenant indexed and trimmed |
 | cold tier configured | — | pass does not start; skipped `cold_tier` |
 | file changed between index and rewrite | file | `rewrite_locked` refuses; entities stay incomplete; next pass |
 | file over 64 MiB, over 128 MiB decoded, hard-linked, or part of a pending repack | file, fingerprint, reason | not rewritten; recorded `unreachable`; `read_model_trim_skipped_total{reason}` |
 | too little free disk | file | not rewritten; skipped `disk`; not recorded unreachable; entities stay incomplete; next pass |
-| a dropped row fails the transform's check | file, id | file refused; entities stay incomplete; `read_model_trim_refused_total{reason="transform"}` |
+| a dropped row fails the transform's check | file, id | file not rewritten; every entity with candidates in it stays incomplete, not refused; `read_model_trim_skipped_total{reason="transform"}` once per file per digest |
 | rename error, or a write or fsync error before it | file, error | original kept; generation made even; `complete` unset; next pass |
 | directory fsync error after the rename | file, error | trimmed file in place (same model restored); generation made even; `complete` unset; next pass |
 
@@ -510,7 +552,19 @@ reason}}}`. `REWRITE` takes `{file, expected: {len, mtime, inode, dev}, ids, flo
 | free disk below twice a file's size | not rewritten; skipped `disk` |
 | tenant B runs out the deadline before A is reached | next pass starts at A with the full deadline; no `deadline` skip for A |
 | tenant A runs out the deadline after leading a pass | A skipped `deadline`; cursor moves past A; B visited next pass |
-| a file over 256 MiB | tenant skipped `index_size`; no refusal |
+| a file over 256 MiB | recorded `unindexed`; gauge set; the rest trimmed; no refusal |
+| an unindexed file holds a commit between R and the newest indexed commit | gap; refused `broken_continuity`; nothing dropped |
+| R's version is not R's `expected_revision + 1` | refused `version_mismatch` |
+| a version skip below R | trimmed; continuity is not checked below R |
+| `ALLSOURCE_ROLE=follower` with the flag set | the pass never starts |
+| follower promoted at runtime mid-interval | trims from its next tenant boundary |
+| restart more often than the interval | first delay derived from `last_pass_at`; the pass still runs |
+| a restore lists files before a rename and opens them after | same model restored |
+| hydration across a rename | no candidate from the rewritten file; every row at or above R present |
+| the extra link of a `hard_link` file removed, tenant otherwise unchanged | not skipped; next pass rewrites the file |
+| crash during a record write | `_read_model_trim.json.<uuid>.tmp` removed at the next tenant start; record intact or absent |
+| a file named `.erasure-meta-<uuid>.pending` in a partition | not removed |
+| a source row group whose rows are all candidates | no output row group for it; the others keep their boundaries |
 | cold tier configured | pass does not start; nothing dropped |
 | trimmed rows before a non-model event in the same file | the event feed returns that event at the same position after the remap |
 | feed row past the end of a trimmed file | typed `PastEnd`, remapped; no error |
@@ -536,7 +590,7 @@ reason}}}`. `REWRITE` takes `{file, expected: {len, mtime, inode, dev}, ids, flo
 | offline erasure preview and apply on a trimmed tenant | succeed; the record is classified derived |
 | refused model on an unchanged tenant | tenant skipped; refusal counted once |
 | pass after a trimming pass, nothing else changed | tenant skipped (digest stored after the rewrites) |
-| follower | the pass does not run |
+| follower (`AppState.role` is `Follower`) | the pass does not run |
 | restart after a trim, then a commit on the trimmed model | succeeds without `VersionConflict` |
 | trimmed archive plus an untrimmed resident copy | restore gives the same model from both |
 | certified history naming a `read-model:` entity | refused with the ingest error |
