@@ -273,6 +273,9 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Core memory bound: review round 16 delta](plans/2026-11-12-core-memory-bound-design-review-r16-delta.md): review delta record.
 - [Core memory bound: review round 17](plans/2026-11-12-core-memory-bound-design-review-r17.md): review round record.
 - [Core memory bound: plan](plans/2026-11-12-core-memory-bound-plan.md): quality gates, the testing approach and the stories from manifest commits through the S1 run.
+- [Read-model commit retention: brief](plans/2026-12-05-read-model-retention-brief.md) and [design](plans/2026-12-05-read-model-retention-design.md): trim each read model's commits older than its newest reset, after continuity and fold checks; restore folds from the newest reset. Reviews r1a–r3b.
+- [Read-model commits out of the resident set: design draft](plans/2026-12-05-read-model-resident-commits-design-draft.md): split from the retention flow after three review rounds; carries the open findings.
+- [Parquet ZSTD: brief](plans/2026-12-05-parquet-zstd-brief.md) and [design](plans/2026-12-05-parquet-zstd-design.md): ZSTD level 3 for archive files, with decoded-byte bounds on admission, file splits and compaction input. Reviews r1–r3.
 
 ### Proposals
 
@@ -292,6 +295,8 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Prime Hound and Graphify](proposals/PRIME_HOUND_GRAPHIFY_ANALYSIS.md): analysis of offering Graphify's capabilities as a Prime extension; not yet scheduled.
 - [Prime as a stateless engine over Core](proposals/PRIME_STATELESS_OVER_CORE.md): the design for Prime without its own state.
 - [Prime voice file](proposals/PRIME_VOICE_FILE.md): a durable, queryable identity index; a proposal with a shipped thin layer.
+- [Work queues on Core, through the SDKs](proposals/QUEUES_ON_CORE.md): item events with OCC claims, an open-set view, change-driven workers; Longhand's queue is read ~1,800 times per changed item today; proposal, 2026-12-05.
+- [Read-model commit retention](proposals/READ_MODEL_COMMIT_RETENTION.md): read-model commits are 39% of Longhand's resident payload memory, 74.8% of them before a reset; superseded team-queue snapshots another 43%; keep commits durable but not resident, trim before the last reset, retain snapshot generations by rule; proposal, 2026-12-05.
 - [Regional independence](proposals/REGIONAL_INDEPENDENCE.md): steps 1 and 2 of the proposal; steps 3 to 5 not planned.
 - [Self-service onboarding gap analysis](proposals/SELF_SERVICE_ONBOARDING.md): gaps in self-service onboarding, dated 2026-03-27.
 - [Skill and text storage in Core](proposals/SKILL_TEXT_STORAGE.md): content-addressed blobs, a hash manifest for the skill catalog, and payloads as bytes in memory; proposal, 2026-12-05.
@@ -319,6 +324,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Infrastructure costs status (2026-11-08)](reports/2026-11-08-infra-costs-status.html): Fly machines, volumes, gateway egress and the actions that cut cost.
 - [Infrastructure costs status (2026-11-28)](reports/2026-11-28-infra-costs-status.html): Fly down $17.19/month to $127.68, gateway egress down to 2.25 GB/day, Core's 16 GB sizing.
 - [Infrastructure costs status (2026-12-04)](reports/2026-12-04-infra-costs-status.md): effect of the November measures, the Fly dashboard questions answered, Longhand's remaining read load, Core ready for 12 GB.
+- [Text storage measurements (2026-12-05)](reports/2026-12-05-text-storage-measurements.md): skills are 2.9% of Longhand's resident payload memory; read-model commits and team-queue events 83%; Parquet ZSTD 3.1× smaller than Snappy.
 
 ### Verification reports
 
