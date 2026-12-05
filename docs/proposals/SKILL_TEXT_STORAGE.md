@@ -1,7 +1,23 @@
 # Skill and text storage in Core
 
-Status: proposal, 2026-12-05. Evidence: [infra costs status 2026-12-04](../reports/2026-12-04-infra-costs-status.md),
-[Core heap attribution](../reports/2026-11-13-core-heap-attribution.md).
+Status: proposal, 2026-12-05; measured the same day. Evidence: [infra costs status 2026-12-04](../reports/2026-12-04-infra-costs-status.md),
+[Core heap attribution](../reports/2026-11-13-core-heap-attribution.md),
+[text storage measurements](../reports/2026-12-05-text-storage-measurements.md).
+
+## Outcome of the measurements
+
+The measurements reorder the proposal below.
+
+| Step | Measured effect on Longhand's tenant | Decision |
+|---|---|---|
+| Parquet ZSTD instead of Snappy, all tenants | Payloads 3.1× smaller on disk; skill payloads 4.5× | **Do first.** One codec setting; no RAM change |
+| Retention of read-model commits | `allsource.read_model.committed` is 39% of resident payload memory (1.30 GB, floor) for derived, rebuildable rows | **Shape next:** [read-model commit retention](READ_MODEL_COMMIT_RETENTION.md). Biggest single RAM item |
+| Payloads as bytes, parsed lazily | Resident payloads 3.35 GB → 1.15 GB; 12.6 µs parse per event | **Spike.** Only fits if reads copy bytes and parsing is confined to filters and projections |
+| Skill blob store (step 1) | At most 96 MB of RAM (2.9%); blobs compress worse than Parquet ZSTD (11.3 vs 6.5 MB) | **Not bet.** Cost does not justify it |
+| Skill catalog as a manifest with `ETag`/304 (step 2) | 587 MB/day → ≤ 159 MB/day, likely under 5 MB/day; ≈ $0.35/month | Longhand's call; worth it for latency more than cost |
+
+`team_queue.*` (44% of resident payload memory) is the other large item; its breakdown by event type is the
+next measurement.
 
 ## Problem, measured
 
