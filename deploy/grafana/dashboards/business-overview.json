@@ -208,12 +208,12 @@
     },
     {
       "id": 503, "type": "stat", "title": "Plan revenue $/month (list price)",
-      "description": "Sum of every tenant's plan list price. Enterprise contracts are not included.",
+      "description": "Sum of every tenant's plan list price, counted once per tenant: each control-plane machine exports the gauge. Enterprise contracts are not included.",
       "gridPos": { "x": 12, "y": 48, "w": 6, "h": 5 },
       "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
       "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 0 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "none", "graphMode": "none" },
-      "targets": [ { "refId": "A", "instant": true, "expr": "sum(control_plane_tenant_plan_monthly_usd{status=~\"active|past_due|trialing\"})" } ]
+      "targets": [ { "refId": "A", "instant": true, "expr": "sum(max by (tenant) (control_plane_tenant_plan_monthly_usd{status=~\"active|past_due|trialing\"}))" } ]
     },
     {
       "id": 504, "type": "timeseries", "title": "Egress cost per day by app",
