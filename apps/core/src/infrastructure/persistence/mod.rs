@@ -26,6 +26,7 @@ pub mod simd_filter;
 pub mod simd_json;
 pub mod storage;
 pub mod storage_integrity;
+pub mod storage_model_journal;
 pub mod system_bootstrap;
 pub mod system_checkpoint;
 pub mod system_checkpointer;

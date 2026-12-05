@@ -131,6 +131,12 @@ pub fn commit_head(payload: &Value) -> Result<CommitHead> {
     Ok(CommitHead::deserialize(payload)?)
 }
 
+/// [`commit_head`] over archived JSON text, skipping `changes` without
+/// building it.
+pub fn commit_head_json(payload: &str) -> Result<CommitHead> {
+    Ok(serde_json::from_str(payload)?)
+}
+
 /// Folds commit payloads in journal order, starting from an empty model at
 /// `seed_revision`. Seeding with a reset's `expected_revision` gives the same
 /// state as folding from 0, because a reset clears everything a fold carries

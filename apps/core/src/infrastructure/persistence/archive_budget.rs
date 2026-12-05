@@ -46,6 +46,46 @@ impl Default for ArchiveReadLimits {
     }
 }
 
+/// Profiles for the read-model trim's index. The pass shares one deadline, so
+/// callers set `timeout` to what remains of it; byte and row fields left at
+/// `u64::MAX` are bounded by streaming one batch at a time and by the deadline.
+impl ArchiveReadLimits {
+    const MAINTENANCE_PASS: Duration = Duration::from_secs(240);
+
+    /// One tenant's file listing. Files over the index's size limit are
+    /// recorded as unindexed rather than failing the listing.
+    pub fn maintenance_listing() -> Self {
+        Self {
+            timeout: Self::MAINTENANCE_PASS,
+            max_entries: 200_000,
+            max_files: 100_000,
+            max_file_bytes: u64::MAX,
+            max_compressed_bytes: u64::MAX,
+            max_uncompressed_bytes: u64::MAX,
+            max_rows: u64::MAX,
+        }
+    }
+
+    /// One file's predicate decode: the `event_type` and `entity_id` columns
+    /// of every row.
+    pub fn maintenance_file() -> Self {
+        Self {
+            max_file_bytes: 256 * 1024 * 1024,
+            max_uncompressed_bytes: 256 * 1024 * 1024,
+            ..Self::maintenance_listing()
+        }
+    }
+
+    /// One 256-row output batch of kept commit payloads, at most 60 MiB at the
+    /// 240 KiB commit limit.
+    pub fn maintenance_batch() -> Self {
+        Self {
+            max_uncompressed_bytes: 64 * 1024 * 1024,
+            ..Self::maintenance_listing()
+        }
+    }
+}
+
 pub(crate) struct ArchiveReadBudget {
     limits: ArchiveReadLimits,
     started: Instant,
@@ -274,3 +314,7 @@ mod tests {
         assert!(budget.remaining().is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "archive_budget_maintenance_tests.rs"]
+mod maintenance_tests;
