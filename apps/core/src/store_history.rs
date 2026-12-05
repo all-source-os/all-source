@@ -6,7 +6,9 @@ use crate::{
         value_objects::{EntityId, TenantId},
     },
     error::{AllSourceError, Result},
-    infrastructure::persistence::archive_budget::ArchiveReadBudget,
+    infrastructure::persistence::{
+        archive_budget::ArchiveReadBudget, storage_model_journal::MODEL_ENTITY_PREFIX,
+    },
 };
 use chrono::{DateTime, Utc};
 use std::{
@@ -46,6 +48,11 @@ impl EventStore {
         } = selection
         {
             EntityId::new(entity_id.clone())?;
+            if entity_id.starts_with(MODEL_ENTITY_PREFIX) {
+                return Err(AllSourceError::InvalidInput(
+                    "read model journals require the read-model commit API".into(),
+                ));
+            }
             if until <= since || *until - *since > chrono::Duration::days(31) {
                 return Err(AllSourceError::InvalidInput(
                     "Invalid history interval".into(),
@@ -137,18 +144,24 @@ impl EventStore {
             newest.insert(key, EventDto::from(event));
             Ok(())
         };
-        let certified = if let Some(storage) = &self.storage {
-            storage
+        let (certified, holds_read_model) = if let Some(storage) = &self.storage {
+            let inventory = storage
                 .try_read_for(budget.remaining()?)
                 .ok_or_else(busy)?
-                .visit_event_history(tenant, selection, &mut budget, &mut collect)?
+                .visit_event_history(tenant, selection, &mut budget, &mut collect)?;
+            (inventory.certified, inventory.holds_read_model)
         } else {
-            true
+            (true, false)
         };
         for event in resident.iter() {
             collect(event, &budget, true)?;
         }
         let events: Vec<EventDto> = newest.into_values().rev().collect();
+        // A missing id may be a read-model commit the trim removed, which the
+        // archive can no longer show.
+        let trimmed_absence = matches!(selection, HistorySelection::Evidence(_))
+            && events.is_empty()
+            && holds_read_model;
         let mut encoded = EncodedBudget {
             remaining: 2 * 1024 * 1024 - 8192,
             work: &budget,
@@ -159,7 +172,7 @@ impl EventStore {
         budget.check()?;
         Ok(HistoryPage {
             read_point,
-            certified: certified && precision_known,
+            certified: certified && precision_known && !trimmed_absence,
             truncated,
             events,
         })

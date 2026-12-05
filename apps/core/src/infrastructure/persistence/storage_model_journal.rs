@@ -35,7 +35,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const MODEL_ENTITY_PREFIX: &str = "read-model:";
+pub(crate) const MODEL_ENTITY_PREFIX: &str = "read-model:";
 const BATCH_ROWS: usize = 256;
 
 /// What `erasure::unchanged` compares.

@@ -347,3 +347,91 @@ async fn missing_or_unreadable_retained_segment_never_reports_complete() {
         assert!(page.get("coverage").is_none());
     }
 }
+
+const MODEL_ENTITY: &str = "read-model:0123456789abcdef";
+
+fn model_commit(tenant: &str, id: u128) -> Event {
+    let mut event = Event::from_strings(
+        allsource_core::store::feed::MODEL_EVENT.into(),
+        MODEL_ENTITY.into(),
+        tenant.into(),
+        json!({"expected_revision": 0, "checkpoint": {"epoch": 1, "position": 0},
+               "ready": true, "reset": true, "changes": {"k": 1}}),
+        None,
+    )
+    .unwrap();
+    event.id = Uuid::from_u128(id);
+    event.timestamp = SINCE.parse().unwrap();
+    event
+}
+
+/// A flushed archive for tenant `shop` holding one ordinary event (id 1) and,
+/// when `with_model`, one read-model commit (id 2).
+fn archived_store(directory: &Path, with_model: bool) -> Arc<EventStore> {
+    {
+        let writer = EventStore::with_config(EventStoreConfig::with_persistence(directory));
+        writer.ingest(&event("shop", "checkout", 1, SINCE)).unwrap();
+        if with_model {
+            writer.ingest(&model_commit("shop", 2)).unwrap();
+        }
+        writer.flush_storage().unwrap();
+    }
+    Arc::new(EventStore::with_config(EventStoreConfig::with_persistence(
+        directory,
+    )))
+}
+
+fn lookup(id: u128) -> String {
+    format!("tenant_id=shop&event_id={}", Uuid::from_u128(id))
+}
+
+#[tokio::test]
+async fn certified_history_refuses_a_read_model_journal() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = archived_store(directory.path(), true);
+    let (status, page) = request(&store, &timeline(MODEL_ENTITY), Role::Admin).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+    assert!(
+        page.to_string()
+            .contains("read model journals require the read-model commit API"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn an_evidence_miss_on_a_tenant_holding_a_read_model_is_partial() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = archived_store(directory.path(), true);
+    let (status, page) = request(&store, &lookup(99), Role::Admin).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["events"], json!([]));
+    assert_eq!(page["coverage"], "partial");
+    let (_, found) = request(&store, &lookup(1), Role::Admin).await;
+    assert_eq!(found["coverage"], "complete");
+}
+
+#[tokio::test]
+async fn an_evidence_miss_on_a_tenant_without_read_models_stays_complete() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = archived_store(directory.path(), false);
+    let (status, page) = request(&store, &lookup(99), Role::Admin).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["coverage"], "complete");
+}
+
+#[tokio::test]
+async fn a_manifest_naming_a_merged_input_keeps_the_inventory_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = archived_store(directory.path(), true);
+    let manifest_path = directory.path().join("shop").join("_version_manifest.json");
+    let mut manifest: Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["covered"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("2026-11/merged-away.parquet"));
+    std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let (status, page) = request(&store, &lookup(99), Role::Admin).await;
+    assert!(status.is_server_error(), "{status} {page}");
+    assert!(page.get("coverage").is_none());
+}

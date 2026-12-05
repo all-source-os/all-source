@@ -3,6 +3,14 @@ use super::*;
 use arrow::{array::BooleanArray, compute::filter_record_batch};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
+/// What a certified history read could establish about the tenant's archive.
+pub(crate) struct HistoryInventory {
+    pub(crate) certified: bool,
+    /// The version manifest names a `read-model:` entity, so the archive may
+    /// have had commits trimmed.
+    pub(crate) holds_read_model: bool,
+}
+
 #[derive(Clone, Copy)]
 enum Selection<'a> {
     Entity(&'a str),
@@ -51,7 +59,7 @@ impl ParquetStorage {
         selection: &crate::store::history::HistorySelection,
         budget: &mut ArchiveReadBudget,
         visit: impl FnMut(&Event, &ArchiveReadBudget, bool) -> Result<()>,
-    ) -> Result<bool> {
+    ) -> Result<HistoryInventory> {
         use crate::store::history::HistorySelection;
         match selection {
             HistorySelection::Timeline { entity_id, .. } => self.visit_retained_selection(
@@ -78,9 +86,16 @@ impl ParquetStorage {
         certify: bool,
         budget: &mut ArchiveReadBudget,
         mut visit: impl FnMut(&Event, &ArchiveReadBudget, bool) -> Result<()>,
-    ) -> Result<bool> {
+    ) -> Result<HistoryInventory> {
         let paths = self.list_complete_tenant_archive(tenant_id, budget)?;
-        let certified = !certify || self.check_history_inventory(tenant_id, &paths, budget)?;
+        let inventory = if certify {
+            self.check_history_inventory(tenant_id, &paths, budget)?
+        } else {
+            HistoryInventory {
+                certified: true,
+                holds_read_model: false,
+            }
+        };
         for path in paths {
             budget.check()?;
             let file = File::open(&path).map_err(|error| unreadable(&path, error))?;
@@ -151,7 +166,7 @@ impl ParquetStorage {
             }
         }
         budget.check()?;
-        Ok(certified)
+        Ok(inventory)
     }
 
     fn check_history_inventory(
@@ -159,7 +174,7 @@ impl ParquetStorage {
         tenant_id: &str,
         paths: &[PathBuf],
         budget: &mut ArchiveReadBudget,
-    ) -> Result<bool> {
+    ) -> Result<HistoryInventory> {
         use super::super::version_manifest::MANIFEST_FILE_NAME;
         let root = self
             .storage_dir
@@ -171,7 +186,12 @@ impl ParquetStorage {
         }
         let manifest = match fs::File::open(root.join(MANIFEST_FILE_NAME)) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(HistoryInventory {
+                    certified: false,
+                    holds_read_model: false,
+                });
+            }
             Err(_) => return Err(unavailable()),
         };
         let size = manifest.metadata().map_err(|_| unavailable())?.len();
@@ -187,6 +207,9 @@ impl ParquetStorage {
         if !manifest.covered.is_subset(&keys) {
             return Err(unavailable());
         }
-        Ok(manifest.covered == keys)
+        Ok(HistoryInventory {
+            certified: manifest.covered == keys,
+            holds_read_model: manifest.holds_read_model,
+        })
     }
 }
