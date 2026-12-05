@@ -2,6 +2,7 @@ mod archive_ratios;
 mod filter;
 mod lifecycle;
 mod read_models;
+mod read_models_check_trim;
 mod stores;
 mod text_storage;
 
@@ -154,7 +155,25 @@ enum Command {
     },
     /// Replay every read model's commit journal: commits, resets, bytes before the
     /// last reset, folded state, and changes that rewrite an identical value
-    ReadModels,
+    ReadModels {
+        /// Report what the read-model trim would remove from one tenant's archive,
+        /// read-only (opens no store; needs --storage and --tenant)
+        #[arg(long, requires_all = ["storage", "tenant"])]
+        check_trim: bool,
+
+        /// Archive root for --check-trim, laid out `<tenant>/<yyyy-mm>/*.parquet`
+        #[arg(long)]
+        storage: Option<PathBuf>,
+
+        /// Tenant whose archive --check-trim reads
+        #[arg(long)]
+        tenant: Option<String>,
+
+        /// Empty directory that receives a trimmed copy, to time the rewrite and the
+        /// next index; without it --check-trim writes nothing
+        #[arg(long)]
+        scratch: Option<PathBuf>,
+    },
     /// Per-tenant compression ratios from Parquet footers (opens no store, reads
     /// no column data): the calibration input for the decoded-byte admission ratio
     ArchiveRatios {
@@ -189,6 +208,17 @@ async fn main() -> anyhow::Result<()> {
             byte_ratio: *byte_ratio,
         };
         return cmd_archive_ratios(storage, &options, &cli.format);
+    }
+    if let Command::ReadModels { check_trim: true, storage: Some(storage), tenant: Some(tenant), scratch } =
+        &cli.command
+    {
+        let report = read_models_check_trim::check_trim(&read_models_check_trim::Options {
+            storage,
+            tenant,
+            scratch: scratch.as_deref(),
+        })?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
     }
 
     let data_dir = cli
@@ -297,7 +327,7 @@ async fn main() -> anyhow::Result<()> {
             let report = text_storage::measure(&events, &options)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
-        Command::ReadModels => {
+        Command::ReadModels { .. } => {
             let events = core
                 .query(
                     Query::new()
