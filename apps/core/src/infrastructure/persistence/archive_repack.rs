@@ -32,6 +32,19 @@ pub struct RepackReceipt {
 
 static MUTATION_LOCK: parking_lot::Mutex<()> = parking_lot::const_mutex(());
 
+/// Serializes tests, across modules, that hold or expect the process-wide
+/// mutation guard.
+#[cfg(test)]
+pub(crate) static MUTATION_GUARD_TESTS: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+
+/// The mutation guard for a test, waiting for other modules' tests that hold
+/// it, since a one-attempt take would fail whenever one does.
+#[cfg(test)]
+pub(crate) fn mutation_guard_for_test() -> parking_lot::MutexGuard<'static, ()> {
+    archive_mutation_guard(Some(Instant::now() + Duration::from_secs(120)))
+        .expect("archive mutation guard within two minutes")
+}
+
 pub(crate) fn archive_mutation_guard(
     deadline: Option<Instant>,
 ) -> Option<parking_lot::MutexGuard<'static, ()>> {

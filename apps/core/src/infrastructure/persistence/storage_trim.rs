@@ -3,7 +3,7 @@
 //! values, order and row group; the file keeps its codec and permission mode.
 
 use super::{
-    archive_repack::{try_archive_directory_guard, try_archive_mutation_guard},
+    archive_repack::try_archive_directory_guard,
     erasure::{ErasureReport, RewriteOptions, check_deadline, failure, io_error, rewrite_locked},
     storage_model_journal::{Fingerprint, fingerprint},
 };
@@ -30,7 +30,8 @@ use uuid::Uuid;
 
 /// Why a file holding candidates is not rewritten and will not be until it
 /// changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Unreachable {
     OnDisk,
     Decoded,
@@ -82,8 +83,11 @@ pub struct TrimRequest<'a> {
     pub expected: &'a Fingerprint,
 }
 
+/// The caller proves it holds the archive mutation guard by passing it; the
+/// directory guard of `path`'s parent is taken here in one attempt.
 #[allow(clippy::too_many_arguments)]
 pub fn trim_parquet_file<G>(
+    _mutation: &parking_lot::MutexGuard<'static, ()>,
     root: &Path,
     path: &Path,
     tenant: &str,
@@ -122,9 +126,6 @@ pub fn trim_parquet_file<G>(
         return Ok(TrimOutcome::Unreachable(Unreachable::Decoded));
     }
 
-    let Some(_mutation) = try_archive_mutation_guard() else {
-        return Ok(TrimOutcome::Skipped(Skipped::Busy));
-    };
     let directory = path.parent().ok_or_else(|| failure("archive parent missing"))?;
     let Some(_directory_lock) = try_archive_directory_guard(directory)? else {
         return Ok(TrimOutcome::Skipped(Skipped::Busy));

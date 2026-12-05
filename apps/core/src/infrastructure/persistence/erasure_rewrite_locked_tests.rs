@@ -1,6 +1,8 @@
 use super::*;
 use crate::infrastructure::persistence::{
-    archive_repack::{try_archive_directory_guard, try_archive_mutation_guard},
+    archive_repack::{
+        mutation_guard_for_test, try_archive_directory_guard, try_archive_mutation_guard,
+    },
     storage_model_journal::{Fingerprint, fingerprint},
 };
 use std::{
@@ -9,8 +11,7 @@ use std::{
     time::Duration,
 };
 
-/// The mutation guard is process-wide, so tests that take it run one at a time.
-static SERIAL: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+use crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS as SERIAL;
 
 fn source() -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
@@ -39,7 +40,7 @@ fn locked_rewrite(
     options: RewriteOptions<'_>,
     on_rename: impl FnOnce() -> Box<dyn std::any::Any>,
 ) -> Result<ErasureReport> {
-    let _mutation = try_archive_mutation_guard().expect("guard free");
+    let _mutation = mutation_guard_for_test();
     let _directory = try_archive_directory_guard(path.parent().unwrap())
         .unwrap()
         .expect("directory free");
@@ -137,7 +138,7 @@ fn the_rename_guard_spans_the_rename() {
 fn nothing_removed_neither_renames_nor_calls_the_rename_guard() {
     let _serial = SERIAL.lock();
     let (_directory, path) = source();
-    let _mutation = try_archive_mutation_guard().unwrap();
+    let _mutation = mutation_guard_for_test();
     let _lock = try_archive_directory_guard(path.parent().unwrap())
         .unwrap()
         .unwrap();
@@ -158,7 +159,7 @@ fn nothing_removed_neither_renames_nor_calls_the_rename_guard() {
 #[test]
 fn the_mutation_guard_try_does_not_wait() {
     let _serial = SERIAL.lock();
-    let held = try_archive_mutation_guard().unwrap();
+    let held = mutation_guard_for_test();
     let started = Instant::now();
     let other = std::thread::spawn(|| try_archive_mutation_guard().is_none())
         .join()

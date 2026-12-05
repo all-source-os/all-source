@@ -3,7 +3,7 @@ use crate::{
     domain::entities::Event,
     infrastructure::persistence::{
         archive_budget::ArchiveReadLimits,
-        archive_repack::try_archive_mutation_guard,
+        archive_repack::{archive_directory_guard, mutation_guard_for_test},
         storage::ParquetStorage,
         storage_model_journal::{self as journal, Outcome, fingerprint},
     },
@@ -22,8 +22,7 @@ use std::{
 const TENANT: &str = "trim-tenant";
 const MODEL: &str = "read-model:trimtest";
 
-/// The archive mutation guard is process-wide.
-static SERIAL: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+use crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS as SERIAL;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -111,7 +110,9 @@ fn soon() -> Instant {
 
 fn trim(f: &Fixture, path: &Path, limits: &TrimLimits, ids: &HashSet<Uuid>, rows: u64) -> TrimOutcome {
     let expected = fingerprint(path).unwrap();
+    let mutation = mutation_guard_for_test();
     trim_parquet_file(
+        &mutation,
         &f.root,
         path,
         TENANT,
@@ -166,7 +167,9 @@ fn the_rewrite_drops_exactly_the_candidates_and_keeps_everything_else() {
     }
     static RENAMES: AtomicUsize = AtomicUsize::new(0);
     let expected = fingerprint(&f.file).unwrap();
+    let mutation = mutation_guard_for_test();
     let outcome = trim_parquet_file(
+        &mutation,
         &f.root,
         &f.file,
         TENANT,
@@ -226,7 +229,9 @@ fn a_changed_file_is_left_for_the_next_pass() {
     let f = fixture();
     let mut expected = fingerprint(&f.file).unwrap();
     expected.len += 1;
+    let mutation = mutation_guard_for_test();
     let outcome = trim_parquet_file(
+        &mutation,
         &f.root,
         &f.file,
         TENANT,
@@ -245,10 +250,10 @@ fn a_changed_file_is_left_for_the_next_pass() {
 }
 
 #[test]
-fn a_held_mutation_guard_skips_without_waiting() {
+fn a_held_directory_guard_skips_without_waiting() {
     let _serial = SERIAL.lock();
     let f = fixture();
-    let _held = try_archive_mutation_guard().unwrap();
+    let _held = archive_directory_guard(f.file.parent().unwrap()).unwrap();
     let started = Instant::now();
     let outcome = trim(&f, &f.file, &TrimLimits::default(), &f.ids, f.rows);
     assert_eq!(outcome, TrimOutcome::Skipped(Skipped::Busy));

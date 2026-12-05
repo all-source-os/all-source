@@ -39,7 +39,7 @@ pub(crate) const MODEL_ENTITY_PREFIX: &str = "read-model:";
 const BATCH_ROWS: usize = 256;
 
 /// What `erasure::unchanged` compares.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fingerprint {
     pub len: u64,
     pub mtime: Option<SystemTime>,
@@ -58,7 +58,8 @@ pub struct IndexEntry {
     pub payload_bytes: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UnindexedReason {
     IndexSize,
     Unreadable,
@@ -85,7 +86,8 @@ pub enum IndexSkip {
     FileChanged(PathBuf),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Refusal {
     BrokenContinuity,
     VersionMismatch,
