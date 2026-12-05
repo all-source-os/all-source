@@ -1,0 +1,543 @@
+{
+ "skill.": {
+  "namespaces": {
+   "academy": {
+    "events": 112,
+    "payload_json_bytes": 1804748,
+    "payload_tree_bytes": 3526678
+   },
+   "academy_draft": {
+    "events": 15,
+    "payload_json_bytes": 1764221,
+    "payload_tree_bytes": 2041286
+   },
+   "academy_progress": {
+    "events": 559,
+    "payload_json_bytes": 174290,
+    "payload_tree_bytes": 484556
+   },
+   "academy_telemetry": {
+    "events": 49,
+    "payload_json_bytes": 8387,
+    "payload_tree_bytes": 27474
+   },
+   "academy_tenant": {
+    "events": 206,
+    "payload_json_bytes": 5393253,
+    "payload_tree_bytes": 5867036
+   },
+   "allsource": {
+    "events": 28836,
+    "payload_json_bytes": 440884867,
+    "payload_tree_bytes": 1296011420
+   },
+   "app_skin": {
+    "events": 167,
+    "payload_json_bytes": 3633549,
+    "payload_tree_bytes": 9515382
+   },
+   "app_skin_assignment": {
+    "events": 23,
+    "payload_json_bytes": 5056,
+    "payload_tree_bytes": 14811
+   },
+   "app_skin_member_assignment": {
+    "events": 197,
+    "payload_json_bytes": 44343,
+    "payload_tree_bytes": 126218
+   },
+   "auth": {
+    "events": 32790,
+    "payload_json_bytes": 14590932,
+    "payload_tree_bytes": 35085137
+   },
+   "billing": {
+    "events": 3,
+    "payload_json_bytes": 18514,
+    "payload_tree_bytes": 57739
+   },
+   "browser_recipe": {
+    "events": 55,
+    "payload_json_bytes": 29781,
+    "payload_tree_bytes": 103323
+   },
+   "catalog_enablement": {
+    "events": 2,
+    "payload_json_bytes": 391,
+    "payload_tree_bytes": 1241
+   },
+   "classification_queue": {
+    "events": 22103,
+    "payload_json_bytes": 29611651,
+    "payload_tree_bytes": 95874545
+   },
+   "classification_queue_telemetry": {
+    "events": 236,
+    "payload_json_bytes": 32493,
+    "payload_tree_bytes": 111888
+   },
+   "clientkey": {
+    "events": 2,
+    "payload_json_bytes": 963,
+    "payload_tree_bytes": 3047
+   },
+   "connector_config": {
+    "events": 25,
+    "payload_json_bytes": 8506,
+    "payload_tree_bytes": 24476
+   },
+   "conversation": {
+    "events": 82,
+    "payload_json_bytes": 30578,
+    "payload_tree_bytes": 76583
+   },
+   "course_enablement": {
+    "events": 75,
+    "payload_json_bytes": 15312,
+    "payload_tree_bytes": 47174
+   },
+   "desktop_contract": {
+    "events": 2412,
+    "payload_json_bytes": 381090,
+    "payload_tree_bytes": 1254234
+   },
+   "entitlement": {
+    "events": 363,
+    "payload_json_bytes": 76772,
+    "payload_tree_bytes": 224275
+   },
+   "license_grant": {
+    "events": 55,
+    "payload_json_bytes": 12481,
+    "payload_tree_bytes": 38846
+   },
+   "license_request": {
+    "events": 12,
+    "payload_json_bytes": 4018,
+    "payload_tree_bytes": 9945
+   },
+   "mcp_audit": {
+    "events": 28341,
+    "payload_json_bytes": 9077699,
+    "payload_tree_bytes": 26814410
+   },
+   "mcp_oauth": {
+    "events": 1172,
+    "payload_json_bytes": 413143,
+    "payload_tree_bytes": 1076983
+   },
+   "mcp_token": {
+    "events": 888,
+    "payload_json_bytes": 428944,
+    "payload_tree_bytes": 1154155
+   },
+   "member_credential": {
+    "events": 288,
+    "payload_json_bytes": 112011,
+    "payload_tree_bytes": 295743
+   },
+   "member_schedule": {
+    "events": 8860,
+    "payload_json_bytes": 1311235,
+    "payload_tree_bytes": 3924935
+   },
+   "migration": {
+    "events": 70,
+    "payload_json_bytes": 57612,
+    "payload_tree_bytes": 156775
+   },
+   "news_display": {
+    "events": 744,
+    "payload_json_bytes": 197337,
+    "payload_tree_bytes": 491397
+   },
+   "ops": {
+    "events": 22677,
+    "payload_json_bytes": 1662631,
+    "payload_tree_bytes": 6251368
+   },
+   "org_ai_defaults": {
+    "events": 1,
+    "payload_json_bytes": 215,
+    "payload_tree_bytes": 709
+   },
+   "org_assistant_identity": {
+    "events": 4,
+    "payload_json_bytes": 3744,
+    "payload_tree_bytes": 13160
+   },
+   "org_domain_allowlist": {
+    "events": 222,
+    "payload_json_bytes": 17047361,
+    "payload_tree_bytes": 43112105
+   },
+   "org_permission": {
+    "events": 59,
+    "payload_json_bytes": 11309,
+    "payload_tree_bytes": 32608
+   },
+   "org_skill_input": {
+    "events": 22,
+    "payload_json_bytes": 6468,
+    "payload_tree_bytes": 15862
+   },
+   "org_spend": {
+    "events": 7240,
+    "payload_json_bytes": 1199521,
+    "payload_tree_bytes": 3757542
+   },
+   "org_trusted_tools": {
+    "events": 11,
+    "payload_json_bytes": 3799,
+    "payload_tree_bytes": 10072
+   },
+   "org_vault": {
+    "events": 119,
+    "payload_json_bytes": 48847,
+    "payload_tree_bytes": 146990
+   },
+   "policy": {
+    "events": 3,
+    "payload_json_bytes": 599,
+    "payload_tree_bytes": 2339
+   },
+   "provisioned_workflow": {
+    "events": 495,
+    "payload_json_bytes": 2566491,
+    "payload_tree_bytes": 3524356
+   },
+   "queue_binding": {
+    "events": 55,
+    "payload_json_bytes": 12149,
+    "payload_tree_bytes": 36450
+   },
+   "review_contract": {
+    "events": 4,
+    "payload_json_bytes": 2290,
+    "payload_tree_bytes": 5324
+   },
+   "role_brief_check": {
+    "events": 16,
+    "payload_json_bytes": 6113,
+    "payload_tree_bytes": 16092
+   },
+   "seat_usage": {
+    "events": 12991,
+    "payload_json_bytes": 10751685,
+    "payload_tree_bytes": 45464002
+   },
+   "skill": {
+    "events": 12470,
+    "payload_json_bytes": 72904168,
+    "payload_tree_bytes": 95975961
+   },
+   "skill_collection": {
+    "events": 42,
+    "payload_json_bytes": 11165,
+    "payload_tree_bytes": 30118
+   },
+   "skill_collection_enablement": {
+    "events": 16,
+    "payload_json_bytes": 3948,
+    "payload_tree_bytes": 11820
+   },
+   "skill_improvement_diff": {
+    "events": 149,
+    "payload_json_bytes": 206634,
+    "payload_tree_bytes": 376390
+   },
+   "skill_improvement_feedback": {
+    "events": 261,
+    "payload_json_bytes": 151437,
+    "payload_tree_bytes": 468820
+   },
+   "skill_run": {
+    "events": 11849,
+    "payload_json_bytes": 26815310,
+    "payload_tree_bytes": 57880110
+   },
+   "skill_share": {
+    "events": 4,
+    "payload_json_bytes": 2724,
+    "payload_tree_bytes": 5990
+   },
+   "source_access_report": {
+    "events": 453,
+    "payload_json_bytes": 92709,
+    "payload_tree_bytes": 281697
+   },
+   "step_cost": {
+    "events": 1337,
+    "payload_json_bytes": 30228687,
+    "payload_tree_bytes": 107502913
+   },
+   "stripe": {
+    "events": 1,
+    "payload_json_bytes": 5293,
+    "payload_tree_bytes": 16771
+   },
+   "team_queue": {
+    "events": 39005,
+    "payload_json_bytes": 473965465,
+    "payload_tree_bytes": 1488530229
+   },
+   "team_set": {
+    "events": 2,
+    "payload_json_bytes": 388,
+    "payload_tree_bytes": 1272
+   },
+   "tenant_capabilities": {
+    "events": 1,
+    "payload_json_bytes": 215,
+    "payload_tree_bytes": 606
+   },
+   "trial": {
+    "events": 24,
+    "payload_json_bytes": 6661,
+    "payload_tree_bytes": 18318
+   },
+   "user_model_config": {
+    "events": 12,
+    "payload_json_bytes": 5780,
+    "payload_tree_bytes": 14108
+   },
+   "user_settings": {
+    "events": 34,
+    "payload_json_bytes": 49846,
+    "payload_tree_bytes": 145123
+   },
+   "vault_seed": {
+    "events": 49,
+    "payload_json_bytes": 9163,
+    "payload_tree_bytes": 26901
+   },
+   "video": {
+    "events": 240,
+    "payload_json_bytes": 80011,
+    "payload_tree_bytes": 215574
+   },
+   "video_telemetry": {
+    "events": 803,
+    "payload_json_bytes": 149356,
+    "payload_tree_bytes": 439303
+   },
+   "web": {
+    "events": 129,
+    "payload_json_bytes": 46138,
+    "payload_tree_bytes": 127784
+   },
+   "workflow_failure_streak": {
+    "events": 3237,
+    "payload_json_bytes": 922507,
+    "payload_tree_bytes": 2602459
+   },
+   "workflow_first_run": {
+    "events": 314,
+    "payload_json_bytes": 75274,
+    "payload_tree_bytes": 209352
+   },
+   "workflow_template": {
+    "events": 2862,
+    "payload_json_bytes": 3328633,
+    "payload_tree_bytes": 8984522
+   },
+   "workspace": {
+    "events": 1,
+    "payload_json_bytes": 120,
+    "payload_tree_bytes": 481
+   }
+  },
+  "memory": {
+   "events": 245956,
+   "tree_bytes": 3350697313,
+   "json_bytes": 1152509031,
+   "json_zstd3_bytes": 141145401,
+   "parse_ns_per_event": 12559.310913334093,
+   "parse_mb_per_s": 373.09643896807194
+  },
+  "all_payload_parquet_snappy_bytes": 180349970,
+  "all_payload_parquet_zstd3_bytes": 57480991,
+  "corpus": {
+   "events": 12470,
+   "text_fields": 5561,
+   "raw_bytes": 61608794,
+   "unique_fields": 1595,
+   "unique_bytes": 33370222,
+   "unique_zstd3_bytes": 11994474,
+   "unique_zstd9_bytes": 11321176,
+   "unique_zstd19_bytes": 10977443,
+   "small_unique_fields": 1328,
+   "small_unique_zstd9_bytes": 5666685,
+   "small_unique_dict_zstd9_bytes": 4245064,
+   "dict_bytes": 65536,
+   "chain_full_zstd19_bytes": 17088976,
+   "chain_delta_zstd19_bytes": 9558401,
+   "payload_parquet_snappy_bytes": 29456951,
+   "payload_parquet_zstd3_bytes": 6516993,
+   "entities": 298,
+   "manifest_bytes": 89643,
+   "new_unique_zstd9_bytes_by_day": {
+    "2026-06-22": 1818,
+    "2026-07-01": 119141,
+    "2026-07-02": 4471,
+    "2026-07-03": 381096,
+    "2026-07-04": 58616,
+    "2026-07-06": 6829,
+    "2026-07-07": 37430,
+    "2026-07-09": 7305,
+    "2026-07-10": 4985,
+    "2026-07-14": 18281,
+    "2026-07-16": 13597,
+    "2026-07-17": 33945,
+    "2026-07-20": 2819,
+    "2026-07-21": 67268,
+    "2026-07-22": 71324,
+    "2026-07-23": 1458,
+    "2026-07-25": 3253,
+    "2026-07-26": 25097,
+    "2026-08-04": 29763,
+    "2026-08-05": 3893,
+    "2026-08-06": 2335,
+    "2026-08-07": 10530,
+    "2026-08-08": 3566,
+    "2026-08-09": 46192,
+    "2026-08-10": 2186,
+    "2026-08-12": 8878,
+    "2026-08-17": 3924,
+    "2026-08-21": 8028,
+    "2026-08-23": 14365,
+    "2026-08-25": 17347,
+    "2026-08-26": 68606,
+    "2026-08-27": 13140,
+    "2026-08-28": 76059,
+    "2026-09-02": 16542,
+    "2026-09-03": 87969,
+    "2026-09-08": 63087,
+    "2026-09-10": 10461,
+    "2026-09-11": 5479,
+    "2026-09-13": 3306,
+    "2026-09-14": 35788,
+    "2026-09-15": 9484,
+    "2026-09-17": 37488,
+    "2026-09-21": 19233,
+    "2026-09-22": 301982,
+    "2026-09-23": 61257,
+    "2026-09-24": 74249,
+    "2026-09-25": 156179,
+    "2026-09-26": 39684,
+    "2026-09-27": 19299,
+    "2026-09-28": 34783,
+    "2026-09-29": 46904,
+    "2026-09-30": 16261,
+    "2026-10-01": 1961,
+    "2026-10-02": 20110,
+    "2026-10-05": 29982,
+    "2026-10-07": 16215,
+    "2026-10-14": 74861,
+    "2026-10-15": 2343,
+    "2026-10-16": 294495,
+    "2026-10-17": 8555,
+    "2026-10-18": 113546,
+    "2026-10-19": 36342,
+    "2026-10-20": 36981,
+    "2026-10-21": 11062,
+    "2026-10-22": 80655,
+    "2026-10-23": 180653,
+    "2026-10-24": 165886,
+    "2026-10-25": 47985,
+    "2026-10-26": 159092,
+    "2026-10-27": 145211,
+    "2026-10-28": 202229,
+    "2026-10-29": 501471,
+    "2026-10-30": 977642,
+    "2026-10-31": 326750,
+    "2026-11-02": 337551,
+    "2026-11-03": 175447,
+    "2026-11-04": 154098,
+    "2026-11-05": 106810,
+    "2026-11-09": 73267,
+    "2026-11-10": 90556,
+    "2026-11-12": 124460,
+    "2026-11-13": 99974,
+    "2026-11-15": 5249,
+    "2026-11-16": 205402,
+    "2026-11-17": 149160,
+    "2026-11-19": 302636,
+    "2026-11-20": 17990,
+    "2026-11-21": 353354,
+    "2026-11-22": 624068,
+    "2026-11-23": 158826,
+    "2026-11-24": 182303,
+    "2026-11-25": 152392,
+    "2026-11-26": 120184,
+    "2026-11-28": 355038,
+    "2026-11-29": 196927,
+    "2026-11-30": 345100,
+    "2026-12-01": 1101558,
+    "2026-12-02": 87584,
+    "2026-12-04": 29526,
+    "2026-12-05": 130709
+   },
+   "field_paths": {
+    "data_base64": 18,
+    "manifest.description": 87,
+    "manifest.files[].content": 2197,
+    "manifest.frontmatter.outputVariants.home.prompt": 242,
+    "manifest.frontmatter.outputVariants.news_ae.prompt": 80,
+    "manifest.frontmatter.outputVariants.news_am.prompt": 80,
+    "manifest.frontmatter.outputVariants.news_bdr.prompt": 80,
+    "manifest.frontmatter.outputVariants.news_cs.prompt": 80,
+    "manifest.frontmatter.outputVariants.news_manager.prompt": 80,
+    "manifest.frontmatter.outputVariants.overdue_page_1.prompt": 10,
+    "manifest.frontmatter.outputVariants.overdue_page_2.prompt": 10,
+    "manifest.frontmatter.outputVariants.overdue_page_3.prompt": 10,
+    "manifest.frontmatter.outputVariants.overdue_page_4.prompt": 10,
+    "manifest.prompt": 2577
+   }
+  }
+ },
+ "team_queue.": {
+  "events": 39005,
+  "text_fields": 0,
+  "raw_bytes": 0,
+  "unique_fields": 0,
+  "unique_bytes": 0,
+  "unique_zstd3_bytes": 0,
+  "unique_zstd9_bytes": 0,
+  "unique_zstd19_bytes": 0,
+  "small_unique_fields": 0,
+  "small_unique_zstd9_bytes": 0,
+  "small_unique_dict_zstd9_bytes": null,
+  "dict_bytes": null,
+  "chain_full_zstd19_bytes": 0,
+  "chain_delta_zstd19_bytes": 0,
+  "payload_parquet_snappy_bytes": 50369629,
+  "payload_parquet_zstd3_bytes": 15621704,
+  "entities": 0,
+  "manifest_bytes": 0,
+  "new_unique_zstd9_bytes_by_day": {},
+  "field_paths": {}
+ },
+ "allsource.": {
+  "events": 28836,
+  "text_fields": 0,
+  "raw_bytes": 0,
+  "unique_fields": 0,
+  "unique_bytes": 0,
+  "unique_zstd3_bytes": 0,
+  "unique_zstd9_bytes": 0,
+  "unique_zstd19_bytes": 0,
+  "small_unique_fields": 0,
+  "small_unique_zstd9_bytes": 0,
+  "small_unique_dict_zstd9_bytes": null,
+  "dict_bytes": null,
+  "chain_full_zstd19_bytes": 0,
+  "chain_delta_zstd19_bytes": 0,
+  "payload_parquet_snappy_bytes": 49315297,
+  "payload_parquet_zstd3_bytes": 17033893,
+  "entities": 0,
+  "manifest_bytes": 0,
+  "new_unique_zstd9_bytes_by_day": {},
+  "field_paths": {}
+ }
+}

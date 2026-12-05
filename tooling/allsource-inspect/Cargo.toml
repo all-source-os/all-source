@@ -13,10 +13,15 @@ path = "src/main.rs"
 [dependencies]
 allsource-core = { path = "../../apps/core", default-features = false, features = ["embedded"] }
 anyhow = "1.0"
+arrow = { version = "59.2", default-features = false }
+blake3 = "1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 comfy-table = "7"
+parquet = { version = "59.2", default-features = false, features = ["arrow", "snap", "zstd"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"
+zstd = { version = "0.13", features = ["zdict_builder"] }
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 

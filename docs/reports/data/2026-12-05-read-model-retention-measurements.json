@@ -1,0 +1,323 @@
+{
+ "read_models": {
+  "models": 3,
+  "commits": 28836,
+  "resets": 13,
+  "journal_bytes": 440884867,
+  "bytes_before_last_reset": 329801446,
+  "changes": 541014,
+  "noop_changes": 26671,
+  "noop_change_bytes": 20407189,
+  "state_bytes": 50037275,
+  "undecodable_commits": 0,
+  "commits_by_day": {
+   "2026-10-25": 1,
+   "2026-10-26": 1,
+   "2026-10-28": 1000,
+   "2026-10-29": 1445,
+   "2026-10-30": 1206,
+   "2026-10-31": 576,
+   "2026-11-01": 761,
+   "2026-11-02": 1274,
+   "2026-11-03": 1321,
+   "2026-11-04": 1622,
+   "2026-11-05": 1660,
+   "2026-11-06": 1688,
+   "2026-11-07": 1007,
+   "2026-11-08": 811,
+   "2026-11-09": 1106,
+   "2026-11-10": 995,
+   "2026-11-11": 522,
+   "2026-11-15": 725,
+   "2026-11-16": 734,
+   "2026-11-17": 783,
+   "2026-11-18": 512,
+   "2026-11-19": 487,
+   "2026-11-20": 350,
+   "2026-11-21": 391,
+   "2026-11-22": 410,
+   "2026-11-23": 523,
+   "2026-11-24": 1308,
+   "2026-11-25": 828,
+   "2026-11-26": 431,
+   "2026-11-27": 407,
+   "2026-11-28": 48,
+   "2026-11-30": 1045,
+   "2026-12-01": 977,
+   "2026-12-02": 559,
+   "2026-12-03": 460,
+   "2026-12-04": 710,
+   "2026-12-05": 152
+  },
+  "resets_by_day": {
+   "2026-10-25": 1,
+   "2026-10-26": 1,
+   "2026-11-01": 1,
+   "2026-11-06": 1,
+   "2026-11-09": 1,
+   "2026-11-15": 2,
+   "2026-11-24": 2,
+   "2026-11-25": 1,
+   "2026-11-26": 1,
+   "2026-11-27": 1,
+   "2026-11-30": 1
+  },
+  "per_model": [
+   {
+    "entity_id": "read-model:a1745f5ea4f40b98115e1d7e819c70c21367ecf45d4b0117d471c476b07b6499",
+    "commits": 6317,
+    "resets": 5,
+    "journal_bytes": 224838390,
+    "bytes_before_last_reset": 178932296,
+    "commits_before_last_reset": 2414,
+    "changes": 299009,
+    "noop_changes": 16222,
+    "noop_change_bytes": 10616982,
+    "rows": 28174,
+    "state_bytes": 20385734,
+    "first": "2026-11-24T17:54:17.103001+00:00",
+    "last": "2026-12-05T11:28:51.526971+00:00"
+   },
+   {
+    "entity_id": "read-model:8ab9f528ece092a7131b1da8cf9ad64ff94a59d5680cb794e6d1745fdb0fa4e8",
+    "commits": 21915,
+    "resets": 7,
+    "journal_bytes": 182229417,
+    "bytes_before_last_reset": 150869150,
+    "commits_before_last_reset": 17445,
+    "changes": 199634,
+    "noop_changes": 8820,
+    "noop_change_bytes": 8365541,
+    "rows": 15255,
+    "state_bytes": 13391649,
+    "first": "2026-10-25T13:14:43.858826+00:00",
+    "last": "2026-11-24T00:07:39.444770+00:00"
+   },
+   {
+    "entity_id": "read-model:3ee2d90293bbf867de0bb78c847296766b16bcc5e6c8cf23cd863290c9b26370",
+    "commits": 604,
+    "resets": 1,
+    "journal_bytes": 33817060,
+    "bytes_before_last_reset": 0,
+    "commits_before_last_reset": 0,
+    "changes": 42371,
+    "noop_changes": 1629,
+    "noop_change_bytes": 1424666,
+    "rows": 23100,
+    "state_bytes": 16259892,
+    "first": "2026-11-24T00:13:43.354378+00:00",
+    "last": "2026-11-24T17:48:45.685936+00:00"
+   }
+  ]
+ },
+ "top_event_types": [
+  [
+   "team_queue.snapshot.chunk",
+   {
+    "events": 1969,
+    "payload_json_bytes": 460170414,
+    "payload_tree_bytes": 1451034074
+   }
+  ],
+  [
+   "allsource.read_model.committed",
+   {
+    "events": 28836,
+    "payload_json_bytes": 440884867,
+    "payload_tree_bytes": 1296011420
+   }
+  ],
+  [
+   "step_cost.reported",
+   {
+    "events": 1337,
+    "payload_json_bytes": 30228687,
+    "payload_tree_bytes": 107502913
+   }
+  ],
+  [
+   "skill.version_published",
+   {
+    "events": 2590,
+    "payload_json_bytes": 67651008,
+    "payload_tree_bytes": 86496717
+   }
+  ],
+  [
+   "seat_usage.reported",
+   {
+    "events": 12991,
+    "payload_json_bytes": 10751685,
+    "payload_tree_bytes": 45464002
+   }
+  ],
+  [
+   "org_domain_allowlist.updated",
+   {
+    "events": 219,
+    "payload_json_bytes": 17046711,
+    "payload_tree_bytes": 43110174
+   }
+  ],
+  [
+   "skill_run.result_stored",
+   {
+    "events": 905,
+    "payload_json_bytes": 20975614,
+    "payload_tree_bytes": 41880618
+   }
+  ],
+  [
+   "classification_queue.batch_imported",
+   {
+    "events": 164,
+    "payload_json_bytes": 9135810,
+    "payload_tree_bytes": 30819290
+   }
+  ],
+  [
+   "mcp_audit.invoked",
+   {
+    "events": 28341,
+    "payload_json_bytes": 9077699,
+    "payload_tree_bytes": 26814410
+   }
+  ],
+  [
+   "classification_queue.rows_snapshot.chunk",
+   {
+    "events": 37,
+    "payload_json_bytes": 7883399,
+    "payload_tree_bytes": 26156769
+   }
+  ],
+  [
+   "classification_queue.index_snapshot.chunk",
+   {
+    "events": 50,
+    "payload_json_bytes": 7571707,
+    "payload_tree_bytes": 24149715
+   }
+  ],
+  [
+   "auth.session.expiry_updated",
+   {
+    "events": 21619,
+    "payload_json_bytes": 7934056,
+    "payload_tree_bytes": 22699833
+   }
+  ],
+  [
+   "team_queue.work_item.enqueued",
+   {
+    "events": 10534,
+    "payload_json_bytes": 5239040,
+    "payload_tree_bytes": 14705050
+   }
+  ],
+  [
+   "team_queue.work_item.progressed",
+   {
+    "events": 12316,
+    "payload_json_bytes": 4001747,
+    "payload_tree_bytes": 10898133
+   }
+  ],
+  [
+   "skill_run.prepared",
+   {
+    "events": 2738,
+    "payload_json_bytes": 3175198,
+    "payload_tree_bytes": 9410432
+   }
+  ],
+  [
+   "app_skin.updated",
+   {
+    "events": 143,
+    "payload_json_bytes": 3554401,
+    "payload_tree_bytes": 9372705
+   }
+  ],
+  [
+   "workflow_template.version_published",
+   {
+    "events": 954,
+    "payload_json_bytes": 2984009,
+    "payload_tree_bytes": 7827775
+   }
+  ],
+  [
+   "classification_queue.row_purged",
+   {
+    "events": 11213,
+    "payload_json_bytes": 2343871,
+    "payload_tree_bytes": 7254230
+   }
+  ],
+  [
+   "auth.account.updated",
+   {
+    "events": 2297,
+    "payload_json_bytes": 3939901,
+    "payload_tree_bytes": 5966800
+   }
+  ],
+  [
+   "skill.created",
+   {
+    "events": 6618,
+    "payload_json_bytes": 1215042,
+    "payload_tree_bytes": 4040928
+   }
+  ],
+  [
+   "member_schedule.desktop_seen",
+   {
+    "events": 8860,
+    "payload_json_bytes": 1311235,
+    "payload_tree_bytes": 3924935
+   }
+  ],
+  [
+   "team_queue.work_item.records_removed",
+   {
+    "events": 4775,
+    "payload_json_bytes": 1546112,
+    "payload_tree_bytes": 3900187
+   }
+  ],
+  [
+   "classification_queue.row_enqueued",
+   {
+    "events": 5394,
+    "payload_json_bytes": 1445026,
+    "payload_tree_bytes": 3803593
+   }
+  ],
+  [
+   "org_spend.recorded",
+   {
+    "events": 7240,
+    "payload_json_bytes": 1199521,
+    "payload_tree_bytes": 3757542
+   }
+  ],
+  [
+   "academy.catalog.published",
+   {
+    "events": 85,
+    "payload_json_bytes": 1766291,
+    "payload_tree_bytes": 3399842
+   }
+  ]
+ ],
+ "team_queue_snapshot_chunks": {
+  "chunks": 1969,
+  "teams": 1,
+  "generations": 226,
+  "latest_generation_chunks": 18,
+  "latest_generation_at": "2026-10-23",
+  "superseded_chunks": 1951
+ }
+}

@@ -292,6 +292,8 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Prime Hound and Graphify](proposals/PRIME_HOUND_GRAPHIFY_ANALYSIS.md): analysis of offering Graphify's capabilities as a Prime extension; not yet scheduled.
 - [Prime as a stateless engine over Core](proposals/PRIME_STATELESS_OVER_CORE.md): the design for Prime without its own state.
 - [Prime voice file](proposals/PRIME_VOICE_FILE.md): a durable, queryable identity index; a proposal with a shipped thin layer.
+- [Work queues on Core, through the SDKs](proposals/QUEUES_ON_CORE.md): item events with OCC claims, an open-set view, change-driven workers; Longhand's queue is read ~1,800 times per changed item today; proposal, 2026-12-05.
+- [Read-model commit retention](proposals/READ_MODEL_COMMIT_RETENTION.md): read-model commits are 39% of Longhand's resident payload memory, 74.8% of them before a reset; superseded team-queue snapshots another 43%; keep commits durable but not resident, trim before the last reset, retain snapshot generations by rule; proposal, 2026-12-05.
 - [Regional independence](proposals/REGIONAL_INDEPENDENCE.md): steps 1 and 2 of the proposal; steps 3 to 5 not planned.
 - [Self-service onboarding gap analysis](proposals/SELF_SERVICE_ONBOARDING.md): gaps in self-service onboarding, dated 2026-03-27.
 - [Skill and text storage in Core](proposals/SKILL_TEXT_STORAGE.md): content-addressed blobs, a hash manifest for the skill catalog, and payloads as bytes in memory; proposal, 2026-12-05.
@@ -319,6 +321,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Infrastructure costs status (2026-11-08)](reports/2026-11-08-infra-costs-status.html): Fly machines, volumes, gateway egress and the actions that cut cost.
 - [Infrastructure costs status (2026-11-28)](reports/2026-11-28-infra-costs-status.html): Fly down $17.19/month to $127.68, gateway egress down to 2.25 GB/day, Core's 16 GB sizing.
 - [Infrastructure costs status (2026-12-04)](reports/2026-12-04-infra-costs-status.md): effect of the November measures, the Fly dashboard questions answered, Longhand's remaining read load, Core ready for 12 GB.
+- [Text storage measurements (2026-12-05)](reports/2026-12-05-text-storage-measurements.md): skills are 2.9% of Longhand's resident payload memory; read-model commits and team-queue events 83%; Parquet ZSTD 3.1× smaller than Snappy.
 
 ### Verification reports
 

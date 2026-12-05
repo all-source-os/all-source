@@ -1,6 +1,8 @@
 mod filter;
 mod lifecycle;
+mod read_models;
 mod stores;
+mod text_storage;
 
 use allsource_core::{
     embedded::{DurabilityStatus, EmbeddedCore, EventView, Query},
@@ -130,6 +132,28 @@ enum Command {
         #[arg(long, value_delimiter = ',')]
         fields: Vec<String>,
     },
+    /// Measure payload text: resident bytes by namespace, and the cost of storing
+    /// one event family's text as content-addressed zstd blobs
+    TextStorage {
+        /// Event type prefix whose long string fields form the text corpus
+        #[arg(long, default_value = "skill.")]
+        text_prefix: String,
+
+        /// A string field at least this long counts as text
+        #[arg(long, default_value = "1024")]
+        min_field_bytes: usize,
+
+        /// Unique texts under this size are also compressed with a trained dictionary
+        #[arg(long, default_value = "32768")]
+        small_file_bytes: usize,
+
+        /// Trained dictionary size
+        #[arg(long, default_value = "65536")]
+        dict_bytes: usize,
+    },
+    /// Replay every read model's commit journal: commits, resets, bytes before the
+    /// last reset, folded state, and changes that rewrite an identical value
+    ReadModels,
 }
 
 #[tokio::main]
@@ -228,6 +252,34 @@ async fn main() -> anyhow::Result<()> {
                 fields: &fields,
             };
             cmd_lifecycle(&core, &cli.format, &spec, state.as_deref()).await?;
+        }
+        Command::TextStorage {
+            text_prefix,
+            min_field_bytes,
+            small_file_bytes,
+            dict_bytes,
+        } => {
+            let events = core.query(Query::new().limit(usize::MAX)).await?;
+            eprintln!("measuring {} events", events.len());
+            let options = text_storage::Options {
+                text_prefix: &text_prefix,
+                min_field_bytes,
+                small_file_bytes,
+                dict_bytes,
+            };
+            let report = text_storage::measure(&events, &options)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Command::ReadModels => {
+            let events = core
+                .query(
+                    Query::new()
+                        .event_type(allsource_core::store::feed::MODEL_EVENT)
+                        .limit(usize::MAX),
+                )
+                .await?;
+            eprintln!("replaying {} read-model commits", events.len());
+            println!("{}", serde_json::to_string_pretty(&read_models::measure(&events))?);
         }
     }
 
