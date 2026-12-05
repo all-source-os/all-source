@@ -17,6 +17,21 @@ force-pushed). Every cargo build or test runs as
 - US-001 done: `/app/data` on `allsource-core` is a real directory whose canonical path is itself
   ([output](../reports/data/2026-12-05-read-model-retention-fly-data-dir.txt)), so US-010 needs no
   canonical-root criterion.
+- US-005 done: `--check-trim` on Longhand's archive copy
+  ([report](../reports/data/2026-12-05-read-model-retention-check-trim.json), release build, laptop).
+  - Continuity from R and the fold comparison pass: `8ab9f528` trims below version 17,446 and
+    `a1745f5e` below 2,415, both folding equal from revision 0 and from R; `3ee2d902` has no reset and no
+    candidates. No `version_mismatch` or `duplicate_version`.
+  - Candidates: 19,860 archived rows (19,859 commits plus one archived twice), 329.8 MB of commit text,
+    968.9 MB of payload trees, all in reachable files. The one unreachable file (`decoded`, 149 MB declared)
+    holds none. No file is unindexed.
+  - Index: 32 files, 28,837 rows, 554 ms. Rewrite: 8 files, 45–90 ms each. After the trim the next index
+    reads 8,977 commits (111.1 MB) in 200 ms; one feed scan over the trimmed copy takes 82 ms.
+  - Peak RSS, measured as the process maximum at each phase's end: 433 MB after the index, 700 MB after the
+    index and the rewrites. The design estimated tens of MB for the index. US-012's tests assert the pass
+    stays at or under these figures on this archive, and US-012 investigates the index's 433 MB (each file
+    is one row group, so the reader likely decompresses whole payload column chunks) before the flag is
+    turned on.
 
 ### Quality gates
 
