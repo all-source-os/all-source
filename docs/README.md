@@ -273,7 +273,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Core memory bound: review round 16 delta](plans/2026-11-12-core-memory-bound-design-review-r16-delta.md): review delta record.
 - [Core memory bound: review round 17](plans/2026-11-12-core-memory-bound-design-review-r17.md): review round record.
 - [Core memory bound: plan](plans/2026-11-12-core-memory-bound-plan.md): quality gates, the testing approach and the stories from manifest commits through the S1 run.
-- [Read-model commit retention: brief](plans/2026-12-05-read-model-retention-brief.md) and [design](plans/2026-12-05-read-model-retention-design.md): trim each read model's commits older than its newest reset, after continuity and fold checks; restore folds from the newest reset. Reviews r1a–r3b and t1a–t3b.
+- [Read-model commit retention: brief](plans/2026-12-05-read-model-retention-brief.md) and [design](plans/2026-12-05-read-model-retention-design.md): trim each read model's commits older than its newest reset, after continuity and fold checks; restore folds from the newest reset. Reviews r1a–r3b and t1a–t4b.
 - [Read-model commits out of the resident set: design draft](plans/2026-12-05-read-model-resident-commits-design-draft.md): split from the retention flow after three review rounds; carries the open findings.
 - [Parquet ZSTD: brief](plans/2026-12-05-parquet-zstd-brief.md) and [design](plans/2026-12-05-parquet-zstd-design.md): ZSTD level 3 for archive files, with decoded-byte bounds on admission, file splits and compaction input. Reviews r1–r3.
 
