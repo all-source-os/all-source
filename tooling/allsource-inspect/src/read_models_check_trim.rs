@@ -127,7 +127,39 @@ pub fn check_trim(options: &Options<'_>) -> anyhow::Result<Report> {
         file_reports.insert(path.clone(), describe_file(path, fingerprint.len)?);
     }
 
+    let sizes: HashMap<(&Path, Uuid), u64> = index
+        .entries
+        .iter()
+        .map(|entry| ((&*entry.file, entry.id), entry.payload_bytes))
+        .collect();
     let mut drops: HashMap<PathBuf, HashSet<Uuid>> = HashMap::new();
+    for verdict in &verdicts {
+        let Outcome::Trim { candidates, .. } = &verdict.outcome else {
+            continue;
+        };
+        for (file, id) in candidates {
+            let report = file_reports
+                .get_mut(&file.to_path_buf())
+                .context("candidate in an unlisted file")?;
+            report.candidate_rows += 1;
+            report.candidate_bytes += sizes.get(&(&**file, *id)).copied().unwrap_or(0);
+            if report.unreachable.is_none() {
+                drops.entry(file.to_path_buf()).or_default().insert(*id);
+            }
+        }
+    }
+
+    // The rewrite runs before any payload is folded, so its peak RSS is the
+    // index's and the rewrite's, not the folds'.
+    let mut report = Report {
+        tenant: options.tenant.to_owned(),
+        index: index_run,
+        ..Report::default()
+    };
+    if let Some(scratch) = options.scratch {
+        rewrite_copy(options, scratch, &drops, &mut file_reports, &mut report)?;
+    }
+
     let mut models = Vec::new();
     for verdict in &verdicts {
         let entries: Vec<&IndexEntry> = index
@@ -177,10 +209,6 @@ pub fn check_trim(options: &Options<'_>) -> anyhow::Result<Report> {
                 .ok()
                 .map(|folded| folded.same_fold_state(&from_reset));
 
-            let sizes: HashMap<(&Path, Uuid), u64> = entries
-                .iter()
-                .map(|entry| ((&*entry.file, entry.id), entry.payload_bytes))
-                .collect();
             let trees: HashMap<Uuid, u64> = payloads
                 .iter()
                 .map(|((_, id), payload)| (*id, tree_bytes(payload)))
@@ -191,16 +219,13 @@ pub fn check_trim(options: &Options<'_>) -> anyhow::Result<Report> {
                 model.candidate_commits += 1;
                 model.candidate_bytes += bytes;
                 model.candidate_tree_bytes += tree;
-                let report = file_reports
-                    .get_mut(&file.to_path_buf())
+                let file_report = file_reports
+                    .get(&file.to_path_buf())
                     .context("candidate in an unlisted file")?;
-                report.candidate_rows += 1;
-                report.candidate_bytes += bytes;
-                match &report.unreachable {
+                match &file_report.unreachable {
                     None => {
                         model.reachable_candidate_bytes += bytes;
                         model.reachable_candidate_tree_bytes += tree;
-                        drops.entry(file.to_path_buf()).or_default().insert(*id);
                     }
                     Some(reason) => {
                         *model
@@ -214,15 +239,7 @@ pub fn check_trim(options: &Options<'_>) -> anyhow::Result<Report> {
         models.push(model);
     }
 
-    let mut report = Report {
-        tenant: options.tenant.to_owned(),
-        index: index_run,
-        models,
-        ..Report::default()
-    };
-    if let Some(scratch) = options.scratch {
-        rewrite_copy(options, scratch, &drops, &mut file_reports, &mut report)?;
-    }
+    report.models = models;
     report.files = file_reports.into_values().collect();
     Ok(report)
 }
