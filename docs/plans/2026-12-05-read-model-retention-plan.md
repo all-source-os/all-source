@@ -14,6 +14,9 @@ force-pushed). Every cargo build or test runs as
 
 - `FeedCursor` derives `PartialEq, Eq` (`apps/core/src/store_feed.rs:126`), so `same_fold_state` can compare
   `checkpoint` directly. No story needed.
+- US-001 done: `/app/data` on `allsource-core` is a real directory whose canonical path is itself
+  ([output](../reports/data/2026-12-05-read-model-retention-fly-data-dir.txt)), so US-010 needs no
+  canonical-root criterion.
 
 ### Quality gates
 
