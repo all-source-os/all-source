@@ -2,10 +2,19 @@
 //! replicas and backup jobs must be stopped before calling these operations.
 //! Each replacement is atomic; interrupted multi-file work must be retried and
 //! verified across every retained copy before restarting consumers.
+//!
+//! One caller runs online: the read-model trim calls [`rewrite_locked`] on a
+//! running Core. That is safe because it holds the archive mutation guard
+//! (serializing it with compaction and repack) and the directory's
+//! cross-process lock (serializing it with offline tools), flush only ever
+//! creates new files, the expected fingerprint plus the unchanged-and-digest
+//! check catches any other writer, and readers open a file once, so a rename
+//! lands between their reads, never inside one. Erasure itself stays offline.
 
 use super::{
     archive_repack::{archive_directory_guard, archive_mutation_guard},
     erasure_redaction::{EventRedaction, redact_batch},
+    storage_model_journal::Fingerprint,
     wal::{WALConfig, WALEntry},
 };
 use crate::error::{AllSourceError, Result};
@@ -202,50 +211,66 @@ pub(super) fn digest(file: &mut File, deadline: Instant) -> Result<Vec<u8>> {
     Ok(hash.finalize().to_vec())
 }
 
-pub(super) fn rewrite(
+/// How [`rewrite_locked`] treats the file it replaces.
+#[derive(Default, Clone, Copy)]
+pub(super) struct RewriteOptions<'a> {
+    /// Refuse unless the file still has this fingerprint.
+    pub(super) expected: Option<&'a Fingerprint>,
+    /// Give the replacement the source's permission mode instead of 0600.
+    pub(super) keep_mode: bool,
+}
+
+/// Replaces `path` with what `transform` writes, assuming the caller holds the
+/// archive mutation guard and the directory guard of `path`'s parent. The
+/// source must be unchanged from open to rename (inode, device, length, mtime
+/// and digest); nothing is renamed when the report shows nothing removed or
+/// redacted. `on_rename` runs just before the rename and its result is dropped
+/// after the directory fsync, whatever the outcome.
+pub(super) fn rewrite_locked<G>(
     path: &Path,
     limit: u64,
     deadline: Instant,
+    options: RewriteOptions<'_>,
+    on_rename: impl FnOnce() -> G,
     transform: impl FnOnce(&mut File, &mut File) -> Result<ErasureReport>,
 ) -> Result<ErasureReport> {
     check_deadline(deadline)?;
-    let _mutation = archive_mutation_guard(Some(deadline))
-        .ok_or_else(|| failure("maintenance lock deadline exceeded"))?;
-    let parent = path
-        .parent()
-        .ok_or_else(|| failure("source parent missing"))?;
-    if parent.canonicalize().map_err(io_error)? != parent {
-        return Err(failure(
-            "use canonical absolute paths without symlink ancestors",
-        ));
-    }
-    let _directory = archive_directory_guard(parent)?;
+    let parent = canonical_parent(path)?;
     let before = regular_file_within(path, limit)?;
+    if let Some(expected) = options.expected
+        && !matches_fingerprint(&before, expected)
+    {
+        return Err(failure("source is not the file that was indexed"));
+    }
     let mut source = File::open(path).map_err(io_error)?;
     if !unchanged(&before, &source.metadata().map_err(io_error)?) {
         return Err(failure("source changed before opening"));
     }
     let original_hash = digest(&mut source, deadline)?;
     let temporary = parent.join(format!(".erasure-{}.pending", uuid::Uuid::new_v4()));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    let mut open = OpenOptions::new();
+    open.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        open.mode(0o600);
     }
-    let mut output = options.open(&temporary).map_err(io_error)?;
+    let mut output = open.open(&temporary).map_err(io_error)?;
     let result = (|| {
         let report = transform(&mut source, &mut output)?;
         check_deadline(deadline)?;
         if report.removed == 0 && report.redacted == 0 {
             return Ok(report);
         }
+        if options.keep_mode {
+            fs::set_permissions(&temporary, before.permissions()).map_err(io_error)?;
+        }
         output.sync_all().map_err(io_error)?;
         let current = regular_file_within(path, limit)?;
         if !unchanged(&before, &current) || digest(&mut source, deadline)? != original_hash {
             return Err(failure("source changed during maintenance"));
         }
+        let _renaming = on_rename();
         fs::rename(&temporary, path).map_err(io_error)?;
         File::open(parent)
             .and_then(|directory| directory.sync_all())
@@ -259,6 +284,51 @@ pub(super) fn rewrite(
         Err(error) => return Err(io_error(error)),
     }
     result
+}
+
+/// Offline erasure's entry: takes both guards, then rewrites with no expected
+/// fingerprint and an owner-only replacement.
+pub(super) fn rewrite(
+    path: &Path,
+    limit: u64,
+    deadline: Instant,
+    transform: impl FnOnce(&mut File, &mut File) -> Result<ErasureReport>,
+) -> Result<ErasureReport> {
+    check_deadline(deadline)?;
+    let _mutation = archive_mutation_guard(Some(deadline))
+        .ok_or_else(|| failure("maintenance lock deadline exceeded"))?;
+    let _directory = archive_directory_guard(canonical_parent(path)?)?;
+    rewrite_locked(
+        path,
+        limit,
+        deadline,
+        RewriteOptions::default(),
+        || (),
+        transform,
+    )
+}
+
+fn canonical_parent(path: &Path) -> Result<&Path> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| failure("source parent missing"))?;
+    if parent.canonicalize().map_err(io_error)? != parent {
+        return Err(failure(
+            "use canonical absolute paths without symlink ancestors",
+        ));
+    }
+    Ok(parent)
+}
+
+fn matches_fingerprint(meta: &Metadata, expected: &Fingerprint) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.ino() != expected.inode || meta.dev() != expected.dev {
+            return false;
+        }
+    }
+    meta.len() == expected.len && meta.modified().ok() == expected.mtime
 }
 
 /// Erase exact tenant/entity matches; retain original sequence numbers and bytes
@@ -423,3 +493,7 @@ pub(super) fn scan_parquet(
     }
     Ok(report)
 }
+
+#[cfg(test)]
+#[path = "erasure_rewrite_locked_tests.rs"]
+mod rewrite_locked_tests;

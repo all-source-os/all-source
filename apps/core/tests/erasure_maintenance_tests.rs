@@ -248,6 +248,20 @@ fn preview_manifest(
 }
 
 #[test]
+fn the_read_model_trim_record_is_derived_and_erased_with_the_tenant() {
+    let f = Fixture::new();
+    let tenant_dir = f.manifest.copies[0].storage_dir.join("alpha");
+    let record = tenant_dir.join("_read_model_trim.json");
+    let temporary = tenant_dir.join(format!("_read_model_trim.json.{}.tmp", uuid::Uuid::new_v4()));
+    fs::write(&record, b"{}").unwrap();
+    fs::write(&temporary, b"{}").unwrap();
+    let p = preview_manifest(&f.manifest);
+    apply(&f.manifest, &p.inventory_sha256, true, deadline()).unwrap();
+    assert!(!record.exists());
+    assert!(!temporary.exists());
+}
+
+#[test]
 fn confirmation_and_stale_preview_fail_before_erasure() {
     let f = Fixture::new();
     let p = preview_manifest(&f.manifest);

@@ -30,11 +30,27 @@ pub struct RepackReceipt {
     pub original_created_at: Option<std::time::SystemTime>,
 }
 
+static MUTATION_LOCK: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+
 pub(crate) fn archive_mutation_guard(
     deadline: Option<Instant>,
 ) -> Option<parking_lot::MutexGuard<'static, ()>> {
-    static LOCK: parking_lot::Mutex<()> = parking_lot::const_mutex(());
-    LOCK.try_lock_until(deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(240)))
+    MUTATION_LOCK
+        .try_lock_until(deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(240)))
+}
+
+/// One attempt, no wait, for callers that must not block while holding
+/// something else; `None` when the guard is busy.
+pub(crate) fn try_archive_mutation_guard() -> Option<parking_lot::MutexGuard<'static, ()>> {
+    MUTATION_LOCK.try_lock()
+}
+
+/// One attempt at the directory's cross-process lock; `Ok(None)` when it is
+/// held. Unlike [`archive_directory_guard`] it does not wait out a lock a
+/// spawned child briefly shares, so it can report busy spuriously.
+pub(crate) fn try_archive_directory_guard(directory: &Path) -> Result<Option<File>> {
+    let file = open_lock_file(&directory.join(".archive-mutation.lock"))?;
+    Ok(file.try_lock().is_ok().then_some(file))
 }
 
 pub(crate) fn archive_directory_guard(directory: &Path) -> Result<File> {
