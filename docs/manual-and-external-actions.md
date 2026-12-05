@@ -80,3 +80,14 @@ observation, or third-party response. Pending records do not prove completion.
 - Agent follow-up after evidence exists: update discovery evidence and create a repair bead only for a concrete product or instrumentation defect
 - Product/release impact: comparison asset remains public and measurable; external referral evidence remains absent until distribution occurs
 - Status: pending
+
+## AS-EXT-008: Confirm ZSTD archive writes after Core deploy
+
+- Source bead: epic `t-37f407` (Parquet ZSTD archive codec)
+- Owner: Core deployer
+- Trigger: the Parquet ZSTD change is merged and `allsource-core` is deployed with it
+- Action: after the first flush on the deployed Core, read that file's footer (`allsource-inspect` over the volume) and confirm every column chunk reports `ZSTD(3)`
+- Evidence to record: deploy date, the file path, the footer codec output
+- Agent follow-up after evidence exists: none, unless a column chunk reports another codec; then a repair bead naming the writer
+- Product/release impact: design Acceptance 4 stays unproven until the deployed check is recorded
+- Status: pending
