@@ -206,6 +206,11 @@ order, row groups, codec and mode.
 - [ ] US-001's outcome applied
 - [ ] All tests green: `cargo test -p allsource-core storage_trim`
 
+The design's ISA row "tenant id containing `.` → rewrite succeeds" is dropped, not tested. `TenantId`
+refuses `.` ("Only alphanumeric, hyphens, and underscores allowed"), so no event can be archived under such a
+tenant, and the production archive copy holds 69 tenant directories, none with a dot (checked by the
+supervising session on 2026-12-05). `trim_parquet_file` still compares the tenant path component exactly.
+
 #### US-011: Trim record [Core]
 As the trim, I want a durable bookkeeping record and a skip rule so that unchanged tenants cost a listing and
 stats.

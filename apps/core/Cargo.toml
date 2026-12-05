@@ -95,7 +95,7 @@ prime-bundled-model = ["prime-vectors", "dep:allsource-prime-models"]
 # async, so the bridge uses block_in_place, which panics on a current-thread
 # runtime. See cold_tier_s3.rs.
 cold-tier-s3 = ["dep:object_store", "tokio/rt-multi-thread"]
-embedded = ["dep:fs4"]
+embedded = []
 embedded-phase2 = ["embedded"]
 embedded-sync = ["embedded", "dep:reqwest"]
 embedded-replicant = ["embedded"]
@@ -148,7 +148,7 @@ dhat = { version = "0.3", optional = true }
 # Vector search dependencies (optional)
 fastembed = { workspace = true, optional = true }
 flate2.workspace = true
-fs4 = { workspace = true, optional = true }
+fs4.workspace = true
 futures.workspace = true
 hex = "0.4"
 hmac = "0.12"

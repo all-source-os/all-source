@@ -4,7 +4,6 @@ use crate::infrastructure::persistence::{
     storage_model_journal::{Fingerprint, fingerprint},
 };
 use std::{
-    io::Write as _,
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
