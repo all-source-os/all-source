@@ -5,6 +5,7 @@
 static GLOBAL: cap::Cap<mimalloc::MiMalloc> = cap::Cap::new(mimalloc::MiMalloc, usize::MAX);
 
 mod archive_ratios;
+mod archive_text;
 mod filter;
 mod lifecycle;
 mod read_models;
@@ -186,6 +187,12 @@ enum Command {
         #[arg(long)]
         scratch: Option<PathBuf>,
     },
+    /// Payload and metadata text bytes per archive file, by decoding it (opens no
+    /// store): what Core's archive repack charges against its read budget
+    ArchiveText {
+        /// An archive root, a folder under it, or one Parquet file
+        path: PathBuf,
+    },
     /// Per-tenant compression ratios from Parquet footers (opens no store, reads
     /// no column data): the calibration input for the decoded-byte admission ratio
     ArchiveRatios {
@@ -220,6 +227,9 @@ async fn main() -> anyhow::Result<()> {
             byte_ratio: *byte_ratio,
         };
         return cmd_archive_ratios(storage, &options, &cli.format);
+    }
+    if let Command::ArchiveText { path } = &cli.command {
+        return cmd_archive_text(path, &cli.format);
     }
     if let Command::ReadModels {
         trim_acceptance: true,
@@ -257,7 +267,7 @@ async fn main() -> anyhow::Result<()> {
     let core = stores::open_read_only(data_dir).await?;
 
     match cli.command {
-        Command::Stores { .. } | Command::ArchiveRatios { .. } => {}
+        Command::Stores { .. } | Command::ArchiveRatios { .. } | Command::ArchiveText { .. } => {}
         Command::Events {
             entity_id,
             event_type,
@@ -406,6 +416,15 @@ fn cmd_archive_ratios(
     match format {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
         OutputFormat::Table => archive_ratios::print_table(&report),
+    }
+    Ok(())
+}
+
+fn cmd_archive_text(path: &std::path::Path, format: &OutputFormat) -> anyhow::Result<()> {
+    let rows = archive_text::measure(path)?;
+    match format {
+        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&rows)?),
+        OutputFormat::Table => archive_text::print_table(&rows),
     }
     Ok(())
 }

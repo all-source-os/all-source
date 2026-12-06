@@ -82,7 +82,7 @@ fn tenant_of(root: &Path, file: &Path) -> String {
     }
 }
 
-fn parquet_files(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
+pub(crate) fn parquet_files(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
