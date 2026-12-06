@@ -350,3 +350,91 @@ fn a_crash_after_one_of_two_rewrites_is_completed_by_the_next_pass() {
     assert_eq!(archived(dir.path()).0, vec![5, 6]);
     assert_eq!(restored(dir.path()), before);
 }
+
+fn only_archive_file(dir: &Path) -> PathBuf {
+    let mut files = Vec::new();
+    let mut stack = vec![dir.join(TENANT)];
+    while let Some(directory) = stack.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "parquet") {
+                files.push(path);
+            }
+        }
+    }
+    assert_eq!(files.len(), 1, "{files:?}");
+    files.remove(0)
+}
+
+/// The backup a repack keeps, named from its receipt `<source>.repair.<id>.json`.
+fn repack_backup(source: &Path, receipt: &Path) -> PathBuf {
+    let source_name = source.file_name().unwrap().to_string_lossy().into_owned();
+    let receipt_name = receipt.file_name().unwrap().to_string_lossy().into_owned();
+    let id = receipt_name
+        .strip_prefix(&format!("{source_name}.repair."))
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .unwrap();
+    source.with_file_name(format!("{source_name}.original.{id}"))
+}
+
+#[test]
+fn a_completed_repack_output_is_trimmed_and_its_rollback_then_refuses() {
+    use crate::infrastructure::persistence::archive_repack::{
+        repack_archive_file_with_limit, rollback_archive_repack,
+    };
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    flushed(&store, &[(0, 4)], 2);
+    let before = restored(dir.path());
+    let source = only_archive_file(dir.path());
+    let limit = std::fs::metadata(&source).unwrap().len() - 1;
+    let receipt = repack_archive_file_with_limit(&source, limit).unwrap();
+    assert!(!source.exists(), "a completed repack moves its source to the backup");
+
+    let leader = || true;
+    let report = store
+        .trim_read_models(&mut TrimPassState::default(), &options(&leader))
+        .unwrap();
+    assert_eq!(report.rows_removed, 2, "{report:?}");
+    assert!(report.skipped.is_empty(), "{report:?}");
+    assert_eq!(archived(dir.path()).0, vec![3, 4]);
+    assert_eq!(restored(dir.path()), before);
+
+    let refused = rollback_archive_repack(&receipt).unwrap_err().to_string();
+    assert!(refused.contains("replacement fingerprint differs"), "{refused}");
+}
+
+#[test]
+fn a_pending_repack_is_left_unreachable_and_trimmed_after_it_resumes() {
+    use crate::infrastructure::persistence::archive_repack::repack_archive_file_with_limit;
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    flushed(&store, &[(0, 4)], 2);
+    let before = restored(dir.path());
+    let source = only_archive_file(dir.path());
+    let limit = std::fs::metadata(&source).unwrap().len() - 1;
+    let receipt = repack_archive_file_with_limit(&source, limit).unwrap();
+    // The state a repack leaves when it stops after writing its outputs and
+    // receipt but before moving the source: the receipt is pending while its
+    // source exists.
+    std::fs::rename(repack_backup(&source, &receipt), &source).unwrap();
+
+    let leader = || true;
+    let mut state = TrimPassState::default();
+    let pending = store.trim_read_models(&mut state, &options(&leader)).unwrap();
+    assert_eq!(pending.rows_removed, 0, "{pending:?}");
+    assert!(pending.skipped.get("pending_repack").is_some_and(|count| *count >= 1), "{pending:?}");
+    assert!(source.exists());
+    assert_eq!(restored(dir.path()), before);
+
+    repack_archive_file_with_limit(&source, limit).unwrap();
+    assert!(!source.exists(), "the sweep's repack resumed and moved the source");
+    let resumed = store.trim_read_models(&mut state, &options(&leader)).unwrap();
+    assert_eq!(resumed.rows_removed, 2, "{resumed:?}");
+    assert_eq!(archived(dir.path()).0, vec![3, 4]);
+    assert_eq!(restored(dir.path()), before);
+}

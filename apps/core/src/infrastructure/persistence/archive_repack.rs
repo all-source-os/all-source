@@ -100,6 +100,13 @@ pub fn repack_archive_file(path: &Path, deadline: Option<Instant>) -> Result<Pat
     repack_with_limit(path, deadline, ArchiveReadLimits::default().max_file_bytes)
 }
 
+/// [`repack_archive_file`] with a smaller size limit, so a test can repack a
+/// small archive.
+#[cfg(test)]
+pub(crate) fn repack_archive_file_with_limit(path: &Path, max_bytes: u64) -> Result<PathBuf> {
+    repack_with_limit(path, None, max_bytes)
+}
+
 fn repack_with_limit(path: &Path, deadline: Option<Instant>, max_bytes: u64) -> Result<PathBuf> {
     let deadline = Some(deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(240)));
     let _mutation = archive_mutation_guard(deadline)
