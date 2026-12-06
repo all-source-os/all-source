@@ -196,9 +196,10 @@ Summary only; per-tenant rows are withheld because tenant ids are customer email
 | Files over `MAX_DECODED_BYTES_PER_FILE` | **1** |
 | Decoded bytes per row, tenants above the floor | 152 to 7,556 |
 
-**The flow stops here (design Acceptance 1).** One existing file already declares more than 128 MiB decoded,
-so it cannot be erased today either, and a repair path is designed before this ships. That is a design change:
-the flow returns to Spec. US-003 onward wait for the new approval.
+**The flow stopped here (design Acceptance 1).** One existing file already declares more than 128 MiB decoded,
+so it cannot be erased today either. The owner narrowed the flow: design r6 closes the erasure gap (decoded
+limits, repair of that file, verified deletion of repack originals) and defers ZSTD. The stories below are
+superseded and are replaced by a new plan once r6 is approved; US-001 and the calibration stand.
 
 The 128 MiB compaction decoded cap is not confirmed. Design item 4 assumed it matches a 32 MiB Snappy input at
 about 4×; at the minimum ratio, 0.1653, a 32 MiB input decodes to about 194 MiB, so the cap would bind under
