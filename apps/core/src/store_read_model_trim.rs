@@ -1,10 +1,16 @@
 use super::EventStore;
 use crate::{
     error::Result,
-    infrastructure::persistence::storage_trim_pass::{
-        self, PassOptions, PassReport, TrimPassState,
+    infrastructure::{
+        persistence::{
+            ArchiveReadLimits,
+            storage_trim::TrimLimits,
+            storage_trim_pass::{self, PassOptions, PassReport, TrimPassState},
+        },
+        web::api_v1::{AtomicNodeRole, NodeRole},
     },
 };
+use std::time::Instant;
 
 #[cfg(test)]
 #[path = "store_read_model_trim_tests.rs"]
@@ -48,5 +54,25 @@ impl EventStore {
             report.unreachable_bytes,
         );
         Ok(report)
+    }
+
+    /// The compaction tick's trim: one pass with the server's 240 s deadline,
+    /// leader status read from `role` before each tenant. `role` is the atomic
+    /// `promote_handler` writes, so a follower promoted at runtime trims from
+    /// the next tick.
+    pub fn trim_read_models_on_tick(
+        &self,
+        role: &AtomicNodeRole,
+        state: &mut TrimPassState,
+    ) -> Result<PassReport> {
+        let is_leader = || role.load() == NodeRole::Leader;
+        self.trim_read_models(
+            state,
+            &PassOptions {
+                deadline: Instant::now() + ArchiveReadLimits::maintenance_listing().timeout,
+                is_leader: &is_leader,
+                limits: TrimLimits::default(),
+            },
+        )
     }
 }

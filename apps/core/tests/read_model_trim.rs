@@ -610,3 +610,68 @@ fn commits_arriving_after_the_index_are_never_dropped() {
         vec![3, 4, 5, 6]
     );
 }
+
+/// `/internal/promote` exists only with `replication`, which the enterprise
+/// image builds and `cargo test -p allsource-core` does not.
+#[cfg(feature = "replication")]
+#[tokio::test]
+async fn a_follower_promoted_through_the_api_trims_from_the_next_tick() {
+    use allsource_core::{
+        AuthManager, RateLimiter, Role,
+        api_v1::{AtomicNodeRole, NodeRole},
+        infrastructure::{
+            di::ContainerBuilder, repositories::InMemoryTenantRepository,
+            web::api_v1::build_v1_router_with_role,
+        },
+        rate_limit::RateLimitConfig,
+    };
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(open(dir.path()));
+    journal(&store, "alice", "board", 0, 4, &[2]);
+    store.flush_storage().unwrap();
+    let entity = model_entity("alice", "board");
+
+    let role = AtomicNodeRole::new(NodeRole::Follower);
+    let auth = Arc::new(AuthManager::default());
+    let (_, key) = auth.create_api_key("operator".into(), "alice".into(), Role::Admin, None);
+    let app = build_v1_router_with_role(
+        Arc::clone(&store),
+        Arc::clone(&auth),
+        Arc::new(InMemoryTenantRepository::new()),
+        Arc::new(RateLimiter::new(RateLimitConfig::dev_mode())),
+        ContainerBuilder::new().with_in_memory_repositories().build(),
+        role.clone(),
+        None,
+        None,
+        0,
+        None,
+        None,
+    )
+    .await;
+
+    let mut state = TrimPassState::default();
+    let as_follower = store.trim_read_models_on_tick(&role, &mut state).unwrap();
+    assert!(as_follower.stopped_not_leader, "{as_follower:?}");
+    assert_eq!(archived_versions(dir.path(), "alice", &entity), vec![1, 2, 3, 4]);
+
+    let promoted = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/internal/promote")
+                .header("authorization", format!("Bearer {key}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(promoted.status().is_success(), "{}", promoted.status());
+
+    let as_leader = store.trim_read_models_on_tick(&role, &mut state).unwrap();
+    assert_eq!(as_leader.rows_removed, 2, "{as_leader:?}");
+    assert_eq!(archived_versions(dir.path(), "alice", &entity), vec![3, 4]);
+}

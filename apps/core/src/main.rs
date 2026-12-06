@@ -640,16 +640,7 @@ fn run_read_model_trim(
     role: &AtomicNodeRole,
     state: &mut allsource_core::infrastructure::persistence::storage_trim_pass::TrimPassState,
 ) {
-    use allsource_core::infrastructure::persistence::{
-        ArchiveReadLimits, storage_trim::TrimLimits, storage_trim_pass::PassOptions,
-    };
-    let is_leader = || role.load() == NodeRole::Leader;
-    let options = PassOptions {
-        deadline: std::time::Instant::now() + ArchiveReadLimits::maintenance_listing().timeout,
-        is_leader: &is_leader,
-        limits: TrimLimits::default(),
-    };
-    match store.trim_read_models(state, &options) {
+    match store.trim_read_models_on_tick(role, state) {
         Ok(report) if report.files_rewritten > 0 || !report.refused.is_empty() => tracing::info!(
             files_rewritten = report.files_rewritten,
             rows_removed = report.rows_removed,
