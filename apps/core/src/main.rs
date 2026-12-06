@@ -298,6 +298,13 @@ async fn main() -> Result<()> {
     // Step 4: the only thing that drives the per-tenant compaction sweep,
     // and so the only thing that applies retention — a tenant's TTL is
     // enforced inside the sweep, not on its own cadence (gh#321).
+    let trim_enabled = std::env::var("ALLSOURCE_READ_MODEL_TRIM")
+        .is_ok_and(|value| matches!(value.as_str(), "1" | "true"));
+    if trim_enabled && store.compaction_manager().is_none() {
+        tracing::warn!(
+            "ALLSOURCE_READ_MODEL_TRIM is set but compaction is off; the read-model trim runs on the compaction tick and will not run"
+        );
+    }
     if let Some(manager) = store.compaction_manager() {
         let interval = std::time::Duration::from_secs(
             manager
@@ -313,8 +320,6 @@ async fn main() -> Result<()> {
         // their own unit test, so an alarm on them read zero however many sweeps
         // had run (gh#321).
         let sweep_metrics = store.metrics();
-        let trim_enabled = std::env::var("ALLSOURCE_READ_MODEL_TRIM")
-            .is_ok_and(|value| matches!(value.as_str(), "1" | "true"));
         let trim_store = Arc::clone(&store);
         let trim_role = node_role.clone();
         let trim_state = Arc::new(parking_lot::Mutex::new(

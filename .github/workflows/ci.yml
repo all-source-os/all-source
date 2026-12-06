@@ -145,6 +145,7 @@ jobs:
       better-auth: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.better-auth == 'true' }}
       sdks: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.sdks == 'true' }}
       allsource-mcp: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.allsource-mcp == 'true' }}
+      allsource-inspect: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.allsource-inspect == 'true' }}
       workflows: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.workflows == 'true' }}
       # Container-related changes for downstream workflows
       core: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.rust == 'true' }}
@@ -207,6 +208,9 @@ jobs:
               - 'sdks/**'
             allsource-mcp:
               - 'tooling/allsource-mcp/**'
+              - 'apps/core/**'
+            allsource-inspect:
+              - 'tooling/allsource-inspect/**'
               - 'apps/core/**'
             workflows:
               - '.github/workflows/**'
@@ -786,6 +790,37 @@ jobs:
         run: cargo test --locked
 
   # ============================================================================
+  # allsource-inspect: the read-model trim's acceptance tooling and its
+  # synthetic peak-memory gate (tests/trim_memory_ceiling.rs)
+  # ============================================================================
+  allsource-inspect-quality:
+    name: allsource-inspect Quality Gates
+    needs: [workflow-lint, workflow-validate, changes]
+    if: needs.changes.outputs.allsource-inspect == 'true' || needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "tooling/allsource-inspect -> target"
+          cache-on-failure: true
+
+      - name: Compile tests
+        timeout-minutes: 5
+        run: timeout -k 15 285 cargo test --locked --manifest-path tooling/allsource-inspect/Cargo.toml --no-run
+
+      - name: Run tests
+        timeout-minutes: 5
+        run: timeout -k 15 285 cargo test --locked --manifest-path tooling/allsource-inspect/Cargo.toml
+
+  # ============================================================================
   # Go Quality Gates (Control Plane)
   # ============================================================================
   go-quality:
@@ -1050,6 +1085,7 @@ jobs:
       - better-auth-quality
       - sdk-quality
       - allsource-mcp-quality
+      - allsource-inspect-quality
       - go-quality
       - elixir-query-quality
       - elixir-mcp-quality
@@ -1100,6 +1136,7 @@ jobs:
             check_job "better-auth-allsource Quality" "${{ needs.better-auth-quality.result }}" "${{ needs.changes.outputs.better-auth == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "SDK Quality" "${{ needs.sdk-quality.result }}" "${{ needs.changes.outputs.sdks == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "allsource-mcp Quality" "${{ needs.allsource-mcp-quality.result }}" "${{ needs.changes.outputs.allsource-mcp == 'true' || needs.changes.outputs.workflows == 'true' }}"
+            check_job "allsource-inspect Quality" "${{ needs.allsource-inspect-quality.result }}" "${{ needs.changes.outputs.allsource-inspect == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Go Quality" "${{ needs.go-quality.result }}" "${{ needs.changes.outputs.go == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Elixir Query" "${{ needs.elixir-query-quality.result }}" "${{ needs.changes.outputs.elixir == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Elixir MCP" "${{ needs.elixir-mcp-quality.result }}" "${{ needs.changes.outputs.mcp == 'true' || needs.changes.outputs.workflows == 'true' }}"

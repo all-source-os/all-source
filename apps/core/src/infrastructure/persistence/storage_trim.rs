@@ -3,7 +3,7 @@
 //! values, order and row group; the file keeps its codec and permission mode.
 
 use super::{
-    archive_repack::try_archive_directory_guard,
+    archive_repack::{MutationGuard, try_archive_directory_guard},
     erasure::{ErasureReport, RewriteOptions, check_deadline, failure, io_error, rewrite_locked},
     storage_model_journal::{Fingerprint, fingerprint},
 };
@@ -86,8 +86,8 @@ pub struct TrimRequest<'a> {
 /// The caller proves it holds the archive mutation guard by passing it; the
 /// directory guard of `path`'s parent is taken here in one attempt.
 #[allow(clippy::too_many_arguments)]
-pub fn trim_parquet_file<G>(
-    _mutation: &parking_lot::MutexGuard<'static, ()>,
+pub(crate) fn trim_parquet_file<G>(
+    _mutation: &MutationGuard,
     root: &Path,
     path: &Path,
     tenant: &str,

@@ -66,9 +66,9 @@ the archive-copy trim acceptance (US-013). Follow-up allowed: none.
 - [ ] [Logic] continuity from R: `broken_continuity`, `version_mismatch`, `duplicate_version`, `undecodable`;
   dedup by id; candidates below R include undecodable rows (file: same)
 - [ ] [Logic] budget profiles set all seven fields; the predicate charge is made before `build()` (file:
-  `apps/core/src/infrastructure/persistence/archive_budget_tests.rs`)
+  `apps/core/src/infrastructure/persistence/archive_budget_maintenance_tests.rs`)
 - [ ] [Logic] `rewrite_locked` with held guards, expected fingerprint, mode kept; `rewrite` unchanged for
-  offline erasure (file: `apps/core/tests/local_erasure_tests.rs`)
+  offline erasure (file: `apps/core/src/infrastructure/persistence/erasure_rewrite_locked_tests.rs`)
 - [ ] [Logic] `trim_parquet_file`: drops exactly the ids, keeps row groups with kept rows, keeps codec, refuses
   on a non-commit id or a `removed` mismatch, refuses `pending_repack`, `layout`, `hard_link`, `disk`, and
   compares the tenant component with `.` allowed (file:
@@ -77,7 +77,7 @@ the archive-copy trim acceptance (US-013). Follow-up allowed: none.
   digest skip, `hard_link` re-stat, `no_model` skip, temporary cleanup by exact UUID name (file: same)
 - [ ] [Logic] `storage_feed` returns `PastEnd`; `feed_payloads` remaps while the generation is odd or moved,
   at most 3 times, and drops the index only on an even unchanged generation (file:
-  `apps/core/src/store_feed_tests.rs`)
+  `apps/core/src/store_feed_trim_tests.rs`)
 - [ ] [Logic] `VersionManifest` derives `holds_read_model` on load, does not serialize it, and reads a manifest
   written by the previous release (file: `apps/core/src/infrastructure/persistence/version_manifest.rs`
   sibling tests)

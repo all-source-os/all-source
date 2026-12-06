@@ -40,22 +40,27 @@ pub(crate) static MUTATION_GUARD_TESTS: parking_lot::Mutex<()> = parking_lot::co
 /// The mutation guard for a test, waiting for other modules' tests that hold
 /// it, since a one-attempt take would fail whenever one does.
 #[cfg(test)]
-pub(crate) fn mutation_guard_for_test() -> parking_lot::MutexGuard<'static, ()> {
+pub(crate) fn mutation_guard_for_test() -> MutationGuard {
     archive_mutation_guard(Some(Instant::now() + Duration::from_secs(120)))
         .expect("archive mutation guard within two minutes")
 }
 
-pub(crate) fn archive_mutation_guard(
-    deadline: Option<Instant>,
-) -> Option<parking_lot::MutexGuard<'static, ()>> {
+/// The process-wide archive mutation lock, held. Only the two functions below
+/// build one, so a parameter of this type proves that lock is held.
+pub(crate) struct MutationGuard {
+    _held: parking_lot::MutexGuard<'static, ()>,
+}
+
+pub(crate) fn archive_mutation_guard(deadline: Option<Instant>) -> Option<MutationGuard> {
     MUTATION_LOCK
         .try_lock_until(deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(240)))
+        .map(|held| MutationGuard { _held: held })
 }
 
 /// One attempt, no wait, for callers that must not block while holding
 /// something else; `None` when the guard is busy.
-pub(crate) fn try_archive_mutation_guard() -> Option<parking_lot::MutexGuard<'static, ()>> {
-    MUTATION_LOCK.try_lock()
+pub(crate) fn try_archive_mutation_guard() -> Option<MutationGuard> {
+    MUTATION_LOCK.try_lock().map(|held| MutationGuard { _held: held })
 }
 
 /// One attempt at the directory's cross-process lock; `Ok(None)` when it is

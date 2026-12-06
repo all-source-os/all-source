@@ -217,3 +217,29 @@ fn a_partition_whose_directory_guard_is_held_keeps_its_temporary() {
     assert!(pending.exists());
     drop(held_elsewhere);
 }
+
+#[cfg(unix)]
+#[test]
+fn cleanup_follows_no_symlink_out_of_the_tenant() {
+    let _serial = SERIAL.lock();
+    let tenant = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let id = Uuid::new_v4();
+    let outside_pending = outside.path().join(format!(".erasure-{id}.pending"));
+    let outside_record = outside.path().join("record.tmp");
+    fs::write(&outside_pending, b"not the trim's").unwrap();
+    fs::write(&outside_record, b"not the trim's").unwrap();
+    std::os::unix::fs::symlink(outside.path(), tenant.path().join("2026-12")).unwrap();
+    std::os::unix::fs::symlink(
+        &outside_record,
+        tenant.path().join(format!("{RECORD_FILE_NAME}.{id}.tmp")),
+    )
+    .unwrap();
+
+    let mutation = mutation_guard_for_test();
+    let cleanup = remove_stale_temporaries(&mutation, tenant.path()).unwrap();
+    assert!(cleanup.removed.is_empty(), "{:?}", cleanup.removed);
+    assert!(outside_pending.exists());
+    assert!(outside_record.exists());
+    assert!(!outside.path().join(".archive-mutation.lock").exists());
+}

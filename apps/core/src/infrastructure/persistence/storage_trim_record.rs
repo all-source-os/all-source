@@ -191,8 +191,8 @@ pub struct Cleanup {
 /// partition is cleaned only under its own directory guard, taken in one
 /// attempt, because an offline tool's rewrite names its live temporary the
 /// same way. A partition whose guard is held elsewhere is left alone.
-pub fn remove_stale_temporaries(
-    _mutation: &parking_lot::MutexGuard<'static, ()>,
+pub(crate) fn remove_stale_temporaries(
+    _mutation: &super::archive_repack::MutationGuard,
     tenant_dir: &Path,
 ) -> Result<Cleanup> {
     let failed = |error: io::Error| {
@@ -200,25 +200,29 @@ pub fn remove_stale_temporaries(
     };
     let mut removed = Vec::new();
     let mut busy = false;
+    // `file_type` does not follow symlinks, so a symlinked partition or
+    // temporary is neither entered nor removed.
     for entry in std::fs::read_dir(tenant_dir).map_err(failed)? {
-        let path = entry.map_err(failed)?.path();
+        let entry = entry.map_err(failed)?;
+        let kind = entry.file_type().map_err(failed)?;
+        let path = entry.path();
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        if path.is_dir() {
+        if kind.is_dir() {
             let Some(_partition) = super::archive_repack::try_archive_directory_guard(&path)? else {
                 busy = true;
                 continue;
             };
             for inner in std::fs::read_dir(&path).map_err(failed)? {
-                let inner = inner.map_err(failed)?.path();
+                let inner = inner.map_err(failed)?;
+                let inner_kind = inner.file_type().map_err(failed)?;
+                let inner = inner.path();
                 let inner_name = inner.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-                if inner.is_file() && uuid_between(inner_name, ".erasure-", ".pending") {
+                if inner_kind.is_file() && uuid_between(inner_name, ".erasure-", ".pending") {
                     std::fs::remove_file(&inner).map_err(failed)?;
                     removed.push(inner);
                 }
             }
-        } else if path.is_file()
-            && uuid_between(name, &format!("{RECORD_FILE_NAME}."), ".tmp")
-        {
+        } else if kind.is_file() && uuid_between(name, &format!("{RECORD_FILE_NAME}."), ".tmp") {
             std::fs::remove_file(&path).map_err(failed)?;
             removed.push(path);
         }
