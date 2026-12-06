@@ -21,8 +21,9 @@ fn the_flag_is_not_written_to_disk() {
     let mut manifest = VersionManifest::default();
     manifest.observe("read-model:abc", 1);
     let written = serde_json::to_value(&manifest).unwrap();
-    let keys: Vec<&String> = written.as_object().unwrap().keys().collect();
-    assert_eq!(keys, vec!["covered", "entities"]);
+    let keys: std::collections::BTreeSet<&str> =
+        written.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, std::collections::BTreeSet::from(["covered", "entities"]));
 }
 
 #[test]
