@@ -41,6 +41,7 @@ fn commit(expected_revision: u64, reset: bool, checkpoint: FeedCursor) -> ModelC
         checkpoint,
         ready: true,
         reset,
+        prune: false,
         changes: [(
             format!("k{expected_revision}"),
             Some(json!(expected_revision)),

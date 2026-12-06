@@ -6,9 +6,24 @@ from allsource_client.client import AllSourceClient, ReadModel
 from allsource_client.async_client import AllSourceAsyncClient, AsyncReadModel
 from allsource_client.credentials import AsyncCredentialProvider, CredentialProvider
 from allsource_client.fold import EventFolder, fold_events
+from allsource_client.queue import Job, Queue
+from allsource_client.async_queue import AsyncJob, AsyncQueue
+from allsource_client._queue_core import QueueEnqueued, QueuePage, QueueRow, SweepResult
 from allsource_client.types import (
     LEGACY_KEY_SUNSET,
     AllSourceError,
+    AlreadyEnqueued,
+    EventRejected,
+    InvalidQueueInput,
+    ItemNotOpen,
+    LeaseLost,
+    OutcomeUnknown,
+    PayloadTooLarge,
+    QueueDefinitionMismatch,
+    QueueError,
+    QuotaExceeded,
+    ViewNotDefined,
+    ViewsDisabled,
     EntityState,
     EpochChangedError,
     Event,
@@ -82,6 +97,26 @@ __all__ = [
     "AsyncCredentialProvider",
     "LegacyKeySunsetError",
     "LEGACY_KEY_SUNSET",
+    "Queue",
+    "AsyncQueue",
+    "Job",
+    "AsyncJob",
+    "QueueEnqueued",
+    "QueuePage",
+    "QueueRow",
+    "SweepResult",
+    "QueueError",
+    "InvalidQueueInput",
+    "PayloadTooLarge",
+    "AlreadyEnqueued",
+    "QueueDefinitionMismatch",
+    "ViewsDisabled",
+    "ViewNotDefined",
+    "LeaseLost",
+    "ItemNotOpen",
+    "OutcomeUnknown",
+    "QuotaExceeded",
+    "EventRejected",
 ]
 
 if TYPE_CHECKING:

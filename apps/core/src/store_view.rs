@@ -279,7 +279,11 @@ fn validate_when(when: &Value) -> Result<(), String> {
 
 fn validate_status(value: &Value) -> Result<(), String> {
     let status = value.as_object().ok_or("status must be an object")?;
-    only_keys(status, &["field", "from", "transitions"], "status")?;
+    only_keys(
+        status,
+        &["field", "from", "transitions", "initial", "on_reject"],
+        "status",
+    )?;
     let field = status
         .get("field")
         .and_then(Value::as_str)
@@ -313,6 +317,23 @@ fn validate_status(value: &Value) -> Result<(), String> {
                     "status.transitions['{from}'] must list at most 32 states of 128 bytes"
                 ));
             }
+        }
+    }
+    if let Some(initial) = status.get("initial") {
+        let valid = initial.as_array().is_some_and(|states| {
+            states.len() <= 32
+                && states
+                    .iter()
+                    .all(|state| state.as_str().is_some_and(|state| state.len() <= 128))
+        });
+        if !valid {
+            return Err("status.initial must list at most 32 states of 128 bytes".into());
+        }
+    }
+    match status.get("on_reject").map(Value::as_str) {
+        None | Some(Some("apply_rest" | "skip_event")) => {}
+        Some(_) => {
+            return Err("status.on_reject must be \"apply_rest\" or \"skip_event\"".into());
         }
     }
     Ok(())
@@ -445,6 +466,7 @@ impl EventStore {
                 checkpoint,
                 ready: true,
                 reset: false,
+                prune: false,
                 changes: BTreeMap::from([(view.to_owned(), Some(row))]),
             },
         )
@@ -471,6 +493,7 @@ impl EventStore {
                 checkpoint: FeedCursor::default(),
                 ready: true,
                 reset: false,
+                prune: false,
                 changes: BTreeMap::from([(key.clone(), desired.clone())]),
             };
             match self.commit_core_read_model(VIEWS_INDEX_TENANT, VIEWS_INDEX, commit) {
@@ -573,6 +596,7 @@ impl EventStore {
                 checkpoint: self.tenant_feed(tenant, None, 0)?.head,
                 ready: false,
                 reset: true,
+                prune: false,
                 changes: BTreeMap::new(),
             };
             match self.commit_core_read_model(tenant, &model, commit) {

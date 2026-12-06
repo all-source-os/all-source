@@ -37,6 +37,7 @@ fn archive(root: &Path) -> Vec<PathBuf> {
                     checkpoint: head,
                     ready: true,
                     reset: revision == 2,
+                    prune: false,
                     changes: [(format!("k{revision}"), Some(json!({"v": "v".repeat(256)})))]
                         .into_iter()
                         .collect(),

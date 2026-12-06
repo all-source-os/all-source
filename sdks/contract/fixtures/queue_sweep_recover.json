@@ -1,0 +1,214 @@
+{
+  "name": "queue_sweep_recover",
+  "description": "q.sweep() on queue(\"triage\", {lanes: [\"urgent\", \"default\"]}). The default row is aged, status released, seq 3, but a writer that bypassed the SDK appended released at version 4 without seq. expired with expected_version 3 answers 409. The recovery read (X-Consistency: strong, no type filter, limit 3, newest first) shows a non-terminal queue event at version 4 with no seq, so the SDK retries once with expected_version 4, seq 5, lane and rank from the row, which answers 200. Returns {expired: 1}.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "urgent:",
+          "limit": "500"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [],
+          "next": null,
+          "revision": 6,
+          "content_revision": 6,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "default:",
+          "limit": "500"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [
+            {
+              "key": "default:500000000:queue:triage:item:01M7YNAYM0BGX9W5YM9BWWEKCK",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-11-21T09:00:00.000Z",
+                "expires_at": "2026-12-05T09:00:00.000Z",
+                "lane": "default",
+                "rank": "500000000",
+                "ref": "doc:4711",
+                "seq": 3,
+                "status": "released",
+                "updated_at": "2026-12-05T08:00:00.000Z"
+              },
+              "version": 4
+            }
+          ],
+          "next": null,
+          "revision": 6,
+          "content_revision": 6,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.item.expired",
+          "entity_id": "queue:triage:item:01M7YNAYM0BGX9W5YM9BWWEKCK",
+          "expected_version": 3,
+          "payload": {
+            "lane": "default",
+            "rank": "500000000",
+            "seq": 4,
+            "reason": "max_age"
+          }
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {},
+        "body": {
+          "error": "version_conflict",
+          "expected_version": 3,
+          "current_version": 4
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/events/query",
+        "query": {
+          "entity_id": "queue:triage:item:01M7YNAYM0BGX9W5YM9BWWEKCK",
+          "limit": "3",
+          "order": "desc"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage",
+          "X-Consistency": "strong"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "events": [
+            {
+              "id": "0193a0b0-5c1e-7d40-8a2b-000000000021",
+              "event_type": "queue.triage.item.released",
+              "entity_id": "queue:triage:item:01M7YNAYM0BGX9W5YM9BWWEKCK",
+              "tenant_id": "tenant-a",
+              "payload": {
+                "lane": "default",
+                "rank": "500000000"
+              },
+              "timestamp": "2026-12-05T09:30:00.000Z",
+              "metadata": null,
+              "version": 4
+            },
+            {
+              "id": "0193a0b0-5c1e-7d40-8a2b-000000000022",
+              "event_type": "queue.triage.item.claimed",
+              "entity_id": "queue:triage:item:01M7YNAYM0BGX9W5YM9BWWEKCK",
+              "tenant_id": "tenant-a",
+              "payload": {
+                "lane": "default",
+                "rank": "500000000",
+                "seq": 3,
+                "worker": "worker-0",
+                "lease_until": "2026-12-05T08:05:00.000Z",
+                "attempt": 1
+              },
+              "timestamp": "2026-12-05T08:00:00.000Z",
+              "metadata": null,
+              "version": 3
+            },
+            {
+              "id": "0193a0b0-5c1e-7d40-8a2b-000000000023",
+              "event_type": "queue.triage.item.claimed",
+              "entity_id": "queue:triage:item:01M7YNAYM0BGX9W5YM9BWWEKCK",
+              "tenant_id": "tenant-a",
+              "payload": {
+                "lane": "default",
+                "rank": "500000000",
+                "seq": 2,
+                "worker": "worker-0",
+                "lease_until": "2026-12-05T08:02:30.000Z",
+                "attempt": 1
+              },
+              "timestamp": "2026-12-05T07:57:30.000Z",
+              "metadata": null,
+              "version": 2
+            }
+          ],
+          "count": 3,
+          "total_count": 3,
+          "has_more": false,
+          "entity_version": 4
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.item.expired",
+          "entity_id": "queue:triage:item:01M7YNAYM0BGX9W5YM9BWWEKCK",
+          "expected_version": 4,
+          "payload": {
+            "lane": "default",
+            "rank": "500000000",
+            "seq": 5,
+            "reason": "max_age"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "event_id": "0193a0b0-5c1e-7d40-8a2b-000000000024",
+          "timestamp": "2026-12-05T10:00:00.012Z",
+          "valid_from": "2026-12-05T10:00:00.012Z",
+          "recorded_at": "2026-12-05T10:00:00.012Z",
+          "version": 5
+        }
+      }
+    }
+  ]
+}

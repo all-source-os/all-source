@@ -242,6 +242,101 @@ defmodule QueryServiceEx.Views.ViewFolderTest do
     assert rows()["a:2026-10-27"]["status"] == "started"
   end
 
+  defp seed_tombstones(count) do
+    seed_folded(%{}, 0)
+    dead = MapSet.new(1..count, &"dead:#{&1}")
+    FakeCore.update(&put_in(&1, [:models, @model, :tombstones], dead))
+  end
+
+  defp prunes, do: Enum.filter(view_commits(), &Map.get(&1, :prune, false))
+
+  describe "pruning tombstones" do
+    test "sends one prune at the revision it just committed past the threshold",
+         %{tenant: tenant} do
+      seed_tombstones(3)
+      FakeCore.add_events([probe("a", true)])
+
+      assert {:ok, status} = tenant |> start_folder(prune_tombstones: 2) |> ViewFolder.sync()
+
+      checkpoint = %{"epoch" => 1, "position" => 1}
+
+      assert [%{prune: false, expected_revision: 4}, prune] =
+               Enum.map(view_commits(), &Map.put_new(&1, :prune, false))
+
+      assert prune == %{
+               expected_revision: 5,
+               checkpoint: checkpoint,
+               ready: true,
+               reset: false,
+               changes: %{},
+               prune: true
+             }
+
+      model = FakeCore.model(@model)
+      assert model.tombstones == MapSet.new()
+      assert model.checkpoint == checkpoint
+      assert model.ready
+      assert Map.keys(model.rows) == ["a:2026-10-27"]
+      assert status.revision == 6
+    end
+
+    test "sends nothing at or under the threshold", %{tenant: tenant} do
+      seed_tombstones(2)
+      FakeCore.add_events([probe("a", true)])
+
+      assert {:ok, status} = tenant |> start_folder(prune_tombstones: 2) |> ViewFolder.sync()
+
+      assert prunes() == []
+      assert length(view_commits()) == 1
+      assert MapSet.size(FakeCore.model(@model).tombstones) == 2
+      assert status.revision == 5
+    end
+
+    test "drops a prune that conflicts and re-checks on the next commit", %{tenant: tenant} do
+      seed_tombstones(3)
+      FakeCore.add_events([probe("a", true)])
+      FakeCore.conflict_next_prune(@model)
+      folder = start_folder(tenant, prune_tombstones: 2)
+
+      assert {:ok, _status} = ViewFolder.sync(folder)
+      assert prunes() == []
+      assert MapSet.size(FakeCore.model(@model).tombstones) == 3
+
+      FakeCore.add_events([probe("a", true)])
+      assert {:ok, status} = ViewFolder.sync(folder)
+
+      assert [%{expected_revision: revision}] = prunes()
+      assert revision == FakeCore.model(@model).revision - 1
+      assert FakeCore.model(@model).tombstones == MapSet.new()
+      assert rows()["a:2026-10-27"]["ok"] == 2
+      assert status.revision == FakeCore.model(@model).revision
+    end
+
+    test "prunes while a rebuild is still folding", %{tenant: tenant} do
+      remove = %{"on" => "ops.probe.removed", "delete" => true}
+      definition = %{@ops_status | "ops" => @ops_status["ops"] ++ [remove]}
+      removed = fn name -> %{probe(name, true) | "event_type" => "ops.probe.removed"} end
+
+      FakeCore.add_events(
+        Enum.map(1..600, &probe("p#{&1}", true)) ++ Enum.map(1..600, &removed.("p#{&1}"))
+      )
+
+      FakeCore.update(&%{&1 | page_size: 1_200})
+      folder = start_folder(tenant, definition: definition, prune_tombstones: 100)
+
+      assert {:ok, %{ready: true}} = ViewFolder.sync(folder)
+
+      commits = Enum.map(view_commits(), &Map.put_new(&1, :prune, false))
+      first_prune = Enum.find_index(commits, & &1.prune)
+      last_fold = commits |> Enum.with_index() |> Enum.filter(fn {c, _} -> not c.prune end)
+
+      assert hd(commits).reset
+      assert %{ready: false} = Enum.at(commits, first_prune)
+      assert first_prune < last_fold |> List.last() |> elem(1)
+      assert rows() == %{}
+    end
+  end
+
   test "wakes on a tenant event instead of waiting for the next poll", %{tenant: tenant} do
     folder = start_folder(tenant, auto: true, subscribe: true, idle_ms: 60_000)
     eventually(fn -> ViewFolder.status(folder).ready end)

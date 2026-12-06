@@ -47,7 +47,10 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClientViewsTest do
       {409, %{"error" => "version_conflict", "expected_version" => 6, "current_version" => 7}}
     end
 
-    defp respond(%{method: "PUT"}), do: {200, %{"revision" => 8}}
+    defp respond(%{method: "PUT", body: %{"expected_revision" => 9}}),
+      do: {200, %{"revision" => 10}}
+
+    defp respond(%{method: "PUT"}), do: {200, %{"revision" => 8, "keys" => 5, "rows" => 3}}
 
     defp respond(%{path: "/api/v1/read-models/" <> _name}) do
       {200, %{"revision" => 7, "checkpoint" => nil, "ready" => false, "rows" => %{}}}
@@ -148,6 +151,34 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClientViewsTest do
 
       assert {:error, {:version_conflict, 7}} =
                RustCoreClient.commit_read_model("t1", "view_ops", commit)
+    end
+  end
+
+  describe "commit_read_model_meta/3" do
+    test "sends prune and returns the revision, keys and rows" do
+      commit = %{expected_revision: 7, checkpoint: nil, ready: true, reset: false, changes: %{}}
+      prune = Map.put(commit, :prune, true)
+
+      assert {:ok, %{revision: 8, keys: 5, rows: 3}} =
+               RustCoreClient.commit_read_model_meta("t1", "view_ops", prune)
+
+      assert [%{method: "PUT", query: %{"tenant_id" => "t1"}, body: body}] = requests()
+      assert body["prune"] == true
+      assert body["changes"] == %{}
+    end
+
+    test "reports nil counts when Core's answer has none" do
+      commit = %{expected_revision: 9, checkpoint: nil, ready: true, reset: false, changes: %{}}
+
+      assert {:ok, %{revision: 10, keys: nil, rows: nil}} =
+               RustCoreClient.commit_read_model_meta("t1", "view_ops", commit)
+    end
+
+    test "maps a 409 to a version conflict" do
+      commit = %{expected_revision: 6, checkpoint: nil, ready: true, reset: false, changes: %{}}
+
+      assert {:error, {:version_conflict, 7}} =
+               RustCoreClient.commit_read_model_meta("t1", "view_ops", commit)
     end
   end
 

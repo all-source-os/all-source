@@ -1,0 +1,24 @@
+{
+  "name": "queue_views_disabled",
+  "description": "q.enqueue({lane: \"urgent\", rank: 42, ref: \"doc:4711\", data: {subject: \"Refund request\"}}) on a fresh queue(\"triage\", {lanes: [\"urgent\", \"default\"]}). View info answers 404 views_disabled (ALLSOURCE_VIEWS off). The SDK raises ViewsDisabled; it never PUTs and never appends.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "ids": [
+    "01M92TAW80BGX9W5YJTGRPB3J3"
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/views/queue_triage",
+    "query": {},
+    "headers": {
+      "X-Allsource-Caller": "queue.triage"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {},
+    "body": {
+      "error": "views_disabled"
+    }
+  }
+}

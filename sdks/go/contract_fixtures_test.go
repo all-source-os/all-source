@@ -21,21 +21,50 @@ import (
 
 const fixtureDir = "../contract/fixtures"
 
+type fixtureRequest struct {
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Query   map[string]string `json:"query"`
+	Headers map[string]string `json:"headers"`
+	Body    json.RawMessage   `json:"body"`
+	// BodyBytes, when set, is compared byte for byte instead of Body.
+	BodyBytes *string `json:"body_bytes"`
+}
+
+type fixtureResponse struct {
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers"`
+	Body    json.RawMessage   `json:"body"`
+}
+
+// fixtureExchange is one step of an exchanges file. A nil Response is a
+// request that gets no answer.
+type fixtureExchange struct {
+	Now      string           `json:"now"`
+	Request  *fixtureRequest  `json:"request"`
+	Response *fixtureResponse `json:"response"`
+}
+
 type contractFixture struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Request     struct {
-		Method  string            `json:"method"`
-		Path    string            `json:"path"`
-		Query   map[string]string `json:"query"`
-		Headers map[string]string `json:"headers"`
-		Body    json.RawMessage   `json:"body"`
-	} `json:"request"`
-	Response struct {
-		Status  int               `json:"status"`
-		Headers map[string]string `json:"headers"`
-		Body    json.RawMessage   `json:"body"`
-	} `json:"response"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Now         string            `json:"now"`
+	IDs         []string          `json:"ids"`
+	Request     *fixtureRequest   `json:"request"`
+	Response    *fixtureResponse  `json:"response"`
+	Exchanges   []fixtureExchange `json:"exchanges"`
+}
+
+// steps returns the file's exchanges; a single-request file is one step and
+// a null-request file is none.
+func (fx contractFixture) steps() []fixtureExchange {
+	if len(fx.Exchanges) > 0 {
+		return fx.Exchanges
+	}
+	if fx.Request == nil {
+		return nil
+	}
+	return []fixtureExchange{{Request: fx.Request, Response: fx.Response}}
 }
 
 var fixtureRunners = map[string]func(t *testing.T, fx contractFixture){
@@ -126,78 +155,112 @@ func decodedSegments(path string) []string {
 // sending wait on every changes call.
 func assertFixtureRequest(t *testing.T, fx contractFixture, r *http.Request, allowExtraQuery bool) {
 	t.Helper()
-	if r.Method != fx.Request.Method {
-		t.Errorf("%s: method %s, want %s", fx.Name, r.Method, fx.Request.Method)
+	assertRequest(t, fx.Name, fx.Request, r, allowExtraQuery)
+}
+
+func assertRequest(t *testing.T, name string, want *fixtureRequest, r *http.Request, allowExtraQuery bool) {
+	t.Helper()
+	if r.Method != want.Method {
+		t.Errorf("%s: method %s, want %s", name, r.Method, want.Method)
 	}
-	if got, want := decodedSegments(r.URL.EscapedPath()), decodedSegments(fx.Request.Path); !reflect.DeepEqual(got, want) {
-		t.Errorf("%s: path %s, want %s", fx.Name, r.URL.EscapedPath(), fx.Request.Path)
+	if got, wantPath := decodedSegments(r.URL.EscapedPath()), decodedSegments(want.Path); !reflect.DeepEqual(got, wantPath) {
+		t.Errorf("%s: path %s, want %s", name, r.URL.EscapedPath(), want.Path)
 	}
 	query := r.URL.Query()
-	for key, want := range fx.Request.Query {
-		if got := query.Get(key); got != want {
-			t.Errorf("%s: query %s=%q, want %q", fx.Name, key, got, want)
+	for key, value := range want.Query {
+		if got := query.Get(key); got != value {
+			t.Errorf("%s: query %s=%q, want %q", name, key, got, value)
 		}
 	}
 	if !allowExtraQuery {
 		for key := range query {
-			if _, ok := fx.Request.Query[key]; !ok {
-				t.Errorf("%s: unexpected query parameter %s=%q", fx.Name, key, query.Get(key))
+			if _, ok := want.Query[key]; !ok {
+				t.Errorf("%s: unexpected query parameter %s=%q", name, key, query.Get(key))
 			}
 		}
 	}
-	for name, want := range fx.Request.Headers {
-		if got := r.Header.Get(name); got != want {
-			t.Errorf("%s: header %s=%q, want %q", fx.Name, name, got, want)
+	for header, value := range want.Headers {
+		if got := r.Header.Get(header); got != value {
+			t.Errorf("%s: header %s=%q, want %q", name, header, got, value)
 		}
 	}
 
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		t.Errorf("%s: read request body: %v", fx.Name, err)
-		return
+	var body []byte
+	if r.Body != nil {
+		var err error
+		if body, err = io.ReadAll(r.Body); err != nil {
+			t.Errorf("%s: read request body: %v", name, err)
+			return
+		}
 	}
-	if isJSONNull(fx.Request.Body) {
-		if len(bytes.TrimSpace(body)) != 0 {
-			t.Errorf("%s: unexpected request body %s", fx.Name, body)
+	if want.BodyBytes != nil {
+		if !bytes.Equal(body, []byte(*want.BodyBytes)) {
+			t.Errorf("%s: request body bytes\n got %s\nwant %s", name, body, *want.BodyBytes)
 		}
 		return
 	}
-	var got, want any
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Errorf("%s: request body is not JSON: %v (%s)", fx.Name, err, body)
+	if isJSONNull(want.Body) {
+		if len(bytes.TrimSpace(body)) != 0 {
+			t.Errorf("%s: unexpected request body %s", name, body)
+		}
 		return
 	}
-	if err := json.Unmarshal(fx.Request.Body, &want); err != nil {
-		t.Fatalf("%s: fixture body: %v", fx.Name, err)
+	var got, wantBody any
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Errorf("%s: request body is not JSON: %v (%s)", name, err, body)
+		return
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("%s: request body\n got %s\nwant %s", fx.Name, body, fx.Request.Body)
+	if err := json.Unmarshal(want.Body, &wantBody); err != nil {
+		t.Fatalf("%s: fixture body: %v", name, err)
+	}
+	if !reflect.DeepEqual(got, wantBody) {
+		t.Errorf("%s: request body\n got %s\nwant %s", name, body, want.Body)
 	}
 }
 
 func writeFixtureResponse(w http.ResponseWriter, fx contractFixture) {
-	for name, value := range fx.Response.Headers {
+	writeResponse(w, fx.Response)
+}
+
+func writeResponse(w http.ResponseWriter, resp *fixtureResponse) {
+	for name, value := range resp.Headers {
 		w.Header().Set(name, value)
 	}
-	if isJSONNull(fx.Response.Body) {
-		w.WriteHeader(fx.Response.Status)
+	if isJSONNull(resp.Body) {
+		w.WriteHeader(resp.Status)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(fx.Response.Status)
-	w.Write(fx.Response.Body)
+	w.WriteHeader(resp.Status)
+	w.Write(resp.Body)
+}
+
+// stubTransport answers requests in process, so fixture tests need no
+// listening socket.
+type stubTransport func(*http.Request) (*http.Response, error)
+
+func (f stubTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+const stubBaseURL = "http://fixture.invalid"
+
+func stubResponse(r *http.Request, resp *fixtureResponse) *http.Response {
+	rec := httptest.NewRecorder()
+	writeResponse(rec, resp)
+	out := rec.Result()
+	out.Request = r
+	return out
 }
 
 func fixtureClient(t *testing.T, fx contractFixture, opts ...Option) (*Client, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	transport := stubTransport(func(r *http.Request) (*http.Response, error) {
 		hits.Add(1)
 		assertFixtureRequest(t, fx, r, false)
-		writeFixtureResponse(w, fx)
-	}))
-	t.Cleanup(srv.Close)
-	return New("test-api-key", srv.URL, opts...), &hits
+		return stubResponse(r, fx.Response), nil
+	})
+	opts = append([]Option{WithHTTPClient(&http.Client{Transport: transport, Timeout: 30 * time.Second})}, opts...)
+	return New("test-api-key", stubBaseURL, opts...), &hits
 }
 
 func fastRetry() Option {

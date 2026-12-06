@@ -20,6 +20,9 @@ from typing import (
 import httpx
 
 from allsource_client import _protocol as proto
+from allsource_client._queue_core import QueueRequest
+from allsource_client.async_queue import AsyncQueue
+from allsource_client.queue import SharedState
 from allsource_client.credentials import AsyncCredentialProvider, ProviderAuth, require_one_credential
 from allsource_client.fold import EventFolder, fold_events
 from allsource_client.types import (
@@ -116,6 +119,7 @@ class AllSourceAsyncClient:
             timeout=timeout,
         )
         self._sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+        self._queues: Dict[str, SharedState] = {}
 
     async def close(self) -> None:
         """Close the underlying HTTP connection."""
@@ -136,8 +140,36 @@ class AllSourceAsyncClient:
             headers=request.headers or None,
         )
 
+    async def _send_queue(self, request: QueueRequest) -> httpx.Response:
+        """Send once with the measured body bytes; queues never retry at this layer."""
+        extra: Dict[str, Any] = {}
+        if request.timeout is not None:
+            extra["timeout"] = request.timeout
+        return await self._http.request(
+            request.method,
+            request.path,
+            params=request.params or None,
+            content=request.content,
+            headers=request.headers,
+            **extra,
+        )
+
+    def _queue_shared(self, name: str) -> SharedState:
+        return self._queues.setdefault(name, SharedState())
+
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         return proto.parse_json(await self._http.request(method, path, **kwargs))
+
+    # --- Work queues ---
+
+    def queue(self, name: str, **options: Any) -> AsyncQueue:
+        """A work queue `name` (`^[a-z][a-z0-9_]{0,41}$`) over the view `queue_<name>`.
+
+        Options as `AllSourceClient.queue`; the `sleep` seam is
+        `Callable[[timedelta], Awaitable[None]]`. The queue name goes into
+        `X-Allsource-Caller` and tenant metrics, so it must not carry personal data.
+        """
+        return AsyncQueue(self, name, **options)
 
     # --- Events ---
 
@@ -149,14 +181,25 @@ class AllSourceAsyncClient:
         *,
         valid_from: Optional[str] = None,
         valid_to: Optional[str] = None,
+        expected_version: Optional[int] = None,
+        caller: Optional[str] = None,
     ) -> Event:
         """Ingest a single event into the store.
 
         `valid_from` and `valid_to` (RFC 3339) say when the fact held; Core
-        assigns the record time and the caller cannot set it.
+        assigns the record time and the caller cannot set it. With
+        `expected_version`, the append lands only if the entity is at that
+        version, else `VersionConflictError`; it is never retried. `caller`
+        is sent as `X-Allsource-Caller` for this request.
         """
         request = proto.ingest_request(
-            event_type, entity_id, data, valid_from=valid_from, valid_to=valid_to
+            event_type,
+            entity_id,
+            data,
+            valid_from=valid_from,
+            valid_to=valid_to,
+            expected_version=expected_version,
+            caller=caller,
         )
         return proto.parse_ingest(await self._send(request), request.body or {})
 

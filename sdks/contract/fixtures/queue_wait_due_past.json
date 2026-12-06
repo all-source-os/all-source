@@ -1,0 +1,286 @@
+{
+  "name": "queue_wait_due_past",
+  "description": "q.work({worker: \"worker-1\"}) on a fresh queue(\"triage\", {lanes: [\"urgent\", \"default\"]}) with default options (lease 5 min, pageLimit 20). The urgent page holds an expired row (expires_at 10 min before now, skipped: sweep expires it) and one claimable row; the claim on it answers 409. Default page empty; all pages at revision 9. Both rows' times are in the past or already attempted, so nothing is due: changes with after 9, wait 20. No sweep runs, because work() started less than one lease ago.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "definition": {
+            "key": "{payload.lane}:{payload.rank}:{entity_id}",
+            "ops": [
+              {
+                "on": "queue.triage.item.",
+                "status": {
+                  "field": "status",
+                  "from": "suffix",
+                  "initial": [
+                    "enqueued"
+                  ],
+                  "on_reject": "skip_event",
+                  "transitions": {
+                    "claimed": [
+                      "released",
+                      "completed",
+                      "retry_scheduled",
+                      "dead_lettered",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "enqueued": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "released": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "retry_scheduled": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ]
+                  }
+                }
+              },
+              {
+                "on": "queue.triage.item.",
+                "set": {
+                  "seq": "payload.seq",
+                  "updated_at": "timestamp"
+                }
+              },
+              {
+                "on": "queue.triage.item.enqueued",
+                "set": {
+                  "attempts": {
+                    "literal": 0
+                  },
+                  "enqueued_at": "timestamp",
+                  "expires_at": "payload.expires_at",
+                  "lane": "payload.lane",
+                  "rank": "payload.rank",
+                  "ref": "payload.ref"
+                }
+              },
+              {
+                "on": "queue.triage.item.claimed",
+                "set": {
+                  "attempts": "payload.attempt",
+                  "lease_until": "payload.lease_until",
+                  "worker": "payload.worker"
+                }
+              },
+              {
+                "on": "queue.triage.item.released",
+                "unset": [
+                  "worker",
+                  "lease_until"
+                ]
+              },
+              {
+                "on": "queue.triage.item.retry_scheduled",
+                "set": {
+                  "last_error": "payload.reason",
+                  "not_before": "payload.not_before"
+                }
+              },
+              {
+                "on": "queue.triage.item.retry_scheduled",
+                "unset": [
+                  "worker",
+                  "lease_until"
+                ]
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.completed"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.dead_lettered"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.expired"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.dismissed"
+              }
+            ],
+            "source": {
+              "prefixes": [
+                "queue.triage.item."
+              ]
+            }
+          },
+          "generation": 1,
+          "revision": 9,
+          "checkpoint": {
+            "epoch": 1,
+            "position": 4419
+          },
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "urgent:",
+          "limit": "20"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [
+            {
+              "key": "urgent:400000000:queue:triage:item:01M7YR6GA0BGX9W5YMRZKKTE03",
+              "state": {
+                "attempts": 0,
+                "enqueued_at": "2026-11-21T09:50:00.000Z",
+                "expires_at": "2026-12-05T09:50:00.000Z",
+                "lane": "urgent",
+                "rank": "400000000",
+                "ref": "doc:4711",
+                "seq": 1,
+                "status": "enqueued",
+                "updated_at": "2026-11-21T09:50:00.000Z"
+              },
+              "version": 3
+            },
+            {
+              "key": "urgent:500000000:queue:triage:item:01M92T91N0BGX9W5YMWWH9NCMZ",
+              "state": {
+                "attempts": 0,
+                "enqueued_at": "2026-12-05T09:59:00.000Z",
+                "expires_at": "2026-12-19T09:59:00.000Z",
+                "lane": "urgent",
+                "rank": "500000000",
+                "ref": "doc:4711",
+                "seq": 1,
+                "status": "enqueued",
+                "updated_at": "2026-12-05T09:59:00.000Z"
+              },
+              "version": 8
+            }
+          ],
+          "next": null,
+          "revision": 9,
+          "content_revision": 9,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.item.claimed",
+          "entity_id": "queue:triage:item:01M92T91N0BGX9W5YMWWH9NCMZ",
+          "expected_version": 1,
+          "payload": {
+            "lane": "urgent",
+            "rank": "500000000",
+            "seq": 2,
+            "worker": "worker-1",
+            "lease_until": "2026-12-05T10:05:00.000Z",
+            "attempt": 1
+          }
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {},
+        "body": {
+          "error": "version_conflict",
+          "expected_version": 1,
+          "current_version": 2
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "default:",
+          "limit": "20"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [],
+          "next": null,
+          "revision": 9,
+          "content_revision": 9,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/changes",
+        "query": {
+          "after": "9",
+          "wait": "20",
+          "limit": "100"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "changes": [],
+          "revision": 9,
+          "caught_up": true,
+          "generation": 1
+        }
+      }
+    }
+  ]
+}

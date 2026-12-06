@@ -1,0 +1,47 @@
+#!/bin/sh
+# Run by `cos agents spawn` in a fresh worktree, outside the hire's sandbox,
+# with COS_SEED_REPO set to the checkout the hire was cut from. The sandbox has
+# no network and writes only inside the worktree, so everything a test run
+# needs is put here.
+# Exits non-zero naming every step that left nothing on disk.
+set -u
+
+repo="${COS_SEED_REPO:?COS_SEED_REPO is not set}"
+cd "$(dirname "$0")/.." || exit 1
+missing=""
+
+# COS_SEED_REPO is whatever checkout the hire was cut from, often a linked
+# worktree with no gitignored dependencies; the main checkout has them.
+main="$(cd "$(git -C "$repo" rev-parse --git-common-dir)/.." && pwd)"
+
+clone() {
+  for src in "$repo/$1" "$main/$1"; do
+    if [ -d "$src" ] && [ ! -e "$1" ]; then
+      cp -Rc "$src" "$1"
+    fi
+  done
+  [ -d "$1" ] || missing="$missing $1"
+}
+
+[ -d node_modules ] || bun install --frozen-lockfile
+[ -d node_modules ] || missing="$missing node_modules"
+
+clone apps/query-service/deps
+clone apps/query-service/_build
+# The cloned deps can lag this branch's mix.lock; a stale dep stops mix test.
+(cd apps/query-service && mix deps.get) || missing="$missing query-service-deps"
+
+if [ ! -x sdks/python-client/.venv/bin/python ]; then
+  python3 -m venv sdks/python-client/.venv
+  sdks/python-client/.venv/bin/python -m pip install --quiet -e 'sdks/python-client[dev]'
+fi
+sdks/python-client/.venv/bin/python -B -c "import pytest, pytest_httpx, pytest_asyncio, allsource_client" \
+  || missing="$missing sdks/python-client/.venv"
+
+(cd sdks/go && go mod download) || missing="$missing go-modules"
+
+if [ -n "$missing" ]; then
+  echo "seed incomplete:$missing" >&2
+  exit 1
+fi
+echo "seeded: query-service deps and _build, python venv, go modules"

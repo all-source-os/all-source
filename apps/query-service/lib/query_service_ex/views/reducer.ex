@@ -45,8 +45,13 @@ defmodule QueryServiceEx.Views.Reducer do
   def fold(definition, row, event) do
     case prepare(definition, event) do
       {:ok, key, ops} ->
-        {next, rejected} = Enum.reduce(ops, {row, 0}, &apply_op(&1, &2, event))
-        {finish(key, next), %{rejected_transition: rejected}}
+        case reduce_ops(ops, row, event) do
+          {:skip_event, rejected} ->
+            {{:skip, :rejected_transition}, %{rejected_transition: rejected}}
+
+          {next, rejected} ->
+            {finish(key, next), %{rejected_transition: rejected}}
+        end
 
       {:skip, reason} ->
         {{:skip, reason}, %{rejected_transition: 0}}
@@ -224,12 +229,35 @@ defmodule QueryServiceEx.Views.Reducer do
 
   ## Operations
 
-  defp apply_op(op, acc, event) do
+  # `{:skip_event, rejected}` halts the event: the caller discards every op
+  # applied so far and keeps the row it had before the event.
+  defp reduce_ops(ops, row, event) do
+    Enum.reduce_while(ops, {row, 0}, fn op, acc ->
+      case apply_op(op, acc, event, row) do
+        {:skip_event, _rejected} = halt -> {:halt, halt}
+        next -> {:cont, next}
+      end
+    end)
+  end
+
+  # `before` is the row as it stood before this event: `status.initial` judges
+  # creation against it, not against a row an earlier op of the event built.
+  defp apply_op(op, acc, event, before) do
     op
     |> Map.take(@operations)
     |> Enum.sort_by(fn {name, _arg} -> Enum.find_index(@operations, &(&1 == name)) end)
-    |> Enum.reduce(acc, fn {name, arg}, {row, rejected} ->
-      operate(name, arg, row, rejected, event)
+    |> Enum.reduce_while(acc, fn
+      {"status", spec}, {row, rejected} ->
+        case status_op(spec, row, rejected, event, before) do
+          {:skip_event, _rejected} = halt -> {:halt, halt}
+          next -> {:cont, next}
+        end
+
+      {name, arg}, {row, rejected} ->
+        case operate(name, arg, row, rejected, event) do
+          {:skip_event, _rejected} = halt -> {:halt, halt}
+          next -> {:cont, next}
+        end
     end)
   end
 
@@ -290,25 +318,34 @@ defmodule QueryServiceEx.Views.Reducer do
     {next, rejected}
   end
 
-  defp operate("status", %{"field" => name} = spec, row, rejected, event) when is_binary(name) do
+  defp operate(_name, _arg, row, rejected, _event), do: {row, rejected}
+
+  defp status_op(%{"field" => name} = spec, row, rejected, event, before) when is_binary(name) do
     current_row = row || %{}
     current = Map.get(current_row, name)
+    status = status_value(Map.get(spec, "from"), event)
 
-    case status_value(Map.get(spec, "from"), event) do
-      {:ok, ^current} ->
-        {current_row, rejected}
+    # Runs before transition_allowed?, which accepts any first value when
+    # `transitions` is absent.
+    if initial_allowed?(Map.get(spec, "initial"), before, status) do
+      case status do
+        {:ok, ^current} ->
+          {current_row, rejected}
 
-      {:ok, new} ->
-        if transition_allowed?(Map.get(spec, "transitions"), current, new),
-          do: {Map.put(current_row, name, new), rejected},
-          else: {row, rejected + 1}
+        {:ok, new} ->
+          if transition_allowed?(Map.get(spec, "transitions"), current, new),
+            do: {Map.put(current_row, name, new), rejected},
+            else: reject(spec, row, rejected)
 
-      :missing ->
-        {row, rejected}
+        :missing ->
+          {row, rejected}
+      end
+    else
+      reject(spec, row, rejected)
     end
   end
 
-  defp operate(_name, _arg, row, rejected, _event), do: {row, rejected}
+  defp status_op(_spec, row, rejected, _event, _before), do: {row, rejected}
 
   defp assign(row, fields, event, decide) do
     Enum.reduce(fields, row || %{}, fn {name, expression}, acc ->
@@ -345,6 +382,13 @@ defmodule QueryServiceEx.Views.Reducer do
   end
 
   defp status_value(expression, event), do: value(expression, event)
+
+  defp initial_allowed?(initial, nil, {:ok, new}) when is_list(initial), do: new in initial
+  defp initial_allowed?(initial, nil, :missing) when is_list(initial), do: false
+  defp initial_allowed?(_initial, _row, _status), do: true
+
+  defp reject(%{"on_reject" => "skip_event"}, _row, rejected), do: {:skip_event, rejected + 1}
+  defp reject(_spec, row, rejected), do: {row, rejected + 1}
 
   defp transition_allowed?(nil, _current, _new), do: true
   defp transition_allowed?(_transitions, nil, _new), do: true

@@ -789,13 +789,33 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClient do
   """
   @spec commit_read_model(String.t(), String.t(), map()) ::
           {:ok, non_neg_integer()} | {:error, term()}
-  def commit_read_model(tenant_id, name, commit)
+  def commit_read_model(tenant_id, name, commit) do
+    with {:ok, meta} <- commit_read_model_meta(tenant_id, name, commit), do: {:ok, meta.revision}
+  end
+
+  @doc """
+  `commit_read_model/3`, returning `%{revision:, keys:, rows:}` from Core's answer.
+
+  `keys - rows` is the number of deleted rows whose versions Core still retains;
+  a commit carrying `prune: true` and no changes drops them. `keys` and `rows`
+  are `nil` when Core does not report them.
+  """
+  @spec commit_read_model_meta(String.t(), String.t(), map()) ::
+          {:ok,
+           %{
+             revision: non_neg_integer(),
+             keys: non_neg_integer() | nil,
+             rows: non_neg_integer() | nil
+           }}
+          | {:error, term()}
+  def commit_read_model_meta(tenant_id, name, commit)
       when is_binary(tenant_id) and is_binary(name) and is_map(commit) do
     path = read_model_path(name)
 
     case Tesla.put(write_client(), path, commit, query: [tenant_id: tenant_id]) do
-      {:ok, %Tesla.Env{status: 200, body: %{"revision" => revision}}} when is_integer(revision) ->
-        {:ok, revision}
+      {:ok, %Tesla.Env{status: 200, body: %{"revision" => revision} = body}}
+      when is_integer(revision) ->
+        {:ok, %{revision: revision, keys: count(body["keys"]), rows: count(body["rows"])}}
 
       {:ok, %Tesla.Env{status: 409, body: %{"current_version" => current}}} ->
         {:error, {:version_conflict, current}}
@@ -807,6 +827,9 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClient do
         {:error, reason}
     end
   end
+
+  defp count(value) when is_integer(value) and value >= 0, do: value
+  defp count(_value), do: nil
 
   @max_view_listing_pages 100
 

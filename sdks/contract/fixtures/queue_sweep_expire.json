@@ -1,0 +1,109 @@
+{
+  "name": "queue_sweep_expire",
+  "description": "q.sweep() on queue(\"triage\", {lanes: [\"urgent\", \"default\"]}) (maxAge 14 days). Pages both lanes with limit 500 (no view-info call). The default page holds one enqueued row whose expires_at is an hour before now; the SDK appends expired with expected_version 1, seq 2, reason \"max_age\". Returns {expired: 1}.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "urgent:",
+          "limit": "500"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [],
+          "next": null,
+          "revision": 6,
+          "content_revision": 6,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "default:",
+          "limit": "500"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [
+            {
+              "key": "default:500000000:queue:triage:item:01M7YNAYM0BGX9W5YM5EZ6KMQQ",
+              "state": {
+                "attempts": 0,
+                "enqueued_at": "2026-11-21T09:00:00.000Z",
+                "expires_at": "2026-12-05T09:00:00.000Z",
+                "lane": "default",
+                "rank": "500000000",
+                "ref": "doc:4711",
+                "seq": 1,
+                "status": "enqueued",
+                "updated_at": "2026-11-21T09:00:00.000Z"
+              },
+              "version": 2
+            }
+          ],
+          "next": null,
+          "revision": 6,
+          "content_revision": 6,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.item.expired",
+          "entity_id": "queue:triage:item:01M7YNAYM0BGX9W5YM5EZ6KMQQ",
+          "expected_version": 1,
+          "payload": {
+            "lane": "default",
+            "rank": "500000000",
+            "seq": 2,
+            "reason": "max_age"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "event_id": "0193a0b0-5c1e-7d40-8a2b-000000000020",
+          "timestamp": "2026-12-05T10:00:00.012Z",
+          "valid_from": "2026-12-05T10:00:00.012Z",
+          "recorded_at": "2026-12-05T10:00:00.012Z",
+          "version": 2
+        }
+      }
+    }
+  ]
+}

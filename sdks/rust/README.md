@@ -123,6 +123,27 @@ async fn run(qs: &QueryClient) -> Result<(), allsource::Error> {
 
 `sync` re-reads the entity pages (with `batch.reset == true`) when the view was reset past your checkpoint, and waits out `Retry-After` on 429 and 503. `feed(...)` and `read_model(name).page(...)` / `.commit(...)` expose the event feed and read-model protocol a custom folder needs.
 
+## Work queues (feature `queue`)
+
+```rust,ignore
+use allsource::{CompleteOptions, NewItem, QueueOptions, WorkOptions};
+use futures_util::StreamExt;
+
+let q = qs.queue("triage", QueueOptions::new().lanes(["urgent", "default"]))?;
+q.enqueue(NewItem::new().lane("urgent").reference("doc:4711")).await?;
+
+let mut jobs = q.work(WorkOptions::new("worker-1"));
+while let Some(job) = jobs.next().await {
+    let job = job?;
+    let data = job.data().await?; // the item's `data`, read once
+    job.complete(CompleteOptions::new()).await?;
+}
+```
+
+Each item is one entity written by conditional appends; the open set is the view `queue_<name>`, which the first `enqueue` or `work` creates (`define_view(false)` for a key without `projections:write`). Delivery is at least once: a job's lease is extended every `lease / 2` while it is held, and a lapsed lease is claimed by the next worker. Queue requests never go through the client's retries, restart ride-through, rate-limit gate or circuit breaker. Payloads are capped at 4,096 bytes; store documents elsewhere and pass their id as `reference`.
+
+The queue name is sent as `X-Allsource-Caller: queue.<name>` and lands in tenant metrics labels, so it must not contain personal data.
+
 ## Performance cheatsheet
 
 The SDK defaults are tuned for typical use. A few things worth knowing:
@@ -295,6 +316,7 @@ See the runnable [`examples/asset_projection.rs`](examples/asset_projection.rs) 
 - `native-tls` — platform-native TLS
 - `es256-assertion` — `Es256AssertionProvider`, short-lived ES256 client assertions from a registered P-256 key
 - `gzip` — sends `Accept-Encoding: gzip` and decompresses gzip responses
+- `queue` — `client.queue(name, QueueOptions)`, work queues on a view (below)
 
 To build without WebSocket support (smaller dep tree):
 

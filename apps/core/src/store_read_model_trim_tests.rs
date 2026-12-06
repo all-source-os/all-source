@@ -37,6 +37,7 @@ fn commit(store: &EventStore, revision: u64, reset: bool) {
                 checkpoint,
                 ready: true,
                 reset,
+                prune: false,
                 changes: BTreeMap::from([(
                     format!("k/{revision}"),
                     Some(serde_json::json!(revision)),

@@ -11,6 +11,39 @@ export { CredentialError, type CredentialProvider } from "./credentials";
 export type { EventFolder } from "./fold";
 export { foldEvents } from "./fold";
 export {
+  type DismissOptions,
+  type EnqueueInput,
+  type EnqueueResult,
+  type ListOptions,
+  type MigrateViewOptions,
+  Queue,
+  type SweepOptions,
+  type SweepResult,
+  type WorkOptions,
+} from "./queue";
+export type { QueueEvent, QueueOptions, QueuePage, QueueRow } from "./queue-core";
+export {
+  AlreadyEnqueued,
+  EventRejected,
+  InvalidQueueInput,
+  ItemNotOpen,
+  LeaseLost,
+  OutcomeUnknown,
+  PayloadTooLarge,
+  QueueDefinitionMismatch,
+  QueueError,
+  QuotaExceeded,
+  ViewNotDefined,
+  ViewsDisabled,
+} from "./queue-errors";
+export {
+  type CompleteOptions,
+  type ExtendOptions,
+  type FailOptions,
+  Job,
+} from "./queue-job";
+export { queueViewDefinition } from "./queue-wire";
+export {
   type AllSourceConfig,
   type AllSourceConfigBase,
   AllSourceError,
@@ -27,6 +60,7 @@ export {
   type FeedPage,
   type HealthResponse,
   type IngestEventInput,
+  type IngestOptions,
   InvalidViewError,
   type LatestManyOptions,
   NotModified,
