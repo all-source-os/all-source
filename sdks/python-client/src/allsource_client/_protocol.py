@@ -53,6 +53,7 @@ MAX_RETRY_AFTER_SECONDS = 60.0
 RETRY_AFTER_STATUSES = (429, 503)
 
 _VIEW_NAME = re.compile(r"^[a-z0-9_-]{1,48}$")
+_CALLER = re.compile(r"^[a-z][a-z0-9_.]{0,63}$")
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,7 @@ def _conditional(if_none_match: Optional[str]) -> Dict[str, str]:
 
 
 def _view_path(view: str) -> str:
-    if not _VIEW_NAME.match(view):
+    if not _VIEW_NAME.fullmatch(view):
         raise ValueError(f"view name must be 1..48 characters of [a-z0-9_-], got {view!r}")
     return f"/api/v1/views/{view}"
 
@@ -187,6 +188,14 @@ def _data(result: Any) -> Any:
 # --- Events ---
 
 
+def caller_headers(caller: Optional[str]) -> Dict[str, str]:
+    if caller is None:
+        return {}
+    if not _CALLER.fullmatch(caller):
+        raise ValueError(f"caller must match ^[a-z][a-z0-9_.]{{0,63}}$, got {caller!r}")
+    return {"X-Allsource-Caller": caller}
+
+
 def ingest_request(
     event_type: str,
     entity_id: str,
@@ -194,13 +203,17 @@ def ingest_request(
     *,
     valid_from: Optional[str] = None,
     valid_to: Optional[str] = None,
+    expected_version: Optional[int] = None,
+    caller: Optional[str] = None,
 ) -> Request:
     body: Dict[str, Any] = {"event_type": event_type, "entity_id": entity_id, "payload": payload}
     if valid_from is not None:
         body["valid_from"] = valid_from
     if valid_to is not None:
         body["valid_to"] = valid_to
-    return Request("POST", "/api/v1/events", body=body)
+    if expected_version is not None:
+        body["expected_version"] = expected_version
+    return Request("POST", "/api/v1/events", body=body, headers=caller_headers(caller))
 
 
 def _event_from_ack(ack: Mapping[str, Any], sent: Mapping[str, Any]) -> Event:

@@ -116,6 +116,106 @@ class RateLimitedError(AllSourceError):
         self.retry_after = retry_after
 
 
+class QueueError(AllSourceError):
+    """Base of the errors a work queue raises itself."""
+
+
+class InvalidQueueInput(QueueError):
+    """An input broke a queue rule; nothing was sent."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__("invalid_queue_input", f"{field}: {message}")
+        self.field = field
+
+
+class PayloadTooLarge(QueueError):
+    """The event payload is over the queue's byte limit; nothing was sent."""
+
+    def __init__(self, size: int, limit: int) -> None:
+        super().__init__(
+            "payload_too_large",
+            f"queue payload is {size} bytes, over the {limit}-byte limit; "
+            "store the document elsewhere and pass its id as ref",
+        )
+        self.bytes = size
+        self.limit = limit
+
+
+class AlreadyEnqueued(QueueError):
+    """`enqueue` got `409`: the item's entity already had events."""
+
+    def __init__(self, id: str) -> None:
+        super().__init__("already_enqueued", f"item {id} already exists", 409)
+        self.id = id
+
+
+class QueueDefinitionMismatch(QueueError):
+    """The stored queue view differs from this SDK's, or moved under `migrate_view`."""
+
+    def __init__(self, stored_generation: int) -> None:
+        super().__init__(
+            "queue_definition_mismatch",
+            f"the stored queue view (generation {stored_generation}) is not this SDK's; "
+            "call migrate_view(expected_generation) to replace it",
+        )
+        self.stored_generation = stored_generation
+
+
+class ViewsDisabled(QueueError):
+    """View info answered `404 views_disabled`: Core runs without `ALLSOURCE_VIEWS`."""
+
+    def __init__(self) -> None:
+        super().__init__("views_disabled", "views are disabled on this Core", 404)
+
+
+class ViewNotDefined(QueueError):
+    """The queue view does not exist and `define_view` is off."""
+
+    def __init__(self, view: str) -> None:
+        super().__init__("view_not_found", f"view {view} is not defined and define_view is off", 404)
+        self.view = view
+
+
+class LeaseLost(QueueError):
+    """A job write found the item no longer held by this job."""
+
+    def __init__(self, id: str) -> None:
+        super().__init__("lease_lost", f"item {id} is no longer held by this job", 409)
+        self.id = id
+
+
+class ItemNotOpen(QueueError):
+    """`dismiss` found the item closed, or still conflicting after its one recovery retry."""
+
+    def __init__(self, id: str) -> None:
+        super().__init__("item_not_open", f"item {id} is not open", 409)
+        self.id = id
+
+
+class OutcomeUnknown(QueueError):
+    """An append may or may not have landed, and reading it back did not settle it."""
+
+    def __init__(self, id: str) -> None:
+        super().__init__("outcome_unknown", f"the outcome of the append to item {id} is unknown")
+        self.id = id
+
+
+class QuotaExceeded(QueueError):
+    """`402`, or `429 quota_exceeded`: the tenant's quota is spent; nothing is resent."""
+
+    def __init__(self, status: int, body: Optional[Any] = None) -> None:
+        super().__init__("quota_exceeded", "the tenant's quota is spent", status, body)
+        self.status = status
+
+
+class EventRejected(QueueError):
+    """`422 schema_violation`: Core refused the event against the tenant's schema."""
+
+    def __init__(self, detail: str, body: Optional[Any] = None) -> None:
+        super().__init__("schema_violation", detail, 422, body)
+        self.detail = detail
+
+
 @dataclass(frozen=True)
 class NotModified:
     """`304 Not Modified`: the state behind `etag` is unchanged."""

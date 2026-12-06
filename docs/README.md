@@ -280,6 +280,21 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Read-model commit trim: evidence report](reports/2026-12-06-read-model-retention-trim.html): PR #455's pr-proof report, before anchored to the merge base `0c753457`, after to the pre-rebase commit `d8f07dec` that produced the figures, the steps to re-run the acceptance on an archive copy, and the limits. The [red-run record](reports/data/2026-12-06-read-model-retention-red-runs/README.md) holds each new test's failing run.
 - [Read-model commit retention: what shipped](reports/2026-12-07-read-model-retention-shipped.md): the Reflect report for epic t-fc6d4d. Evidence, the bead graph, which gates caught what (no local fmt, doc or all-features clippy gate; trim tests never shared a process with compaction tests until CI), the drift check with fixes A and B, and the follow-up epic t-b957e1.
 - [Read-model commits out of the resident set: design draft](plans/2026-12-05-read-model-resident-commits-design-draft.md): split from the retention flow after three review rounds; carries the open findings.
+- [SDK work queues: design](plans/2026-12-05-sdk-work-queues-design.md): item entities with `seq`-stamped OCC claims, a `queue_<name>` open-set view, an opt-in `status.initial`/`on_reject` fold change, an atomic Core read-model `prune` commit, 46 contract fixtures and a Semantic ISA section.
+- [SDK work queues: design review r1, implementer](plans/2026-12-05-sdk-work-queues-design-review-r1-implementer.md): review round record.
+- [SDK work queues: design review r2, correctness](plans/2026-12-05-sdk-work-queues-design-review-r2-correctness.md): review round record.
+- [SDK work queues: design review r2, implementer](plans/2026-12-05-sdk-work-queues-design-review-r2-implementer.md): review round record.
+- [SDK work queues: design review r3, correctness](plans/2026-12-05-sdk-work-queues-design-review-r3-correctness.md): review round record.
+- [SDK work queues: design review r3, implementer](plans/2026-12-05-sdk-work-queues-design-review-r3-implementer.md): review round record.
+- [SDK work queues: plan](plans/2026-12-05-sdk-work-queues-plan.md): gates, testing trophy with the Semantic ISA matrix, and nine stories from contract fixtures through the end-to-end test.
+- [SDK work queues: design review r4, amendment](plans/2026-12-05-sdk-work-queues-design-review-r4-amendment.md): the five post-build design amendments checked against the code; wording findings.
+- [SDK work queues: design review r5](plans/2026-12-05-sdk-work-queues-design-review-r5.md): clean review of the amended design; three wording nits left for Reflect.
+- [SDK work queues: design review r6](plans/2026-12-05-sdk-work-queues-design-review-r6.md): clean review of the three r5 wording nits, fixed.
+- [SDK work queues: design review r7](plans/2026-12-05-sdk-work-queues-design-review-r7.md): clean review of the race acceptance wording, one `200` and every other claim a `409`.
+- [SDK work queues: code review r1](plans/2026-12-05-sdk-work-queues-code-review-r1.md): sink-to-VERIFY table across the four SDKs, Core and the Query Service; 4 blocking, 9 should, 12 nit findings.
+- [SDK work queues: code review r2](plans/2026-12-05-sdk-work-queues-code-review-r2.md): r1 fixes checked one by one; one should finding (Python caller check accepted a trailing newline).
+- [SDK work queues: code review r3](plans/2026-12-05-sdk-work-queues-code-review-r3.md): clean; the caller and view-name checks use fullmatch and no other anchored match validates caller input.
+- [SDK work queues: code review r4](plans/2026-12-05-sdk-work-queues-code-review-r4.md): the changes after r3 (Rust shared-poll fix, gateway end-to-end CI steps, services doc), each finding checked by three skeptics; one doc fix.
 
 ### Proposals
 
@@ -330,6 +345,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Infrastructure costs status (2026-12-04)](reports/2026-12-04-infra-costs-status.md): effect of the November measures, the Fly dashboard questions answered, Longhand's remaining read load, Core ready for 12 GB.
 - [Tenant-scoped entity versions (2026-12-05)](reports/2026-12-05-tenant-scoped-entity-versions.md): every site that keyed the concurrency counter by entity id alone, and why the version manifest needed no migration.
 - [Text storage measurements (2026-12-05)](reports/2026-12-05-text-storage-measurements.md): skills are 2.9% of Longhand's resident payload memory; read-model commits and team-queue events 83%; Parquet ZSTD 3.1× smaller than Snappy.
+- [SDK work queues: what shipped (2026-12-06)](reports/2026-12-06-sdk-work-queues.md): queues in all four SDKs on Core views; end to end 10/10 on the shipped commit; review r1's four blocking defects and how each fix was proven.
 - [Stand-up: retention, SDK work queues, Parquet ZSTD (2026-12-07)](reports/2026-12-07-sdk-queue-standup.html): before and after for #455 and #456, what a merge does, where each flow is blocked, and the owner's actions in order.
 
 ### Verification reports

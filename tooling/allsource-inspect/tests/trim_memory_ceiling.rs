@@ -39,6 +39,7 @@ fn build(dir: &Path) {
                     checkpoint,
                     ready: true,
                     reset: revision == reset,
+                    prune: false,
                     changes: BTreeMap::from([(
                         format!("k/{}", revision % 50),
                         Some(serde_json::json!(text)),

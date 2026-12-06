@@ -35,6 +35,7 @@ fn commit(store: &EventStore, revision: u64, changes: BTreeMap<String, Option<Va
                 checkpoint: head,
                 ready: true,
                 reset: false,
+                prune: false,
                 changes,
             },
         )
@@ -116,6 +117,7 @@ fn checkpoint_and_projection_commit_atomically_and_reject_stale_writers() {
         checkpoint: head,
         ready: true,
         reset: false,
+        prune: false,
         changes: BTreeMap::from([("q/one".into(), None)]),
     };
     assert!(store.commit_read_model("alice", "board", rejected).is_err());
@@ -130,6 +132,7 @@ fn checkpoint_and_projection_commit_atomically_and_reject_stale_writers() {
         checkpoint: head,
         ready: true,
         reset: false,
+        prune: false,
         changes: BTreeMap::from([
             ("q/one".into(), None),
             ("q/two".into(), Some(json!("x".repeat(128 * 1024)))),
@@ -146,6 +149,219 @@ fn checkpoint_and_projection_commit_atomically_and_reject_stale_writers() {
             .unwrap()
             .rows["q/one"],
         1
+    );
+}
+
+fn try_commit(
+    store: &EventStore,
+    expected_revision: u64,
+    reset: bool,
+    prune: bool,
+    changes: BTreeMap<String, Option<Value>>,
+) -> allsource_core::Result<allsource_core::store::read_model::ModelMeta> {
+    let head = store.tenant_feed("alice", None, 0).unwrap().head;
+    store.commit_read_model_meta(
+        "alice",
+        "board",
+        ModelCommit {
+            expected_revision,
+            checkpoint: head,
+            ready: !prune,
+            reset,
+            prune,
+            changes,
+        },
+    )
+}
+
+fn deleted_rows_store() -> EventStore {
+    let store = EventStore::new();
+    append(&store, "alice", "one");
+    commit(
+        &store,
+        0,
+        BTreeMap::from([
+            ("q/a".into(), Some(json!(1))),
+            ("q/b".into(), Some(json!(2))),
+            ("q/c".into(), Some(json!(3))),
+        ]),
+    );
+    commit(&store, 1, BTreeMap::from([("q/a".into(), None)]));
+    store
+}
+
+#[test]
+fn a_prune_drops_only_deleted_row_versions_and_changes_no_row() {
+    use allsource_core::store::read_model::ModelChanges;
+    let store = deleted_rows_store();
+    let before = store.read_model_meta("alice", "board").unwrap();
+    assert_eq!((before.keys, before.rows), (3, 2));
+    let rows_before = store
+        .read_model_page("alice", "board", "", None, 100, None)
+        .unwrap()
+        .rows;
+    append(&store, "alice", "two");
+
+    let meta = try_commit(&store, 2, false, true, BTreeMap::new()).unwrap();
+    assert_eq!(meta.revision, 3);
+    assert_eq!((meta.keys, meta.rows), (2, 2));
+    assert_eq!(meta.reset_revision, 3);
+    assert_eq!(
+        meta.checkpoint, before.checkpoint,
+        "a prune keeps the checkpoint"
+    );
+    assert!(meta.ready, "a prune keeps the ready flag");
+
+    let page = store
+        .read_model_page("alice", "board", "", None, 100, None)
+        .unwrap();
+    assert_eq!(page.rows, rows_before);
+    assert_eq!((page.keys, page.row_count), (2, 2));
+    assert_eq!(
+        store.read_model_row("alice", "board", "q/b").unwrap().1,
+        Some((json!(2), 1)),
+        "a kept row keeps its version"
+    );
+    match store.read_model_changes("alice", "board", 2, 100).unwrap() {
+        ModelChanges::Reset { reset_revision } => assert_eq!(reset_revision, 3),
+        ModelChanges::Page(page) => panic!("a cursor from before the prune read {page:?}"),
+    }
+    match store.read_model_changes("alice", "board", 3, 100).unwrap() {
+        ModelChanges::Page(page) => {
+            assert!(page.changes.is_empty());
+            assert!(page.caught_up);
+        }
+        ModelChanges::Reset { .. } => panic!("a cursor at the prune must not reset"),
+    }
+
+    let next = try_commit(
+        &store,
+        3,
+        false,
+        false,
+        BTreeMap::from([("q/a".into(), Some(json!(9)))]),
+    )
+    .unwrap();
+    assert_eq!((next.revision, next.keys, next.rows), (4, 3, 3));
+}
+
+#[test]
+fn a_prune_with_changes_or_reset_is_invalid_and_a_stale_prune_conflicts() {
+    use allsource_core::error::AllSourceError;
+    let store = deleted_rows_store();
+    let with_changes = try_commit(
+        &store,
+        2,
+        false,
+        true,
+        BTreeMap::from([("q/b".into(), None)]),
+    );
+    assert!(matches!(with_changes, Err(AllSourceError::InvalidInput(_))));
+    let with_reset = try_commit(&store, 2, true, true, BTreeMap::new());
+    assert!(matches!(with_reset, Err(AllSourceError::InvalidInput(_))));
+    let stale = try_commit(&store, 1, false, true, BTreeMap::new());
+    assert!(matches!(
+        stale,
+        Err(AllSourceError::VersionConflict {
+            expected: 1,
+            current: 2
+        })
+    ));
+    let meta = store.read_model_meta("alice", "board").unwrap();
+    assert_eq!((meta.revision, meta.keys, meta.rows), (2, 3, 2));
+}
+
+#[test]
+fn restore_replays_a_prune_into_the_same_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (meta, rows) = {
+        let store = EventStore::with_config(EventStoreConfig::with_persistence(dir.path()));
+        append(&store, "alice", "one");
+        commit(
+            &store,
+            0,
+            BTreeMap::from([
+                ("q/a".into(), Some(json!(1))),
+                ("q/b".into(), Some(json!(2))),
+            ]),
+        );
+        commit(&store, 1, BTreeMap::from([("q/a".into(), None)]));
+        try_commit(&store, 2, false, true, BTreeMap::new()).unwrap();
+        commit(&store, 3, BTreeMap::from([("q/c".into(), Some(json!(3)))]));
+        store.checkpoint().unwrap();
+        let rows = store
+            .read_model_page("alice", "board", "", None, 100, None)
+            .unwrap()
+            .rows;
+        (store.read_model_meta("alice", "board").unwrap(), rows)
+    };
+    let store = EventStore::with_config(EventStoreConfig::with_persistence(dir.path()));
+    let restored = store.read_model_meta("alice", "board").unwrap();
+    assert_eq!(
+        (
+            restored.revision,
+            restored.reset_revision,
+            restored.keys,
+            restored.rows
+        ),
+        (meta.revision, meta.reset_revision, meta.keys, meta.rows)
+    );
+    assert_eq!(
+        (restored.revision, restored.reset_revision, restored.keys),
+        (4, 3, 2)
+    );
+    assert_eq!(restored.checkpoint, meta.checkpoint);
+    assert_eq!(restored.ready, meta.ready);
+    assert_eq!(
+        store
+            .read_model_page("alice", "board", "", None, 100, None)
+            .unwrap()
+            .rows,
+        rows
+    );
+}
+
+/// Each commit writes 220 new 512-byte keys and deletes the previous 220, so
+/// the model's bytes grow by the deleted rows' retained versions only.
+fn tombstone_round(
+    store: &EventStore,
+    revision: &mut u64,
+    first: usize,
+    commits: usize,
+) -> allsource_core::Result<()> {
+    let key = |index: usize| format!("{index:0>512}");
+    for step in 0..=commits {
+        let mut changes = BTreeMap::new();
+        if step < commits {
+            for index in 0..220 {
+                changes.insert(key(first + step * 220 + index), Some(json!(1)));
+            }
+        }
+        if step > 0 {
+            for index in 0..220 {
+                changes.insert(key(first + (step - 1) * 220 + index), None);
+            }
+        }
+        *revision = try_commit(store, *revision, false, false, changes)?.revision;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_prune_releases_the_bytes_of_deleted_row_versions() {
+    let store = EventStore::new();
+    append(&store, "alice", "one");
+    let mut revision = 0;
+    // 27,500 retained versions of 512-byte keys hold just over half of 32 MiB.
+    tombstone_round(&store, &mut revision, 0, 125).unwrap();
+    let meta = try_commit(&store, revision, false, true, BTreeMap::new()).unwrap();
+    assert_eq!((meta.keys, meta.rows), (0, 0));
+    revision = meta.revision;
+    tombstone_round(&store, &mut revision, 27_500, 125)
+        .expect("the pruned bytes are released, so a second round fits");
+    assert!(
+        tombstone_round(&store, &mut revision, 55_000, 125).is_err(),
+        "without a prune the third round passes 32 MiB"
     );
 }
 
@@ -258,6 +474,7 @@ fn model_cache_eviction_restores_durable_state() {
                     checkpoint,
                     ready: true,
                     reset: false,
+                    prune: false,
                     changes: BTreeMap::from([("q/one".into(), Some(json!(index)))]),
                 },
             )
@@ -293,6 +510,7 @@ fn same_model_name_has_independent_tenant_write_revisions() {
                 checkpoint,
                 ready: true,
                 reset: false,
+                prune: false,
                 changes: BTreeMap::from([("owner".into(), Some(json!(tenant)))]),
             },
         );
@@ -368,6 +586,7 @@ fn planted(expected_revision: u64, reset: bool, key: &str) -> Value {
         checkpoint: FeedCursor::default(),
         ready: true,
         reset,
+        prune: false,
         changes: BTreeMap::from([(key.to_owned(), Some(json!(key)))]),
     })
     .unwrap()

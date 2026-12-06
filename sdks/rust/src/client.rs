@@ -418,49 +418,113 @@ impl HttpTransport {
         if !(200..300).contains(&status) {
             let retry_after = parse_retry_after(resp.headers());
             let body: Option<serde_json::Value> = resp.json().await.ok();
-            let scope = refusal_scope(body.as_ref());
-            if is_rate_limit_refusal(status, scope.as_deref()) {
-                return Err(Error::RateLimited { retry_after, scope });
-            }
-            let message = body
-                .as_ref()
-                .and_then(|b| b.get("error").and_then(|e| e.get("message")))
-                .and_then(|m| m.as_str())
-                .or_else(|| {
-                    body.as_ref()
-                        .and_then(|b| b.get("error"))
-                        .and_then(|e| e.as_str())
-                })
-                .unwrap_or("Unknown error")
-                .to_string();
-            if let Some(err) = view_refusal(status, body.as_ref()) {
-                return Err(err);
-            }
-            // A compare-and-swap rejection is a distinct outcome, not a
-            // transport failure: the caller has to re-read and recompute, and
-            // must NOT blindly retry. Core answers 409 with
-            // {"error":"version_conflict","expected_version":N,"current_version":M},
-            // so surface it as a typed variant carrying both versions.
-            if status == 409 {
-                if let Some(body) = body.as_ref() {
-                    if body.get("error").and_then(|e| e.as_str()) == Some("version_conflict") {
-                        let field = |name: &str| body.get(name).and_then(serde_json::Value::as_u64);
-                        if let (Some(expected), Some(current)) =
-                            (field("expected_version"), field("current_version"))
-                        {
-                            return Err(Error::VersionConflict { expected, current });
-                        }
-                    }
-                }
-            }
-            return Err(Error::Api {
-                status,
-                message,
-                body,
-            });
+            return Err(error_for_status(status, retry_after, body));
         }
         let bytes = resp.bytes().await?;
         Ok((serde_json::from_slice(&bytes)?, bytes.len() as u64))
+    }
+
+    /// One request whose answer is returned whatever its status. It goes out
+    /// exactly once: no retry, no restart ride-through, no cached rate-limit
+    /// refusal, and the circuit breaker is neither consulted nor told the
+    /// outcome.
+    #[cfg(feature = "queue")]
+    pub(crate) async fn send_raw(&self, request: &RawRequest<'_>) -> Result<RawResponse, Error> {
+        let url = format!("{}{}", self.base_url, request.path);
+        let mut req = self
+            .http
+            .request(request.method.clone(), &url)
+            .query(request.query);
+        for (name, value) in request.headers {
+            req = req.header(*name, value.as_str());
+        }
+        if let Some(body) = &request.body {
+            req = req
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.clone());
+        }
+        if let Some(timeout) = request.timeout {
+            req = req.timeout(timeout);
+        }
+        let resp = self.authorize(req)?.send().await?;
+        let status = resp.status().as_u16();
+        let headers = resp.headers().clone();
+        let body = resp.bytes().await?.to_vec();
+        Ok(RawResponse {
+            status,
+            headers,
+            body,
+        })
+    }
+}
+
+#[cfg(feature = "queue")]
+#[derive(Debug)]
+pub(crate) struct RawRequest<'a> {
+    pub(crate) method: reqwest::Method,
+    pub(crate) path: &'a str,
+    pub(crate) query: &'a [(&'a str, String)],
+    /// Sent after the client's default headers, so a per-request
+    /// `x-allsource-caller` replaces the client-level one.
+    pub(crate) headers: &'a [(&'static str, String)],
+    /// Sent unchanged with `Content-Type: application/json`.
+    pub(crate) body: Option<Vec<u8>>,
+    pub(crate) timeout: Option<Duration>,
+}
+
+#[cfg(feature = "queue")]
+#[derive(Debug)]
+pub(crate) struct RawResponse {
+    pub(crate) status: u16,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: Vec<u8>,
+}
+
+/// The typed error for a non-2xx answer.
+pub(crate) fn error_for_status(
+    status: u16,
+    retry_after: Option<Duration>,
+    body: Option<serde_json::Value>,
+) -> Error {
+    let scope = refusal_scope(body.as_ref());
+    if is_rate_limit_refusal(status, scope.as_deref()) {
+        return Error::RateLimited { retry_after, scope };
+    }
+    let message = body
+        .as_ref()
+        .and_then(|b| b.get("error").and_then(|e| e.get("message")))
+        .and_then(|m| m.as_str())
+        .or_else(|| {
+            body.as_ref()
+                .and_then(|b| b.get("error"))
+                .and_then(|e| e.as_str())
+        })
+        .unwrap_or("Unknown error")
+        .to_string();
+    if let Some(err) = view_refusal(status, body.as_ref()) {
+        return err;
+    }
+    // A compare-and-swap rejection is a distinct outcome, not a
+    // transport failure: the caller has to re-read and recompute, and
+    // must NOT blindly retry. Core answers 409 with
+    // {"error":"version_conflict","expected_version":N,"current_version":M},
+    // so surface it as a typed variant carrying both versions.
+    if status == 409 {
+        if let Some(body) = body.as_ref() {
+            if body.get("error").and_then(|e| e.as_str()) == Some("version_conflict") {
+                let field = |name: &str| body.get(name).and_then(serde_json::Value::as_u64);
+                if let (Some(expected), Some(current)) =
+                    (field("expected_version"), field("current_version"))
+                {
+                    return Error::VersionConflict { expected, current };
+                }
+            }
+        }
+    }
+    Error::Api {
+        status,
+        message,
+        body,
     }
 }
 

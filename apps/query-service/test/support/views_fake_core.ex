@@ -1,12 +1,13 @@
 defmodule QueryServiceEx.Views.FakeCore do
   @moduledoc """
   In-memory stand-in for Core's event feed, read models and admin view listing,
-  with the same cursor, compare-and-set and reset rules, for view folding tests.
+  with the same cursor, compare-and-set, reset and prune rules, for view folding
+  tests. Deleted keys stay in `tombstones` until a prune, and count in `keys`.
   """
 
   use Agent
 
-  @empty_model %{revision: 0, checkpoint: nil, ready: false, rows: %{}}
+  @empty_model %{revision: 0, checkpoint: nil, ready: false, rows: %{}, tombstones: MapSet.new()}
 
   def start_link(opts \\ []) do
     initial = %{
@@ -17,6 +18,7 @@ defmodule QueryServiceEx.Views.FakeCore do
       page_size: nil,
       fail_feed: 0,
       conflicts: %{},
+      prune_conflicts: MapSet.new(),
       commits: [],
       row_reads: 0
     }
@@ -39,6 +41,11 @@ defmodule QueryServiceEx.Views.FakeCore do
   @doc "Make the next commit to `name` conflict; `on_conflict` rewrites the model first."
   def conflict_next(name, on_conflict \\ & &1) do
     update(&put_in(&1, [:conflicts, name], on_conflict))
+  end
+
+  @doc "Make the next prune of `name` conflict, as if another node committed first."
+  def conflict_next_prune(name) do
+    update(&%{&1 | prune_conflicts: MapSet.put(&1.prune_conflicts, name)})
   end
 
   def event_feed(_tenant, cursor, prefixes, limit) do
@@ -117,49 +124,87 @@ defmodule QueryServiceEx.Views.FakeCore do
     end)
   end
 
-  def commit_read_model(_tenant, name, commit) do
+  def commit_read_model(tenant, name, commit) do
+    with {:ok, meta} <- commit_read_model_meta(tenant, name, commit), do: {:ok, meta.revision}
+  end
+
+  def commit_read_model_meta(_tenant, name, commit) do
     Agent.get_and_update(__MODULE__, fn state ->
-      model = Map.get(state.models, name, @empty_model)
+      model = Map.merge(@empty_model, Map.get(state.models, name, %{}))
+      prune = Map.get(commit, :prune, false)
 
-      case Map.pop(state.conflicts, name) do
-        {nil, _conflicts} ->
-          apply_commit(state, name, model, commit)
+      cond do
+        prune and MapSet.member?(state.prune_conflicts, name) ->
+          moved = %{model | revision: model.revision + 1}
 
-        {on_conflict, conflicts} ->
+          state = %{
+            state
+            | prune_conflicts: MapSet.delete(state.prune_conflicts, name),
+              models: Map.put(state.models, name, moved)
+          }
+
+          {{:error, {:version_conflict, moved.revision}}, state}
+
+        Map.has_key?(state.conflicts, name) ->
+          {on_conflict, conflicts} = Map.pop(state.conflicts, name)
           moved = on_conflict.(%{model | revision: model.revision + 1})
           state = %{state | conflicts: conflicts, models: Map.put(state.models, name, moved)}
           {{:error, {:version_conflict, moved.revision}}, state}
+
+        true ->
+          apply_commit(state, name, model, commit, prune)
       end
     end)
   end
 
-  defp apply_commit(state, name, model, commit) do
-    if commit.expected_revision != model.revision do
-      {{:error, {:version_conflict, model.revision}}, state}
+  defp apply_commit(state, _name, %{revision: revision}, %{expected_revision: expected}, _prune)
+       when expected != revision,
+       do: {{:error, {:version_conflict, revision}}, state}
+
+  defp apply_commit(state, name, model, commit, true) do
+    if commit.reset or map_size(commit.changes) > 0 do
+      {{:error, {:http, 400, %{"error" => "invalid_prune"}}}, state}
     else
-      base = if commit.reset, do: %{}, else: model.rows
-
-      rows =
-        Enum.reduce(commit.changes, base, fn
-          {key, nil}, acc -> Map.delete(acc, key)
-          {key, row}, acc -> Map.put(acc, key, row)
-        end)
-
-      next = %{
-        revision: model.revision + 1,
-        checkpoint: commit.checkpoint,
-        ready: commit.ready,
-        rows: rows
-      }
-
-      state = %{
-        state
-        | models: Map.put(state.models, name, next),
-          commits: [{name, commit} | state.commits]
-      }
-
-      {{:ok, next.revision}, state}
+      next = %{model | revision: model.revision + 1, tombstones: MapSet.new()}
+      record(state, name, commit, next)
     end
+  end
+
+  defp apply_commit(state, name, model, commit, false) do
+    {base, tombstones} =
+      if commit.reset, do: {%{}, MapSet.new()}, else: {model.rows, model.tombstones}
+
+    {rows, tombstones} =
+      Enum.reduce(commit.changes, {base, tombstones}, fn
+        {key, nil}, {rows, dead} -> {Map.delete(rows, key), MapSet.put(dead, key)}
+        {key, row}, {rows, dead} -> {Map.put(rows, key, row), MapSet.delete(dead, key)}
+      end)
+
+    next = %{
+      revision: model.revision + 1,
+      checkpoint: commit.checkpoint,
+      ready: commit.ready,
+      rows: rows,
+      tombstones: tombstones
+    }
+
+    record(state, name, commit, next)
+  end
+
+  defp record(state, name, commit, next) do
+    state = %{
+      state
+      | models: Map.put(state.models, name, next),
+        commits: [{name, commit} | state.commits]
+    }
+
+    meta = %{
+      revision: next.revision,
+      keys: map_size(next.rows) + MapSet.size(next.tombstones),
+      rows: map_size(next.rows)
+    }
+
+    {{:ok, meta}, state}
   end
 
   def list_all_views do

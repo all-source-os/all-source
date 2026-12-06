@@ -306,4 +306,226 @@ defmodule QueryServiceEx.Views.ReducerTest do
       assert row == %{"state" => "y"}
     end
   end
+
+  describe "status without initial or on_reject" do
+    test "a late event after a delete creates a row" do
+      definition = queue_view()
+      deleted = fold_all(definition, [event("q.enqueued", %{}), event("q.completed", %{})])
+      assert deleted == nil
+
+      assert {{:upsert, _, %{"status" => "claimed"}}, %{rejected_transition: 0}} =
+               Reducer.fold(definition, deleted, event("q.claimed", %{"worker" => "w1"}))
+    end
+
+    test "delete runs after a rejected status" do
+      row = %{"status" => "enqueued"}
+
+      assert {{:delete, "probe:a"}, %{rejected_transition: 1}} =
+               Reducer.fold(queue_view(), row, event("q.completed", %{}))
+    end
+
+    test "claimed to claimed is accepted and not counted as rejected" do
+      row = %{"status" => "claimed", "worker" => "w1"}
+
+      assert {{:upsert, _, %{"status" => "claimed", "worker" => "w2"}}, %{rejected_transition: 0}} =
+               Reducer.fold(queue_view(), row, event("q.claimed", %{"worker" => "w2"}))
+    end
+
+    test "a definition without the new fields folds as one with on_reject apply_rest" do
+      plain = queue_view()
+      explicit = queue_view(%{"on_reject" => "apply_rest"})
+
+      events = [
+        event("q.claimed", %{"worker" => "w0"}),
+        event("q.enqueued", %{}),
+        event("q.completed", %{}),
+        event("q.claimed", %{"worker" => "w1"}),
+        event("q.enqueued", %{})
+      ]
+
+      folds = fn definition ->
+        Enum.map_reduce(events, nil, fn event, row ->
+          {result, stats} = Reducer.fold(definition, row, event)
+
+          next =
+            case result do
+              {:upsert, _key, next} -> next
+              {:delete, _key} -> nil
+              {:skip, _reason} -> row
+            end
+
+          {{result, stats}, next}
+        end)
+      end
+
+      assert {steps, %{"status" => "claimed", "worker" => "w1"}} = folds.(plain)
+      assert folds.(explicit) == {steps, %{"status" => "claimed", "worker" => "w1"}}
+
+      assert [
+               {{:upsert, _, %{"status" => "claimed", "worker" => "w0"}},
+                %{rejected_transition: 0}},
+               {{:upsert, _, %{"status" => "claimed", "worker" => "w0"}},
+                %{rejected_transition: 1}},
+               {{:delete, _}, %{rejected_transition: 0}},
+               {{:upsert, _, %{"status" => "claimed", "worker" => "w1"}},
+                %{rejected_transition: 0}},
+               {{:upsert, _, %{"status" => "claimed", "worker" => "w1"}},
+                %{rejected_transition: 1}}
+             ] = steps
+    end
+  end
+
+  describe "status initial" do
+    test "an absent row with a status outside initial is rejected and counted, later ops still apply" do
+      definition = queue_view(%{"initial" => ["enqueued"]})
+
+      assert {{:upsert, _, row}, %{rejected_transition: 1}} =
+               Reducer.fold(definition, nil, event("q.claimed", %{"worker" => "w1"}))
+
+      assert row == %{"worker" => "w1"}
+    end
+
+    test "an absent row with a status in initial is created" do
+      definition = queue_view(%{"initial" => ["enqueued"]})
+
+      assert {{:upsert, _, %{"status" => "enqueued"}}, %{rejected_transition: 0}} =
+               Reducer.fold(definition, nil, event("q.enqueued", %{}))
+    end
+
+    test "initial applies without transitions" do
+      status = %{"field" => "state", "from" => "payload.state", "initial" => ["new"]}
+      definition = view([%{"on" => "t.a", "status" => status}])
+
+      assert {{:delete, _}, %{rejected_transition: 1}} =
+               Reducer.fold(definition, nil, event("t.a", %{"state" => "done"}))
+
+      assert {{:upsert, _, %{"state" => "new"}}, %{rejected_transition: 0}} =
+               Reducer.fold(definition, nil, event("t.a", %{"state" => "new"}))
+    end
+
+    test "an absent row with no status value is rejected when initial is set" do
+      status = %{"field" => "state", "from" => "payload.state", "initial" => ["new"]}
+      definition = view([%{"on" => "t.a", "status" => status}])
+
+      assert {{:delete, _}, %{rejected_transition: 1}} =
+               Reducer.fold(definition, nil, event("t.a", %{}))
+    end
+
+    test "an existing row with no status value is left alone and not counted" do
+      status = %{"field" => "state", "from" => "payload.state", "initial" => ["new"]}
+      definition = view([%{"on" => "t.a", "status" => status}])
+      row = %{"state" => "new"}
+
+      assert {{:upsert, _, ^row}, %{rejected_transition: 0}} =
+               Reducer.fold(definition, row, event("t.a", %{}))
+    end
+
+    test "a set in the same op does not count as an existing row" do
+      status = %{"field" => "state", "from" => "payload.state", "initial" => ["new"]}
+
+      definition =
+        view([%{"on" => "t.a", "set" => %{"seen" => "payload.seen"}, "status" => status}])
+
+      assert {{:upsert, _, row}, %{rejected_transition: 1}} =
+               Reducer.fold(definition, nil, event("t.a", %{"state" => "done", "seen" => 1}))
+
+      refute Map.has_key?(row, "state")
+    end
+
+    test "an earlier op of the event does not count as an existing row" do
+      status = %{
+        "field" => "state",
+        "from" => "payload.state",
+        "initial" => ["new"],
+        "on_reject" => "skip_event"
+      }
+
+      definition =
+        view([
+          %{"on" => "t.a", "set" => %{"seen" => "payload.seen"}},
+          %{"on" => "t.a", "status" => status}
+        ])
+
+      assert {{:skip, :rejected_transition}, %{rejected_transition: 1}} =
+               Reducer.fold(definition, nil, event("t.a", %{"state" => "done", "seen" => 1}))
+    end
+  end
+
+  describe "status on_reject skip_event" do
+    test "a rejected transition leaves the row unchanged and skips the event" do
+      definition = queue_view(%{"initial" => ["enqueued"], "on_reject" => "skip_event"})
+      row = %{"status" => "enqueued"}
+
+      assert {{:skip, :rejected_transition}, %{rejected_transition: 1}} =
+               Reducer.fold(definition, row, event("q.completed", %{}))
+
+      assert fold_all(definition, [event("q.completed", %{})], row) == row
+    end
+
+    test "ops before the rejected status are discarded" do
+      status = %{
+        "field" => "status",
+        "from" => "suffix",
+        "transitions" => %{"enqueued" => ["claimed"]},
+        "on_reject" => "skip_event"
+      }
+
+      definition =
+        view(
+          [%{"on" => "q.", "set" => %{"note" => "payload.note"}, "status" => status}],
+          "{entity_id}",
+          ["q."]
+        )
+
+      row = %{"status" => "enqueued"}
+
+      assert {{:skip, :rejected_transition}, %{rejected_transition: 1}} =
+               Reducer.fold(definition, row, event("q.completed", %{"note" => "late"}))
+    end
+
+    test "an absent row outside initial is skipped" do
+      definition = queue_view(%{"initial" => ["enqueued"], "on_reject" => "skip_event"})
+
+      assert {{:skip, :rejected_transition}, %{rejected_transition: 1}} =
+               Reducer.fold(definition, nil, event("q.claimed", %{"worker" => "w1"}))
+    end
+
+    test "claimed to claimed still applies the rest of the event" do
+      definition = queue_view(%{"initial" => ["enqueued"], "on_reject" => "skip_event"})
+      row = %{"status" => "claimed", "worker" => "w1"}
+
+      assert {{:upsert, _, %{"status" => "claimed", "worker" => "w2"}}, %{rejected_transition: 0}} =
+               Reducer.fold(definition, row, event("q.claimed", %{"worker" => "w2"}))
+    end
+
+    test "an accepted transition applies under skip_event" do
+      definition = queue_view(%{"initial" => ["enqueued"], "on_reject" => "skip_event"})
+      row = %{"status" => "claimed", "worker" => "w1"}
+
+      assert {{:delete, _}, %{rejected_transition: 0}} =
+               Reducer.fold(definition, row, event("q.completed", %{}))
+    end
+  end
+
+  defp queue_view(extra \\ %{}) do
+    status =
+      Map.merge(
+        %{
+          "field" => "status",
+          "from" => "suffix",
+          "transitions" => %{"enqueued" => ["claimed"], "claimed" => ["claimed", "completed"]}
+        },
+        extra
+      )
+
+    view(
+      [
+        %{"on" => "q.", "status" => status},
+        %{"on" => "q.claimed", "set" => %{"worker" => "payload.worker"}},
+        %{"on" => "q.completed", "delete" => true}
+      ],
+      "{entity_id}",
+      ["q."]
+    )
+  end
 end

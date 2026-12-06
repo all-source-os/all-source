@@ -34,13 +34,15 @@ defmodule QueryServiceEx.Views.ViewFolder do
   @max_backoff_ms 30_000
   @max_steps_per_sync 1_000
   @conflict_retries 3
+  @prune_tombstones 20_000
 
   ## Client API
 
   @doc """
   Options: `:tenant_id`, `:view`, `:generation`, `:definition` (required);
   `:core` (module with the `RustCoreClient` feed and read-model functions),
-  `:idle_ms`, `:subscribe` and `:auto` (false disables timers; drive with `sync/1`).
+  `:idle_ms`, `:subscribe` and `:auto` (false disables timers; drive with `sync/1`),
+  `:prune_tombstones` (default `ALLSOURCE_VIEW_PRUNE_TOMBSTONES`, else 20,000).
   """
   def start_link(opts) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
@@ -77,6 +79,7 @@ defmodule QueryServiceEx.Views.ViewFolder do
       marker: "view_G" <> view,
       core: Keyword.get(opts, :core, RustCoreClient),
       idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
+      prune_tombstones: Keyword.get_lazy(opts, :prune_tombstones, &prune_tombstones_env/0),
       auto: Keyword.get(opts, :auto, true),
       loaded: false,
       revision: 0,
@@ -346,20 +349,21 @@ defmodule QueryServiceEx.Views.ViewFolder do
       changes: batch.changes
     }
 
-    case state.core.commit_read_model(state.tenant_id, state.model, body) do
-      {:ok, revision} ->
+    case state.core.commit_read_model_meta(state.tenant_id, state.model, body) do
+      {:ok, meta} ->
         emit(state, :commits, %{count: 1, changes: map_size(batch.changes)}, %{})
 
         state = %{
           state
-          | revision: revision,
+          | revision: meta.revision,
             cursor: checkpoint,
             committed: checkpoint,
             ready: ready,
             cache: merge_cache(state.cache, batch.reads, batch.changes)
         }
 
-        {:ok, if(state.reset, do: write_marker(%{state | reset: false}, checkpoint), else: state)}
+        state = if state.reset, do: write_marker(%{state | reset: false}, checkpoint), else: state
+        {:ok, maybe_prune(state, meta)}
 
       {:error, {:version_conflict, _current}} when attempt < @conflict_retries ->
         resolve_conflict(state, batch, checkpoint, ready, attempt)
@@ -393,6 +397,54 @@ defmodule QueryServiceEx.Views.ViewFolder do
 
       {:error, reason} ->
         {:error, reason, state}
+    end
+  end
+
+  # Deleted rows keep their versions in Core and count against the model's key
+  # cap. A prune changes no row and is CAS-guarded like any commit, so a
+  # conflict means another node committed first: it is dropped, and the counts
+  # of the next commit decide again.
+  defp maybe_prune(state, %{keys: keys, rows: rows})
+       when is_integer(keys) and is_integer(rows) do
+    if keys - rows > state.prune_tombstones, do: prune(state, keys - rows), else: state
+  end
+
+  defp maybe_prune(state, _meta), do: state
+
+  defp prune(state, tombstones) do
+    body = %{
+      expected_revision: state.revision,
+      checkpoint: state.committed,
+      ready: state.ready,
+      reset: false,
+      changes: %{},
+      prune: true
+    }
+
+    case state.core.commit_read_model_meta(state.tenant_id, state.model, body) do
+      {:ok, meta} ->
+        emit(state, :prunes, %{count: 1, tombstones: tombstones}, %{})
+        %{state | revision: meta.revision}
+
+      {:error, {:version_conflict, _current}} ->
+        state
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ViewFolder] #{state.view} prune of #{tombstones} tombstones failed: #{inspect(reason)}",
+          tenant_id: state.tenant_id
+        )
+
+        state
+    end
+  end
+
+  defp prune_tombstones_env do
+    with value when is_binary(value) <- System.get_env("ALLSOURCE_VIEW_PRUNE_TOMBSTONES"),
+         {threshold, ""} when threshold > 0 <- Integer.parse(String.trim(value)) do
+      threshold
+    else
+      _ -> @prune_tombstones
     end
   end
 

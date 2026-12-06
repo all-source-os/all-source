@@ -18,6 +18,7 @@ import {
   ViewRowNotFound,
   type ViewSyncItem,
 } from "../src";
+import { type QueueFixture, queueRunners } from "./queue-fixtures";
 
 interface Fixture {
   name: string;
@@ -406,6 +407,13 @@ const runners: Record<string, Runner> = {
       ["skill_catalog", false],
     ]);
   },
+
+  ...Object.fromEntries(
+    Object.entries(queueRunners).map(([name, run]) => [
+      name,
+      (fx: Fixture) => run(fx as unknown as QueueFixture),
+    ])
+  ),
 };
 
 describe("contract fixtures", () => {

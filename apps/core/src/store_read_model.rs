@@ -60,6 +60,9 @@ pub struct ModelMeta {
     pub checkpoint: Option<FeedCursor>,
     pub ready: bool,
     pub reset_revision: u64,
+    /// Keys with a retained version, deleted rows included.
+    pub keys: usize,
+    pub rows: usize,
 }
 
 /// `state: None` is a deleted row whose version is retained.
@@ -114,6 +117,11 @@ pub struct ModelCommit {
     pub ready: bool,
     #[serde(default)]
     pub reset: bool,
+    /// Drops the retained versions of deleted rows. Changes no row and keeps
+    /// the model's checkpoint and ready flag; readers of `changes` from before
+    /// it must re-read the rows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prune: bool,
     pub changes: BTreeMap<String, Option<Value>>,
 }
 
@@ -203,6 +211,8 @@ pub struct ModelPage {
     pub checkpoint: Option<FeedCursor>,
     pub ready: bool,
     pub unchanged: bool,
+    pub keys: usize,
+    pub row_count: usize,
     pub rows: BTreeMap<String, Value>,
     pub next: Option<String>,
 }
@@ -253,6 +263,9 @@ fn model_bytes(models: &HashMap<String, ReadModel>) -> u64 {
 
 impl ReadModel {
     fn apply(&mut self, commit: &ModelCommit, revision: u64) -> Result<()> {
+        if commit.prune {
+            return self.prune(commit, revision);
+        }
         if commit.reset {
             self.rows.clear();
             self.versions.clear();
@@ -328,6 +341,8 @@ impl ReadModel {
             checkpoint: self.checkpoint,
             ready: self.ready,
             reset_revision: self.reset_revision,
+            keys: self.versions.len(),
+            rows: self.rows.len(),
         }
     }
 
@@ -339,6 +354,29 @@ impl ReadModel {
             .max()
             .unwrap_or(0)
             .max(self.reset_revision)
+    }
+
+    /// The commit's checkpoint and ready flag are ignored: a prune folds nothing.
+    fn prune(&mut self, commit: &ModelCommit, revision: u64) -> Result<()> {
+        if commit.reset || !commit.changes.is_empty() {
+            return Err(AllSourceError::InvalidInput(
+                "a prune commit carries no changes and no reset".into(),
+            ));
+        }
+        let rows = &self.rows;
+        let mut dropped = 0;
+        self.versions.retain(|key, _| {
+            let keep = rows.contains_key(key);
+            if !keep {
+                dropped += key.len() + 128;
+            }
+            keep
+        });
+        self.bytes -= dropped;
+        self.reset_revision = revision;
+        self.revision = revision;
+        self.accessed = Some(std::time::Instant::now());
+        Ok(())
     }
 }
 
@@ -431,6 +469,16 @@ impl EventStore {
     }
 
     pub fn commit_read_model(&self, tenant: &str, name: &str, commit: ModelCommit) -> Result<u64> {
+        Ok(self.commit_model(tenant, name, commit, true)?.revision)
+    }
+
+    /// [`Self::commit_read_model`], answering the committed model's meta.
+    pub fn commit_read_model_meta(
+        &self,
+        tenant: &str,
+        name: &str,
+        commit: ModelCommit,
+    ) -> Result<ModelMeta> {
         self.commit_model(tenant, name, commit, true)
     }
 
@@ -443,7 +491,7 @@ impl EventStore {
         name: &str,
         commit: ModelCommit,
     ) -> Result<u64> {
-        self.commit_model(tenant, name, commit, false)
+        Ok(self.commit_model(tenant, name, commit, false)?.revision)
     }
 
     fn commit_model(
@@ -452,7 +500,9 @@ impl EventStore {
         name: &str,
         commit: ModelCommit,
         fold_checkpoint: bool,
-    ) -> Result<u64> {
+    ) -> Result<ModelMeta> {
+        // A prune keeps the model's checkpoint, so the one it carries is not checked.
+        let fold_checkpoint = fold_checkpoint && !commit.prune;
         if serde_json::to_vec(&commit)?.len() > 240 * 1024 || commit.changes.len() > 500 {
             return Err(AllSourceError::InvalidInput(
                 "read model commit exceeds 500 changes or 240 KiB".into(),
@@ -504,6 +554,7 @@ impl EventStore {
             serde_json::to_value(commit)?,
         );
         self.ingest_with_expected_version(&event, Some(model.revision))?;
+        let meta = next.meta();
         models.insert(key, next);
         bound_cache(&mut models, &format!("{tenant}/{name}"));
         self.read_models_charge.set_to(model_bytes(&models));
@@ -511,7 +562,7 @@ impl EventStore {
         if let Some(sender) = WATCHERS.get(&watch_key(self, tenant, name)) {
             sender.send_replace(revision);
         }
-        Ok(revision)
+        Ok(meta)
     }
 
     /// Subscribe before reading, so a commit landing between the read and the
@@ -714,6 +765,8 @@ impl EventStore {
             checkpoint: model.checkpoint,
             ready: model.ready,
             unchanged,
+            keys: model.versions.len(),
+            row_count: model.rows.len(),
             rows: BTreeMap::new(),
             next: None,
         };

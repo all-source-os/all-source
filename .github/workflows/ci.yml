@@ -504,6 +504,111 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
 
+      # The queue end-to-end test runs the TypeScript SDK through the
+      # control-plane gateway against this Core and the Query Service, set up
+      # as sdks/typescript/scripts/queue-e2e-services.md section 5 describes.
+      # The gateway reserves every billable read against Core's egress ledger,
+      # whose route exists only with `enterprise` (production's feature set).
+      - name: Build enterprise Core for the queue end-to-end test
+        timeout-minutes: 5
+        run: timeout -k 15 285 cargo build --locked --bin allsource-core --features enterprise
+
+      - name: Set up Elixir for the queue end-to-end test
+        uses: erlef/setup-beam@v1
+        id: queue-beam
+        with:
+          elixir-version: "1.18"
+          otp-version: "27"
+
+      - name: Restore Query Service dependencies
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            apps/query-service/deps
+            apps/query-service/_build
+          key: elixir-${{ runner.os }}-${{ steps.queue-beam.outputs.otp-version }}-${{ steps.queue-beam.outputs.elixir-version }}-${{ hashFiles('apps/query-service/mix.lock') }}
+          restore-keys: |
+            elixir-${{ runner.os }}-${{ steps.queue-beam.outputs.otp-version }}-${{ steps.queue-beam.outputs.elixir-version }}-
+
+      - name: Compile the Query Service
+        timeout-minutes: 5
+        working-directory: apps/query-service
+        env:
+          MIX_ENV: dev
+        run: |
+          timeout -k 15 120 mix deps.get
+          timeout -k 15 160 mix compile
+
+      - name: Set up Go for the queue end-to-end test
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.11"
+          cache-dependency-path: apps/control-plane/go.sum
+
+      - name: Build the control-plane gateway
+        timeout-minutes: 5
+        working-directory: apps/control-plane
+        run: timeout -k 15 285 go build -o "$RUNNER_TEMP/control-plane" .
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.9
+
+      - name: Install the TypeScript SDK
+        timeout-minutes: 5
+        working-directory: ${{ github.workspace }}
+        run: timeout -k 15 285 bun install --frozen-lockfile --filter @allsourcedev/client
+
+      - name: Queue end to end through the gateway
+        timeout-minutes: 5
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          secret="$(openssl rand -hex 32)"
+          system_key="ask_$(openssl rand -hex 24)"
+          data_dir="$(mktemp -d)"
+          logs="$RUNNER_TEMP/queue-e2e-logs"
+          mkdir -p "$logs"
+          wait_for() { timeout 90 bash -c "until curl -fsS $1 >/dev/null 2>&1; do sleep 1; done"; }
+
+          env ALLSOURCE_VIEWS=1 ALLSOURCE_JWT_SECRET="$secret" \
+            ALLSOURCE_HOST=127.0.0.1 ALLSOURCE_PORT=3990 \
+            ALLSOURCE_BOOTSTRAP_API_KEY="$system_key" ALLSOURCE_BOOTSTRAP_TENANT_ID=system \
+            ALLSOURCE_DATA_DIR="$data_dir" \
+            target/x86_64-unknown-linux-gnu/debug/allsource-core > "$logs/core.log" 2>&1 &
+          wait_for http://127.0.0.1:3990/health
+
+          (cd apps/query-service && env MIX_ENV=dev VIEWS_FOLD_ENABLED=true \
+            CORE_URL=http://127.0.0.1:3990 CORE_WS_URL=ws://127.0.0.1:3990/api/v1/events/stream \
+            CORE_API_KEY="$system_key" JWT_SECRET="$secret" ALLSOURCE_VIEW_PRUNE_TOMBSTONES=50 \
+            mix phx.server > "$logs/query-service.log" 2>&1 &)
+          env PORT=3991 CORE_SERVICE_URL=http://127.0.0.1:3990 CORE_API_KEY="$system_key" \
+            JWT_SECRET="$secret" QUERY_SERVICE_URL=http://127.0.0.1:3902 GIN_MODE=release \
+            AUDIT_LOG_PATH="$logs/audit.log" \
+            "$RUNNER_TEMP/control-plane" > "$logs/control-plane.log" 2>&1 &
+          wait_for http://127.0.0.1:3902/health
+          wait_for http://127.0.0.1:3991/health
+
+          curl -fsS -X POST http://127.0.0.1:3990/api/v1/tenants \
+            -H "Authorization: Bearer $system_key" -H "Content-Type: application/json" \
+            -d '{"id":"default","name":"Queue e2e","quota_preset":"trial","metadata":{"subscription":{"status":"trialing"}}}' > /dev/null
+          client_key="$(curl -fsS -X POST http://127.0.0.1:3990/api/v1/auth/api-keys \
+            -H "Authorization: Bearer $system_key" -H "Content-Type: application/json" \
+            -d '{"name":"queue-e2e","role":"developer","tenant_id":"default"}' | jq -r .key)"
+
+          cd sdks/typescript
+          env ALLSOURCE_E2E_URL=http://127.0.0.1:3991 ALLSOURCE_E2E_API_KEY="$client_key" \
+            ALLSOURCE_E2E_TENANT_ID=default ALLSOURCE_VIEW_PRUNE_TOMBSTONES=50 \
+            timeout -k 15 220 bun test test/queue-e2e.test.ts --timeout 200000
+
+      - name: Preserve queue end-to-end service logs
+        if: failure()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v7
+        with:
+          name: queue-e2e-logs
+          path: ${{ runner.temp }}/queue-e2e-logs
+
       - name: Preserve Core compiler diagnostics
         if: failure()
         timeout-minutes: 5
@@ -710,6 +815,10 @@ jobs:
         working-directory: sdks/rust
         run: cargo clippy --locked -p allsource --all-targets --features es256-assertion -- -D warnings
 
+      - name: Rust SDK clippy (queue)
+        working-directory: sdks/rust
+        run: cargo clippy --locked -p allsource --all-targets --features queue -- -D warnings
+
       - name: Rust SDK tests
         working-directory: sdks/rust
         run: cargo test --locked -p allsource
@@ -721,6 +830,10 @@ jobs:
       - name: Rust SDK tests (gzip)
         working-directory: sdks/rust
         run: cargo test --locked -p allsource --features gzip
+
+      - name: Rust SDK tests (queue)
+        working-directory: sdks/rust
+        run: cargo test --locked -p allsource --features queue
 
       - uses: actions/setup-go@v7
         with:

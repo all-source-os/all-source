@@ -122,6 +122,8 @@ mod paginate;
 mod projection_api;
 #[cfg(feature = "projection-worker")]
 pub mod projection_worker;
+#[cfg(feature = "queue")]
+pub mod queue;
 mod read_id;
 mod response_meta;
 mod streams;
@@ -144,6 +146,11 @@ pub use latest::{
 };
 pub use normalize::normalize_event_type;
 pub use paginate::{EntityPaginator, EventPaginator, DEFAULT_PAGE_SIZE};
+#[cfg(feature = "queue")]
+pub use queue::{
+    CompleteOptions, DismissOptions, Enqueued, ExtendOptions, FailOptions, Job, JobStream,
+    ListOptions, NewItem, Queue, QueueOptions, QueuePage, QueueRow, SweepResult, WorkOptions,
+};
 pub use read_id::{InvalidReadId, ReadId};
 pub use response_meta::{EventsQuery, ResponseMeta};
 pub use streams::{ListStreamsResponse, StreamInfo, StreamSort, StreamsParams, TenantStats};

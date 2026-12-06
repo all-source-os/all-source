@@ -1,0 +1,139 @@
+{
+  "name": "queue_view_migrate_moved",
+  "description": "q.migrateView({expectedGeneration: 3}) on queue(\"triage\", {lanes: [\"urgent\", \"default\"]}). View info answers generation 4: another caller migrated first. The SDK raises QueueDefinitionMismatch { stored_generation: 4 } and sends no PUT.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/views/queue_triage",
+    "query": {},
+    "headers": {
+      "X-Allsource-Caller": "queue.triage"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "view": "queue_triage",
+      "definition": {
+        "key": "{payload.lane}:{payload.rank}:{entity_id}",
+        "ops": [
+          {
+            "on": "queue.triage.item.",
+            "status": {
+              "field": "status",
+              "from": "suffix",
+              "initial": [
+                "enqueued"
+              ],
+              "on_reject": "skip_event",
+              "transitions": {
+                "claimed": [
+                  "released",
+                  "completed",
+                  "retry_scheduled",
+                  "dead_lettered",
+                  "expired",
+                  "dismissed"
+                ],
+                "enqueued": [
+                  "claimed",
+                  "expired",
+                  "dismissed"
+                ],
+                "released": [
+                  "claimed",
+                  "expired",
+                  "dismissed"
+                ],
+                "retry_scheduled": [
+                  "claimed",
+                  "expired",
+                  "dismissed"
+                ]
+              }
+            }
+          },
+          {
+            "on": "queue.triage.item.",
+            "set": {
+              "seq": "payload.seq",
+              "updated_at": "timestamp"
+            }
+          },
+          {
+            "on": "queue.triage.item.enqueued",
+            "set": {
+              "attempts": {
+                "literal": 0
+              },
+              "enqueued_at": "timestamp",
+              "expires_at": "payload.expires_at",
+              "lane": "payload.lane",
+              "rank": "payload.rank",
+              "ref": "payload.ref"
+            }
+          },
+          {
+            "on": "queue.triage.item.claimed",
+            "set": {
+              "attempts": "payload.attempt",
+              "lease_until": "payload.lease_until",
+              "worker": "payload.worker"
+            }
+          },
+          {
+            "on": "queue.triage.item.released",
+            "unset": [
+              "worker",
+              "lease_until"
+            ]
+          },
+          {
+            "on": "queue.triage.item.retry_scheduled",
+            "set": {
+              "last_error": "payload.reason",
+              "not_before": "payload.not_before"
+            }
+          },
+          {
+            "on": "queue.triage.item.retry_scheduled",
+            "unset": [
+              "worker",
+              "lease_until"
+            ]
+          },
+          {
+            "delete": true,
+            "on": "queue.triage.item.completed"
+          },
+          {
+            "delete": true,
+            "on": "queue.triage.item.dead_lettered"
+          },
+          {
+            "delete": true,
+            "on": "queue.triage.item.expired"
+          },
+          {
+            "delete": true,
+            "on": "queue.triage.item.dismissed"
+          }
+        ],
+        "source": {
+          "prefixes": [
+            "queue.triage.item."
+          ]
+        }
+      },
+      "generation": 4,
+      "revision": 3,
+      "checkpoint": {
+        "epoch": 1,
+        "position": 4413
+      },
+      "ready": true
+    }
+  }
+}

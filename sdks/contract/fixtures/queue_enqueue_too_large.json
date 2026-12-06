@@ -1,0 +1,10 @@
+{
+  "name": "queue_enqueue_too_large",
+  "description": "q.enqueue({lane: \"urgent\", data: {blob: \"x\" repeated 3994 times}}) on a fresh queue(\"triage\", {lanes: [\"urgent\", \"default\"]}). The payload {lane, rank, seq, expires_at, data} measures 4,097 bytes as compact UTF-8 JSON. The SDK raises PayloadTooLarge { bytes: 4097, limit: 4096 } whose message contains \"ref\", before the view-info GET, so nothing is sent.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "ids": [
+    "01M92TAW80BGX9W5YJTGRPB3J3"
+  ],
+  "request": null,
+  "response": null
+}

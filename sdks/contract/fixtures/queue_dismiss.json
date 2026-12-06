@@ -1,0 +1,82 @@
+{
+  "name": "queue_dismiss",
+  "description": "q.list({lane: \"urgent\"}) on queue(\"triage\", {lanes: [\"urgent\", \"default\"]}), then q.dismiss(row, {reason: \"duplicate\"}) on its first row. The SDK appends dismissed with expected_version = row seq (1), seq 2, lane and rank from the row.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "urgent:",
+          "limit": "50"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [
+            {
+              "key": "urgent:500000000:queue:triage:item:01M92T1Q90BGX9W5YK2AM210VV",
+              "state": {
+                "attempts": 0,
+                "enqueued_at": "2026-12-05T09:55:00.000Z",
+                "expires_at": "2026-12-19T09:55:00.000Z",
+                "lane": "urgent",
+                "rank": "500000000",
+                "ref": "doc:4711",
+                "seq": 1,
+                "status": "enqueued",
+                "updated_at": "2026-12-05T09:55:00.000Z"
+              },
+              "version": 4
+            }
+          ],
+          "next": null,
+          "revision": 6,
+          "content_revision": 6,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.item.dismissed",
+          "entity_id": "queue:triage:item:01M92T1Q90BGX9W5YK2AM210VV",
+          "expected_version": 1,
+          "payload": {
+            "lane": "urgent",
+            "rank": "500000000",
+            "seq": 2,
+            "reason": "duplicate"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "event_id": "0193a0b0-5c1e-7d40-8a2b-00000000001f",
+          "timestamp": "2026-12-05T10:00:00.012Z",
+          "valid_from": "2026-12-05T10:00:00.012Z",
+          "recorded_at": "2026-12-05T10:00:00.012Z",
+          "version": 2
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,285 @@
+{
+  "name": "queue_progress_coalesced",
+  "description": "q.work({worker: \"worker-1\"}) on a fresh queue(\"triage\", {lanes: [\"urgent\", \"default\"]}) with default options (lease 5 min, pageLimit 20). job.progress({pct: 40}) sends at once. The driver then moves the clock to now + 30 s and calls job.progress({pct: 70}): inside the 60 s window, so nothing is sent and {pct: 70} is pending. The SDK waits out the window through the sleep seam (the recorded sleep moves the clock) and sends the pending value; that exchange carries now = first send + 61 s.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "definition": {
+            "key": "{payload.lane}:{payload.rank}:{entity_id}",
+            "ops": [
+              {
+                "on": "queue.triage.item.",
+                "status": {
+                  "field": "status",
+                  "from": "suffix",
+                  "initial": [
+                    "enqueued"
+                  ],
+                  "on_reject": "skip_event",
+                  "transitions": {
+                    "claimed": [
+                      "released",
+                      "completed",
+                      "retry_scheduled",
+                      "dead_lettered",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "enqueued": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "released": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "retry_scheduled": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ]
+                  }
+                }
+              },
+              {
+                "on": "queue.triage.item.",
+                "set": {
+                  "seq": "payload.seq",
+                  "updated_at": "timestamp"
+                }
+              },
+              {
+                "on": "queue.triage.item.enqueued",
+                "set": {
+                  "attempts": {
+                    "literal": 0
+                  },
+                  "enqueued_at": "timestamp",
+                  "expires_at": "payload.expires_at",
+                  "lane": "payload.lane",
+                  "rank": "payload.rank",
+                  "ref": "payload.ref"
+                }
+              },
+              {
+                "on": "queue.triage.item.claimed",
+                "set": {
+                  "attempts": "payload.attempt",
+                  "lease_until": "payload.lease_until",
+                  "worker": "payload.worker"
+                }
+              },
+              {
+                "on": "queue.triage.item.released",
+                "unset": [
+                  "worker",
+                  "lease_until"
+                ]
+              },
+              {
+                "on": "queue.triage.item.retry_scheduled",
+                "set": {
+                  "last_error": "payload.reason",
+                  "not_before": "payload.not_before"
+                }
+              },
+              {
+                "on": "queue.triage.item.retry_scheduled",
+                "unset": [
+                  "worker",
+                  "lease_until"
+                ]
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.completed"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.dead_lettered"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.expired"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.dismissed"
+              }
+            ],
+            "source": {
+              "prefixes": [
+                "queue.triage.item."
+              ]
+            }
+          },
+          "generation": 1,
+          "revision": 6,
+          "checkpoint": {
+            "epoch": 1,
+            "position": 4416
+          },
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "urgent:",
+          "limit": "20"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [
+            {
+              "key": "urgent:500000000:queue:triage:item:01M92T7720BGX9W5YKA4FDPY5K",
+              "state": {
+                "attempts": 0,
+                "enqueued_at": "2026-12-05T09:58:00.000Z",
+                "expires_at": "2026-12-19T09:58:00.000Z",
+                "lane": "urgent",
+                "rank": "500000000",
+                "ref": "doc:4711",
+                "seq": 1,
+                "status": "enqueued",
+                "updated_at": "2026-12-05T09:58:00.000Z"
+              },
+              "version": 5
+            }
+          ],
+          "next": null,
+          "revision": 6,
+          "content_revision": 6,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.item.claimed",
+          "entity_id": "queue:triage:item:01M92T7720BGX9W5YKA4FDPY5K",
+          "expected_version": 1,
+          "payload": {
+            "lane": "urgent",
+            "rank": "500000000",
+            "seq": 2,
+            "worker": "worker-1",
+            "lease_until": "2026-12-05T10:05:00.000Z",
+            "attempt": 1
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "event_id": "0193a0b0-5c1e-7d40-8a2b-000000000029",
+          "timestamp": "2026-12-05T10:00:00.012Z",
+          "valid_from": "2026-12-05T10:00:00.012Z",
+          "recorded_at": "2026-12-05T10:00:00.012Z",
+          "version": 2
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.progress.reported",
+          "entity_id": "queue:triage:progress",
+          "payload": {
+            "item": "01M92T7720BGX9W5YKA4FDPY5K",
+            "seq_at_report": 2,
+            "data": {
+              "pct": 40
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "event_id": "0193a0b0-5c1e-7d40-8a2b-00000000002a",
+          "timestamp": "2026-12-05T10:00:00.012Z",
+          "valid_from": "2026-12-05T10:00:00.012Z",
+          "recorded_at": "2026-12-05T10:00:00.012Z",
+          "version": 57
+        }
+      }
+    },
+    {
+      "now": "2026-12-05T10:01:01.000Z",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.progress.reported",
+          "entity_id": "queue:triage:progress",
+          "payload": {
+            "item": "01M92T7720BGX9W5YKA4FDPY5K",
+            "seq_at_report": 2,
+            "data": {
+              "pct": 70
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "event_id": "0193a0b0-5c1e-7d40-8a2b-00000000002b",
+          "timestamp": "2026-12-05T10:01:01.010Z",
+          "valid_from": "2026-12-05T10:01:01.010Z",
+          "recorded_at": "2026-12-05T10:01:01.010Z",
+          "version": 58
+        }
+      }
+    }
+  ]
+}
