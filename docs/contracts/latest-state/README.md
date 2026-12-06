@@ -98,13 +98,17 @@ Query: `prefix` (default empty), `after`, `limit` (1..500, default 100),
   "checkpoint": { "epoch": 41, "position": 3 },
   "ready": true,
   "unchanged": false,
+  "keys": 2,
+  "row_count": 1,
   "rows": { "skill:abc": { "status": "published" } },
   "next": null
 }
 ```
 
 `revision=<content_revision>` from a previous read returns `unchanged: true`
-and no rows.
+and no rows. `keys` counts every key with a retained version, deleted rows
+included; `row_count` counts the rows that exist. Both cover the whole model,
+not the page.
 
 ### `PUT /api/v1/read-models/{name}`
 
@@ -118,8 +122,29 @@ and no rows.
 }
 ```
 
-Returns `{"revision": 8}`. `null` deletes a row. A stale `expected_revision` is
-`409 version_conflict`. Requires `projections:write` at the gateway.
+Returns `{"revision": 8, "keys": 2, "rows": 1}`. `null` deletes a row; the
+deleted key keeps its version, so `changes` can report the deletion, and still
+counts in `keys`. `keys - rows` is the number of deleted rows whose versions
+are retained. A model holds at most 100,000 keys and 32 MiB. A stale
+`expected_revision` is `409 version_conflict`. Requires `projections:write` at
+the gateway.
+
+`"prune": true` (default `false`) drops the retained version of every deleted
+row in one step:
+
+```json
+{ "expected_revision": 8, "checkpoint": { "epoch": 41, "position": 3 }, "ready": true, "prune": true, "changes": {} }
+```
+
+- No row changes, and the model keeps its own `checkpoint` and `ready`; the
+  ones the prune carries are ignored.
+- The prune's revision becomes the model's reset revision, so a `changes`
+  cursor older than it gets `409 view_reset` and the reader re-reads the rows.
+- It is CAS-checked on `expected_revision` like any commit (`409
+  version_conflict`). A prune with non-empty `changes` or with `reset: true`
+  is `400`.
+- It is journaled, so a restore replays it like any other commit. It is not a
+  reset: commits before it still rebuild the rows it keeps.
 
 ### Service principal acting for a tenant
 
@@ -183,7 +208,7 @@ Value expressions (right-hand side of `set`, `max`, `min`, `append`,
 | `increment: {field: n}` | Add an integer, starting from 0. |
 | `max` / `min: {field: expr}` | Keep the larger / smaller value (numbers numerically, strings lexically, so RFC 3339 timestamps work). |
 | `append` / `remove: {field: expr}` | Set semantics on an array field: append if absent, remove if present. |
-| `status: {field, from: "suffix"\|expr, transitions?}` | Set `field` from the event type's last segment (`suffix`) or an expression. With `transitions` (`{"from": ["to", …]}`), a change not listed is ignored and counted as `rejected_transition`. An unset field accepts any first value. |
+| `status: {field, from: "suffix"\|expr, transitions?, initial?, on_reject?}` | Set `field` from the event type's last segment (`suffix`) or an expression. With `transitions` (`{"from": ["to", …]}`), a change not listed is ignored and counted as `rejected_transition`. An unset field accepts any first value. `initial` (array of at most 32 states, each at most 128 bytes): when the row is absent, a status value outside the list, or no status value, is rejected and counted as `rejected_transition`. `on_reject`: `"apply_rest"` (default) applies the event's other operations after a rejected status; `"skip_event"` makes the whole event a no-op for the row, so no change is committed, and the rejection is still counted. Any other value is `invalid_view`. |
 
 Validation errors are `400 {"error":"invalid_view","detail":"…"}`. A new
 definition increments `generation`; the Query Service rebuilds the rows with

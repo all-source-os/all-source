@@ -279,6 +279,19 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Read-model commits out of the resident set: design draft](plans/2026-12-05-read-model-resident-commits-design-draft.md): split from the retention flow after three review rounds; carries the open findings.
 - [Parquet ZSTD: brief](plans/2026-12-05-parquet-zstd-brief.md) and [design](plans/2026-12-05-parquet-zstd-design.md): ZSTD level 3 for archive files, with decoded-byte bounds on admission, file splits and compaction input. Reviews r1–r4 and a clean review of the approved version; revision r5 (calibration, repair of existing over-limit files) reviewed in [r5a](plans/2026-12-05-parquet-zstd-design-review-r5a.md) and [r5b](plans/2026-12-05-parquet-zstd-design-review-r5b.md), both with blocking findings; the flow is paused for the owner's scope decision.
 - [Parquet ZSTD: plan](plans/2026-12-05-parquet-zstd-plan.md): quality gates, the testing trophy and the stories from the archive-ratios calibration through the archive-copy acceptance run.
+- [SDK work queues: brief](plans/2026-12-05-sdk-work-queues-brief.md): a queue API in all four SDKs over OCC claims, an open-set view and change-driven workers; Longhand's queue reads ~1,800 times per changed item today.
+- [SDK work queues: design](plans/2026-12-05-sdk-work-queues-design.md): item entities with `seq`-stamped OCC claims, a `queue_<name>` open-set view, an opt-in `status.initial`/`on_reject` fold change, an atomic Core read-model `prune` commit, 46 contract fixtures and a Semantic ISA section.
+- [SDK work queues: design review r1, implementer](plans/2026-12-05-sdk-work-queues-design-review-r1-implementer.md): review round record.
+- [SDK work queues: design review r2, correctness](plans/2026-12-05-sdk-work-queues-design-review-r2-correctness.md): review round record.
+- [SDK work queues: design review r2, implementer](plans/2026-12-05-sdk-work-queues-design-review-r2-implementer.md): review round record.
+- [SDK work queues: design review r3, correctness](plans/2026-12-05-sdk-work-queues-design-review-r3-correctness.md): review round record.
+- [SDK work queues: design review r3, implementer](plans/2026-12-05-sdk-work-queues-design-review-r3-implementer.md): review round record.
+- [SDK work queues: plan](plans/2026-12-05-sdk-work-queues-plan.md): gates, testing trophy with the Semantic ISA matrix, and nine stories from contract fixtures through the end-to-end test.
+- [SDK work queues: design review r4, amendment](plans/2026-12-05-sdk-work-queues-design-review-r4-amendment.md): the five post-build design amendments checked against the code; wording findings.
+- [SDK work queues: design review r5](plans/2026-12-05-sdk-work-queues-design-review-r5.md): clean review of the amended design; three wording nits left for Reflect.
+- [SDK work queues: code review r1](plans/2026-12-05-sdk-work-queues-code-review-r1.md): sink-to-VERIFY table across the four SDKs, Core and the Query Service; 4 blocking, 9 should, 12 nit findings.
+- [SDK work queues: code review r2](plans/2026-12-05-sdk-work-queues-code-review-r2.md): r1 fixes checked one by one; one should finding (Python caller check accepted a trailing newline).
+- [SDK work queues: code review r3](plans/2026-12-05-sdk-work-queues-code-review-r3.md): clean; the caller and view-name checks use fullmatch and no other anchored match validates caller input.
 
 ### Proposals
 
@@ -328,6 +341,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Infrastructure costs status (2026-11-28)](reports/2026-11-28-infra-costs-status.html): Fly down $17.19/month to $127.68, gateway egress down to 2.25 GB/day, Core's 16 GB sizing.
 - [Infrastructure costs status (2026-12-04)](reports/2026-12-04-infra-costs-status.md): effect of the November measures, the Fly dashboard questions answered, Longhand's remaining read load, Core ready for 12 GB.
 - [Text storage measurements (2026-12-05)](reports/2026-12-05-text-storage-measurements.md): skills are 2.9% of Longhand's resident payload memory; read-model commits and team-queue events 83%; Parquet ZSTD 3.1× smaller than Snappy.
+- [SDK work queues: what shipped (2026-12-06)](reports/2026-12-06-sdk-work-queues.md): queues in all four SDKs on Core views; end to end 10/10 on the shipped commit; review r1's four blocking defects and how each fix was proven.
 
 ### Verification reports
 

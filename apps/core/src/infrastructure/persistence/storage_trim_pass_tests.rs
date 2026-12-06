@@ -21,6 +21,7 @@ fn store_with_models(dir: &Path, tenants: &[&str]) -> EventStore {
                         checkpoint,
                         ready: true,
                         reset: revision == 2,
+                        prune: false,
                         changes: BTreeMap::from([(
                             format!("k/{revision}"),
                             Some(serde_json::json!(revision)),

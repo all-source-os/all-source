@@ -93,6 +93,65 @@ pub enum Error {
     #[cfg(feature = "ws")]
     #[error("WebSocket error: {0}")]
     WebSocket(String),
+
+    /// A queue input broke its rule; nothing was sent.
+    #[cfg(feature = "queue")]
+    #[error("invalid queue input: {field}")]
+    InvalidQueueInput { field: &'static str },
+
+    /// A queue event payload is over the 4,096-byte cap; nothing was sent.
+    #[cfg(feature = "queue")]
+    #[error("queue payload is {bytes} bytes, over the {limit}-byte limit; store the document elsewhere and pass its id as ref")]
+    PayloadTooLarge { bytes: usize, limit: usize },
+
+    /// `enqueue` found the item's entity already written.
+    #[cfg(feature = "queue")]
+    #[error("queue item {id} is already enqueued")]
+    AlreadyEnqueued { id: String },
+
+    /// The stored queue view differs from this SDK's definition, or its
+    /// generation moved during `migrate_view`.
+    #[cfg(feature = "queue")]
+    #[error("queue view definition differs from this SDK's (stored generation {stored_generation}); run migrate_view deliberately")]
+    QueueDefinitionMismatch { stored_generation: u64 },
+
+    /// Views are off on this Core (`404 views_disabled`).
+    #[cfg(feature = "queue")]
+    #[error("views are disabled on this Core")]
+    ViewsDisabled,
+
+    /// The queue view does not exist and the queue was opened with
+    /// `define_view(false)`.
+    #[cfg(feature = "queue")]
+    #[error("queue view is not defined")]
+    ViewNotDefined,
+
+    /// Another writer moved the item: the job no longer holds it.
+    #[cfg(feature = "queue")]
+    #[error("lease lost on queue item {id}")]
+    LeaseLost { id: String },
+
+    /// The item is no longer open.
+    #[cfg(feature = "queue")]
+    #[error("queue item {id} is not open")]
+    ItemNotOpen { id: String },
+
+    /// An append may or may not have landed, and the read that would tell
+    /// did not answer.
+    #[cfg(feature = "queue")]
+    #[error("outcome of the write to queue item {id} is unknown")]
+    OutcomeUnknown { id: String },
+
+    /// The tenant's quota is spent (`402`, or `429 quota_exceeded`).
+    #[cfg(feature = "queue")]
+    #[error("tenant quota exceeded (status {status})")]
+    QuotaExceeded { status: u16 },
+
+    /// Core's schema enforcement refused a queue event
+    /// (`422 schema_violation`).
+    #[cfg(feature = "queue")]
+    #[error("event rejected by schema: {detail}")]
+    EventRejected { detail: String },
 }
 
 impl Error {
@@ -178,7 +237,7 @@ impl Error {
 
 /// The refusal code: `{"error": "<code>"}` from Core and the control plane,
 /// `{"error": {"code": "<code>"}}` from the Query Service.
-fn error_code(body: &Value) -> Option<&str> {
+pub(crate) fn error_code(body: &Value) -> Option<&str> {
     let error = body.get("error")?;
     error
         .as_str()

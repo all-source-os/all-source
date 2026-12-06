@@ -216,11 +216,13 @@ pub async fn commit(
     }
     let tenant = acting_tenant(&auth, query.tenant_id)?;
     let permit = slot().await?;
-    let revision = tokio::task::spawn_blocking(move || {
+    let meta = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        store.commit_read_model(&tenant, &name, commit)
+        store.commit_read_model_meta(&tenant, &name, commit)
     })
     .await
     .map_err(|e| AllSourceError::StorageError(e.to_string()))??;
-    Ok(Json(json!({"revision": revision})))
+    Ok(Json(
+        json!({"revision": meta.revision, "keys": meta.keys, "rows": meta.rows}),
+    ))
 }

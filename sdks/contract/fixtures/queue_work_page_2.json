@@ -1,0 +1,589 @@
+{
+  "name": "queue_work_page_2",
+  "description": "q.work({worker: \"worker-1\"}) on a fresh queue(\"triage\", {lanes: [\"urgent\", \"default\"]}) with default options (lease 5 min, pageLimit 20) (maxPagesPerScan 5). Urgent page 1 holds 20 rows held by worker-0 (leases until now + 4 min) and next set to the last key. The SDK follows next: page 2 (after = page 1's next) holds one enqueued row, which it claims with expected_version 1, seq 2.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "definition": {
+            "key": "{payload.lane}:{payload.rank}:{entity_id}",
+            "ops": [
+              {
+                "on": "queue.triage.item.",
+                "status": {
+                  "field": "status",
+                  "from": "suffix",
+                  "initial": [
+                    "enqueued"
+                  ],
+                  "on_reject": "skip_event",
+                  "transitions": {
+                    "claimed": [
+                      "released",
+                      "completed",
+                      "retry_scheduled",
+                      "dead_lettered",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "enqueued": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "released": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "retry_scheduled": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ]
+                  }
+                }
+              },
+              {
+                "on": "queue.triage.item.",
+                "set": {
+                  "seq": "payload.seq",
+                  "updated_at": "timestamp"
+                }
+              },
+              {
+                "on": "queue.triage.item.enqueued",
+                "set": {
+                  "attempts": {
+                    "literal": 0
+                  },
+                  "enqueued_at": "timestamp",
+                  "expires_at": "payload.expires_at",
+                  "lane": "payload.lane",
+                  "rank": "payload.rank",
+                  "ref": "payload.ref"
+                }
+              },
+              {
+                "on": "queue.triage.item.claimed",
+                "set": {
+                  "attempts": "payload.attempt",
+                  "lease_until": "payload.lease_until",
+                  "worker": "payload.worker"
+                }
+              },
+              {
+                "on": "queue.triage.item.released",
+                "unset": [
+                  "worker",
+                  "lease_until"
+                ]
+              },
+              {
+                "on": "queue.triage.item.retry_scheduled",
+                "set": {
+                  "last_error": "payload.reason",
+                  "not_before": "payload.not_before"
+                }
+              },
+              {
+                "on": "queue.triage.item.retry_scheduled",
+                "unset": [
+                  "worker",
+                  "lease_until"
+                ]
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.completed"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.dead_lettered"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.expired"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.dismissed"
+              }
+            ],
+            "source": {
+              "prefixes": [
+                "queue.triage.item."
+              ]
+            }
+          },
+          "generation": 1,
+          "revision": 32,
+          "checkpoint": {
+            "epoch": 1,
+            "position": 4442
+          },
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "urgent:",
+          "limit": "20"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRJA0BGX9W5YYX0K8QY4Q",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:00.000Z",
+                "expires_at": "2026-12-19T09:50:00.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 10
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRK98BGX9W5YZ0XGYJWSK",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:01.000Z",
+                "expires_at": "2026-12-19T09:50:01.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 11
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRM8GBGX9W5YZ4TEMDVEF",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:02.000Z",
+                "expires_at": "2026-12-19T09:50:02.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 12
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRN7RBGX9W5YZ8QCA8T3B",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:03.000Z",
+                "expires_at": "2026-12-19T09:50:03.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 13
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRP70BGX9W5YZCMA03RR7",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:04.000Z",
+                "expires_at": "2026-12-19T09:50:04.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 14
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRQ68BGX9W5YZGH7NYQD3",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:05.000Z",
+                "expires_at": "2026-12-19T09:50:05.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 15
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRR5GBGX9W5YZME5BSP1Z",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:06.000Z",
+                "expires_at": "2026-12-19T09:50:06.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 16
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRS4RBGX9W5YZRB31MMPV",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:07.000Z",
+                "expires_at": "2026-12-19T09:50:07.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 17
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRT40BGX9W5YZW80QFKBQ",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:08.000Z",
+                "expires_at": "2026-12-19T09:50:08.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 18
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRV38BGX9W5Z004YDAJ0K",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:09.000Z",
+                "expires_at": "2026-12-19T09:50:09.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 19
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRW2GBGX9W5Z041W35GNF",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:10.000Z",
+                "expires_at": "2026-12-19T09:50:10.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 20
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRX1RBGX9W5Z07YSS0FAB",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:11.000Z",
+                "expires_at": "2026-12-19T09:50:11.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 21
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRY10BGX9W5Z0BVQEVDZ7",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:12.000Z",
+                "expires_at": "2026-12-19T09:50:12.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 22
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRZ08BGX9W5Z0FRN4PCM3",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:13.000Z",
+                "expires_at": "2026-12-19T09:50:13.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 23
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SRZZGBGX9W5Z0KNJTHB8Z",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:14.000Z",
+                "expires_at": "2026-12-19T09:50:14.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 24
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SS0YRBGX9W5Z0QJGGC9XV",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:15.000Z",
+                "expires_at": "2026-12-19T09:50:15.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 25
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SS1Y0BGX9W5Z0VFE678JQ",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:16.000Z",
+                "expires_at": "2026-12-19T09:50:16.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 26
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SS2X8BGX9W5Z0ZCBW277K",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:17.000Z",
+                "expires_at": "2026-12-19T09:50:17.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 27
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SS3WGBGX9W5Z1399HX5WF",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:18.000Z",
+                "expires_at": "2026-12-19T09:50:18.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 28
+            },
+            {
+              "key": "urgent:000000100:queue:triage:item:01M92SS4VRBGX9W5Z17677R4HB",
+              "state": {
+                "attempts": 1,
+                "enqueued_at": "2026-12-05T09:50:19.000Z",
+                "expires_at": "2026-12-19T09:50:19.000Z",
+                "lane": "urgent",
+                "lease_until": "2026-12-05T10:04:00.000Z",
+                "rank": "000000100",
+                "ref": "doc:4711",
+                "seq": 2,
+                "status": "claimed",
+                "updated_at": "2026-12-05T09:59:00.000Z",
+                "worker": "worker-0"
+              },
+              "version": 29
+            }
+          ],
+          "next": "urgent:000000100:queue:triage:item:01M92SS4VRBGX9W5Z17677R4HB",
+          "revision": 32,
+          "content_revision": 32,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage/entities",
+        "query": {
+          "prefix": "urgent:",
+          "limit": "20",
+          "after": "urgent:000000100:queue:triage:item:01M92SS4VRBGX9W5Z17677R4HB"
+        },
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "rows": [
+            {
+              "key": "urgent:500000000:queue:triage:item:01M92T84BGBGX9W5YKXN3TXQDZ",
+              "state": {
+                "attempts": 0,
+                "enqueued_at": "2026-12-05T09:58:30.000Z",
+                "expires_at": "2026-12-19T09:58:30.000Z",
+                "lane": "urgent",
+                "rank": "500000000",
+                "ref": "doc:4711",
+                "seq": 1,
+                "status": "enqueued",
+                "updated_at": "2026-12-05T09:58:30.000Z"
+              },
+              "version": 31
+            }
+          ],
+          "next": null,
+          "revision": 32,
+          "content_revision": 32,
+          "generation": 1,
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.item.claimed",
+          "entity_id": "queue:triage:item:01M92T84BGBGX9W5YKXN3TXQDZ",
+          "expected_version": 1,
+          "payload": {
+            "lane": "urgent",
+            "rank": "500000000",
+            "seq": 2,
+            "worker": "worker-1",
+            "lease_until": "2026-12-05T10:05:00.000Z",
+            "attempt": 1
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "event_id": "0193a0b0-5c1e-7d40-8a2b-00000000000f",
+          "timestamp": "2026-12-05T10:00:00.012Z",
+          "valid_from": "2026-12-05T10:00:00.012Z",
+          "recorded_at": "2026-12-05T10:00:00.012Z",
+          "version": 2
+        }
+      }
+    }
+  ]
+}

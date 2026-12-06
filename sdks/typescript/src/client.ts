@@ -1,6 +1,14 @@
 import { CircuitBreaker } from "./circuit-breaker";
 import { type CredentialProvider, resolveBearer } from "./credentials";
 import { type EventFolder, foldEvents } from "./fold";
+import { Queue } from "./queue";
+import {
+  type DirectAnswer,
+  type DirectRequest,
+  NoAnswer,
+  type QueueOptions,
+  QueueShared,
+} from "./queue-core";
 import {
   type AllSourceConfig,
   AllSourceError,
@@ -13,6 +21,7 @@ import {
   type FeedPage,
   type HealthResponse,
   type IngestEventInput,
+  type IngestOptions,
   InvalidViewError,
   type LatestManyOptions,
   NotModified,
@@ -165,6 +174,23 @@ interface RawCreatedEvent {
   recorded_at?: string;
 }
 
+const CALLER = /^[a-z][a-z0-9_.]{0,63}$/;
+
+function callerHeaders(caller: string | undefined): Record<string, string> | undefined {
+  if (caller === undefined) return undefined;
+  if (!CALLER.test(caller)) throw new Error(`caller must match ${CALLER}`);
+  return { "X-Allsource-Caller": caller };
+}
+
+function parseBody(text: string): unknown {
+  if (text === "") return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 function normalizeCreated(raw: RawCreatedEvent): CreatedEvent {
   return {
     id: raw.event_id ?? raw.id ?? "",
@@ -198,6 +224,7 @@ export class AllSourceClient {
   private readonly retryConfig: RetryConfig;
   private readonly circuitBreaker: CircuitBreaker;
   private readonly fetch: typeof globalThis.fetch;
+  private readonly queueShared = new Map<string, QueueShared>();
 
   constructor(config: AllSourceConfig) {
     if (!config.baseUrl) throw new Error("baseUrl is required");
@@ -234,9 +261,32 @@ export class AllSourceClient {
    * wraps the ack in a `{ data }` envelope and keys the id as `event_id`; this
    * unwraps and normalizes it to `id`.
    */
-  async ingestEvent(event: IngestEventInput): Promise<CreatedEvent> {
-    const res = await this.request<{ data: RawCreatedEvent }>("POST", "/api/v1/events", event);
-    return normalizeCreated(res.data);
+  async ingestEvent(event: IngestEventInput, options: IngestOptions = {}): Promise<CreatedEvent> {
+    const res = await this.send("POST", "/api/v1/events", {
+      body: event,
+      headers: callerHeaders(options.caller),
+    });
+    const body = res.body as { data?: RawCreatedEvent } & RawCreatedEvent;
+    return normalizeCreated(body.data ?? body);
+  }
+
+  /**
+   * A work queue named `name` (`^[a-z][a-z0-9_]{0,41}$`), on the view
+   * `queue_<name>`. Its requests carry `X-Allsource-Caller: queue.<name>` and
+   * bypass the client's retries and circuit breaker.
+   */
+  queue(name: string, options: QueueOptions = {}): Queue {
+    return new Queue(name, options, {
+      send: (request) => this.sendDirect(request),
+      shared: (queueName) => {
+        let shared = this.queueShared.get(queueName);
+        if (!shared) {
+          shared = new QueueShared();
+          this.queueShared.set(queueName, shared);
+        }
+        return shared;
+      },
+    });
   }
 
   /**
@@ -736,6 +786,32 @@ export class AllSourceClient {
     // Should not reach here, but just in case
     this.circuitBreaker.recordFailure();
     throw lastError;
+  }
+
+  /** One attempt, any status returned; `maxRetries` and the circuit breaker are not involved. */
+  private async sendDirect(request: DirectRequest): Promise<DirectAnswer> {
+    const headers: Record<string, string> = {
+      ...(await this.authHeaders()),
+      Accept: "application/json",
+      ...request.headers,
+    };
+    if (request.body !== undefined) headers["Content-Type"] = "application/json";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), request.timeoutMs ?? this.timeout);
+    try {
+      const response = await this.fetch(`${this.baseUrl}${request.path}`, {
+        method: request.method,
+        headers,
+        body: request.body,
+        signal: controller.signal,
+      });
+      const text = response.status === 304 ? "" : await response.text();
+      return { status: response.status, headers: response.headers, body: parseBody(text) };
+    } catch (error) {
+      throw new NoAnswer(error);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async authHeaders(): Promise<Record<string, string>> {

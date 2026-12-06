@@ -1,0 +1,24 @@
+{
+  "name": "queue_view_missing_no_define",
+  "description": "q.enqueue({lane: \"urgent\", rank: 42, ref: \"doc:4711\", data: {subject: \"Refund request\"}}) on a fresh queue(\"triage\", {lanes: [\"urgent\", \"default\"], defineView: false}). View info answers 404 view_not_found. The SDK raises ViewNotDefined; no PUT, no append.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "ids": [
+    "01M92TAW80BGX9W5YJTGRPB3J3"
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/views/queue_triage",
+    "query": {},
+    "headers": {
+      "X-Allsource-Caller": "queue.triage"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 404,
+    "headers": {},
+    "body": {
+      "error": "view_not_found"
+    }
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "name": "queue_list_lane",
+  "description": "q.list({lane: \"urgent\"}) on queue(\"triage\", {lanes: [\"urgent\", \"default\"]}). One page of the urgent lane, default limit 50. list() makes no view-info call. The SDK returns typed rows (id, lane, rank, status, seq, attempts, ref, expires_at, worker and lease_until when held), next null, revision 6 and the ETag; rows carry no data.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/views/queue_triage/entities",
+    "query": {
+      "prefix": "urgent:",
+      "limit": "50"
+    },
+    "headers": {
+      "X-Allsource-Caller": "queue.triage"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "ETag": "\"sha256:5d1f3a7c9e2b4d6f8a0c1e3b5d7f9a2c\""
+    },
+    "body": {
+      "view": "queue_triage",
+      "rows": [
+        {
+          "key": "urgent:500000000:queue:triage:item:01M92T1Q90BGX9W5YK2AM210VV",
+          "state": {
+            "attempts": 0,
+            "enqueued_at": "2026-12-05T09:55:00.000Z",
+            "expires_at": "2026-12-19T09:55:00.000Z",
+            "lane": "urgent",
+            "rank": "500000000",
+            "ref": "doc:4711",
+            "seq": 1,
+            "status": "enqueued",
+            "updated_at": "2026-12-05T09:55:00.000Z"
+          },
+          "version": 4
+        },
+        {
+          "key": "urgent:500000000:queue:triage:item:01M92T4RY0BGX9W5YK67HQVZGQ",
+          "state": {
+            "attempts": 1,
+            "enqueued_at": "2026-12-05T09:56:40.000Z",
+            "expires_at": "2026-12-19T09:56:40.000Z",
+            "lane": "urgent",
+            "lease_until": "2026-12-05T10:04:00.000Z",
+            "rank": "500000000",
+            "ref": "doc:4711",
+            "seq": 2,
+            "status": "claimed",
+            "updated_at": "2026-12-05T09:59:00.000Z",
+            "worker": "worker-0"
+          },
+          "version": 6
+        }
+      ],
+      "next": null,
+      "revision": 6,
+      "content_revision": 6,
+      "generation": 1,
+      "ready": true
+    }
+  }
+}

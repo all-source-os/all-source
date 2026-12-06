@@ -27,6 +27,12 @@ type ViewStatusOp struct {
 	Field       string              `json:"field"`
 	From        any                 `json:"from"`
 	Transitions map[string][]string `json:"transitions,omitempty"`
+	// Initial lists the states a row may start in; an event for an absent
+	// row with any other status is rejected.
+	Initial []string `json:"initial,omitempty"`
+	// OnReject is "apply_rest" (the default) or "skip_event", which makes a
+	// rejected transition leave the row exactly as it was.
+	OnReject string `json:"on_reject,omitempty"`
 }
 
 // ViewOp is one reducer operation. Values in Set, Max, Min, Append and

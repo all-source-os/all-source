@@ -7,6 +7,7 @@ fn commit(expected_revision: u64, reset: bool, changes: &[(&str, Option<Value>)]
         checkpoint: FeedCursor::default(),
         ready: true,
         reset,
+        prune: false,
         changes: changes
             .iter()
             .map(|(key, value)| ((*key).to_string(), value.clone()))
