@@ -54,7 +54,7 @@ fn heap_live_bytes() -> u64 {
 use allsource_core::replication::{ReplicationMode, WalReceiver, WalShipper};
 use allsource_core::{
     api_v1,
-    api_v1::NodeRole,
+    api_v1::{AtomicNodeRole, NodeRole},
     auth::AuthManager,
     config::ServerConfig,
     domain::repositories::TenantRepository,
@@ -113,6 +113,10 @@ async fn main() -> Result<()> {
 
     // Detect node role from environment
     let role = NodeRole::from_env();
+    // The one atomic `promote_handler` writes; the read-model trim reads it
+    // before each tenant, so a follower promoted at runtime trims from the
+    // next tick.
+    let node_role = AtomicNodeRole::new(role);
 
     tracing::info!(
         "🌟 AllSource Core v{} starting...",
@@ -309,26 +313,39 @@ async fn main() -> Result<()> {
         // their own unit test, so an alarm on them read zero however many sweeps
         // had run (gh#321).
         let sweep_metrics = store.metrics();
+        let trim_enabled = std::env::var("ALLSOURCE_READ_MODEL_TRIM")
+            .is_ok_and(|value| matches!(value.as_str(), "1" | "true"));
+        let trim_store = Arc::clone(&store);
+        let trim_role = node_role.clone();
+        let trim_state = Arc::new(parking_lot::Mutex::new(
+            allsource_core::infrastructure::persistence::storage_trim_pass::TrimPassState::default(),
+        ));
         tracing::info!(
             last_compaction = ?manager.last_compaction(),
             first_sweep_in_secs = first_delay.as_secs(),
+            read_model_trim = trim_enabled,
             "Compaction sweep scheduled"
         );
         tokio::spawn(async move {
             tokio::time::sleep(first_delay).await;
             let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 ticker.tick().await;
                 let manager = Arc::clone(&manager);
-                // One sweep at a time. `spawn_blocking` is awaited before the
-                // next tick is read, and `tokio::time::interval` drops missed
-                // ticks rather than queueing them, so a sweep that outlives
-                // its interval cannot overlap the next.
+                let trim_store = Arc::clone(&trim_store);
+                let trim_role = trim_role.clone();
+                let trim_state = Arc::clone(&trim_state);
+                // One sweep, then one trim, at a time: `spawn_blocking` is
+                // awaited before the next tick is read, and `Delay` waits a
+                // full interval after a late tick instead of firing missed
+                // ticks back to back.
                 let result = tokio::task::spawn_blocking(move || {
-                    if !manager.should_compact() {
-                        return None;
+                    let sweep = manager.should_compact().then(|| manager.compact());
+                    if trim_enabled {
+                        run_read_model_trim(&trim_store, &trim_role, &mut trim_state.lock());
                     }
-                    Some(manager.compact())
+                    sweep
                 })
                 .await;
                 match result {
@@ -585,7 +602,7 @@ async fn main() -> Result<()> {
         rate_limiter,
         service_container,
         &gate,
-        role,
+        node_role,
         wal_shipper,
         wal_receiver,
         replication_port,
@@ -614,6 +631,35 @@ async fn main() -> Result<()> {
     }
     tracing::info!("🛑 AllSource Core shutdown complete");
     Ok(())
+}
+
+/// One read-model trim pass, on the compaction tick after the sweep, while the
+/// node is the leader. Errors are logged; the next tick retries.
+fn run_read_model_trim(
+    store: &EventStore,
+    role: &AtomicNodeRole,
+    state: &mut allsource_core::infrastructure::persistence::storage_trim_pass::TrimPassState,
+) {
+    use allsource_core::infrastructure::persistence::{
+        ArchiveReadLimits, storage_trim::TrimLimits, storage_trim_pass::PassOptions,
+    };
+    let is_leader = || role.load() == NodeRole::Leader;
+    let options = PassOptions {
+        deadline: std::time::Instant::now() + ArchiveReadLimits::maintenance_listing().timeout,
+        is_leader: &is_leader,
+        limits: TrimLimits::default(),
+    };
+    match store.trim_read_models(state, &options) {
+        Ok(report) if report.files_rewritten > 0 || !report.refused.is_empty() => tracing::info!(
+            files_rewritten = report.files_rewritten,
+            rows_removed = report.rows_removed,
+            refused = ?report.refused,
+            skipped = ?report.skipped,
+            "Read-model trim pass complete"
+        ),
+        Ok(report) => tracing::debug!(skipped = ?report.skipped, "Read-model trim pass found nothing to trim"),
+        Err(error) => tracing::warn!("Read-model trim pass failed: {error}"),
+    }
 }
 
 /// Every 60 s: apply the cache budget, which otherwise runs only when a tenant

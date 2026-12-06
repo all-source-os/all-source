@@ -212,7 +212,7 @@ fn an_unreadable_file_is_recorded_unindexed() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("broken.parquet");
     std::fs::write(&path, b"not parquet").unwrap();
-    let index = index(&[path.clone()]);
+    let index = index(std::slice::from_ref(&path));
     assert_eq!(index.unindexed.len(), 1);
     assert_eq!(index.unindexed[0].file, path);
     assert_eq!(index.unindexed[0].reason, UnindexedReason::Unreadable);
@@ -274,7 +274,7 @@ fn a_vanished_file_skips_the_tenant() {
     let directory = TempDir::new().unwrap();
     let missing = directory.path().join("gone.parquet");
     let skip = index_tenant(
-        &[missing.clone()],
+        std::slice::from_ref(&missing),
         deadline(),
         &ArchiveReadLimits::maintenance_file(),
         &ArchiveReadLimits::maintenance_batch(),

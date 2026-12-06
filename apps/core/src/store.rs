@@ -4084,6 +4084,10 @@ mod refresh;
 mod resident;
 pub use refresh::RefreshReport;
 
+#[cfg(feature = "server")]
+#[path = "store_read_model_trim.rs"]
+mod read_model_trim;
+
 #[cfg(all(test, feature = "server"))]
 #[path = "store_archive_work_tests.rs"]
 mod archive_work_tests;

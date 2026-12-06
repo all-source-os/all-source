@@ -155,14 +155,14 @@ pub async fn serve_v1(
     rate_limiter: Arc<RateLimiter>,
     service_container: ServiceContainer,
     gate: &super::boot_gate::BootGate,
-    role: NodeRole,
+    role: AtomicNodeRole,
     wal_shipper: Option<Arc<WalShipper>>,
     wal_receiver: Option<Arc<WalReceiver>>,
     replication_port: u16,
     cluster_manager: Option<Arc<ClusterManager>>,
     geo_replication: Option<Arc<GeoReplicationManager>>,
 ) -> anyhow::Result<()> {
-    let app = build_v1_router(
+    let app = build_v1_router_with_role(
         store,
         auth_manager,
         tenant_repo,
@@ -195,6 +195,37 @@ pub async fn build_v1_router(
     cluster_manager: Option<Arc<ClusterManager>>,
     geo_replication: Option<Arc<GeoReplicationManager>>,
 ) -> Router {
+    build_v1_router_with_role(
+        store,
+        auth_manager,
+        tenant_repo,
+        rate_limiter,
+        service_container,
+        AtomicNodeRole::new(role),
+        wal_shipper,
+        wal_receiver,
+        replication_port,
+        cluster_manager,
+        geo_replication,
+    )
+    .await
+}
+
+/// [`build_v1_router`] sharing `role` with its caller, so a background task
+/// sees the role `promote_handler` writes.
+pub async fn build_v1_router_with_role(
+    store: Arc<EventStore>,
+    auth_manager: Arc<AuthManager>,
+    tenant_repo: Arc<dyn TenantRepository>,
+    rate_limiter: Arc<RateLimiter>,
+    service_container: ServiceContainer,
+    role: AtomicNodeRole,
+    wal_shipper: Option<Arc<WalShipper>>,
+    wal_receiver: Option<Arc<WalReceiver>>,
+    replication_port: u16,
+    cluster_manager: Option<Arc<ClusterManager>>,
+    geo_replication: Option<Arc<GeoReplicationManager>>,
+) -> Router {
     let http_metrics = store.metrics();
     let read_cost = super::read_cost::ReadCost::from_env(http_metrics.clone());
     super::read_cost::spawn_sweeper(&read_cost);
@@ -203,7 +234,7 @@ pub async fn build_v1_router(
         auth_manager: auth_manager.clone(),
         tenant_repo,
         service_container,
-        role: AtomicNodeRole::new(role),
+        role,
         wal_shipper: Arc::new(tokio::sync::RwLock::new(wal_shipper)),
         wal_receiver,
         replication_port,

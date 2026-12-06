@@ -28,6 +28,7 @@ pub mod storage;
 pub mod storage_integrity;
 pub mod storage_model_journal;
 pub mod storage_trim;
+pub mod storage_trim_pass;
 pub mod storage_trim_record;
 pub mod system_bootstrap;
 pub mod system_checkpoint;

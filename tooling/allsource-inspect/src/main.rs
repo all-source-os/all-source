@@ -1,3 +1,9 @@
+/// Core's server allocator, so the trim's memory tests measure what production
+/// runs. The shipped tool keeps the system allocator.
+#[cfg(test)]
+#[global_allocator]
+static GLOBAL: cap::Cap<mimalloc::MiMalloc> = cap::Cap::new(mimalloc::MiMalloc, usize::MAX);
+
 mod archive_ratios;
 mod filter;
 mod lifecycle;

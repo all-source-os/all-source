@@ -133,3 +133,201 @@ fn the_rewrite_runs_on_the_scratch_copy_only() {
     assert!(report.rewrite_peak_rss_bytes.is_some());
     assert!(report.feed_scan_ms.is_some(), "{:?}", report.feed_scan_error);
 }
+
+/// Resident bytes now, unlike `ru_maxrss`, which only rises.
+fn current_rss_bytes() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        let mut info = unsafe { std::mem::zeroed::<libc::proc_taskinfo>() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                (&raw mut info).cast(),
+                size,
+            )
+        };
+        if written == size { info.pti_resident_size } else { 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::fs::read_to_string("/proc/self/statm")
+            .ok()
+            .and_then(|statm| statm.split_whitespace().nth(1)?.parse::<u64>().ok())
+            .map_or(0, |pages| pages * 4096)
+    }
+}
+
+/// Live bytes and their high-water mark, from the `cap` wrapper around the
+/// test binary's allocator. RSS above them is freed memory the allocator kept.
+fn phase(name: &str) {
+    eprintln!(
+        "{name:<40} rss peak {:>13} B  rss now {:>13} B  live {:>13} B  live peak {:>13} B",
+        peak_rss_bytes(),
+        current_rss_bytes(),
+        crate::GLOBAL.allocated(),
+        crate::GLOBAL.max_allocated()
+    );
+}
+
+/// Prints peak and current RSS at each phase of a pass over the archive copy.
+/// Diagnostic only: no assertion. Run alone, like the ceiling test.
+#[test]
+#[ignore = "needs ALLSOURCE_TRIM_ARCHIVE_COPY, the archive copy's storage root"]
+fn the_trim_pass_memory_by_phase() {
+    use allsource_core::infrastructure::persistence::{
+        storage_trim::TrimLimits,
+        storage_trim_pass::{PassOptions, TrimPassState, run_pass},
+        storage_trim_record::RECORD_FILE_NAME,
+    };
+    use std::cell::Cell;
+    phase("start");
+    let source = PathBuf::from(
+        std::env::var("ALLSOURCE_TRIM_ARCHIVE_COPY").expect("ALLSOURCE_TRIM_ARCHIVE_COPY"),
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("storage");
+    copy_tree(&source, &root).unwrap();
+    phase("after copy_tree");
+
+    let mut rewrite_order: Vec<PathBuf> = Vec::new();
+    let mut tenants = Vec::new();
+    for tenant in std::fs::read_dir(&root).unwrap() {
+        let tenant = tenant.unwrap().path();
+        if !tenant.is_dir() || tenant.file_name().is_some_and(|name| name == "__system") {
+            continue;
+        }
+        let index = journal::index_tenant(
+            &parquet_files(&tenant).unwrap(),
+            Instant::now() + std::time::Duration::from_secs(240),
+            &ArchiveReadLimits::maintenance_file(),
+            &ArchiveReadLimits::maintenance_batch(),
+        )
+        .unwrap()
+        .unwrap();
+        for verdict in journal::verdicts(&index.entries) {
+            if let Outcome::Trim { candidates, .. } = verdict.outcome {
+                rewrite_order.extend(candidates.into_iter().map(|(file, _)| file.to_path_buf()));
+            }
+        }
+        tenants.push(tenant);
+    }
+    rewrite_order.sort();
+    rewrite_order.dedup();
+    phase("after the test's index_tenant loop");
+
+    let leader = || true;
+    let options = |limits| PassOptions {
+        deadline: Instant::now() + std::time::Duration::from_secs(240),
+        is_leader: &leader,
+        limits,
+    };
+    let index_only = run_pass(
+        &root,
+        &mut TrimPassState::default(),
+        &options(TrimLimits {
+            max_file_bytes: 0,
+            ..TrimLimits::default()
+        }),
+        || (),
+        |_| (),
+    )
+    .unwrap();
+    assert_eq!(index_only.rows_removed, 0, "{index_only:?}");
+    phase("after the pass's index (no rewrite)");
+    for tenant in &tenants {
+        let _ = std::fs::remove_file(tenant.join(RECORD_FILE_NAME));
+    }
+
+    struct AfterRename;
+    impl Drop for AfterRename {
+        fn drop(&mut self) {
+            phase("  after rename");
+        }
+    }
+    let renamed = Cell::new(0usize);
+    let report = run_pass(
+        &root,
+        &mut TrimPassState::default(),
+        &options(TrimLimits::default()),
+        || (),
+        |_| {
+            let position = renamed.get();
+            renamed.set(position + 1);
+            if let Some(file) = rewrite_order.get(position) {
+                let report = describe_file(file, std::fs::metadata(file).map_or(0, |m| m.len()))
+                    .unwrap();
+                eprintln!(
+                    "file {position}: {} on disk {} B, declared decoded {} B",
+                    file.file_name().unwrap().to_string_lossy(),
+                    report.on_disk_bytes,
+                    report.declared_decoded_bytes
+                );
+            }
+            phase("  rewrite done, before rename");
+            AfterRename
+        },
+    )
+    .unwrap();
+    phase("after the pass");
+    eprintln!("{report:?}");
+}
+
+/// US-005's peak RSS on Longhand's archive copy, after the index and after the
+/// rewrites (`docs/reports/data/2026-12-05-read-model-retention-check-trim.json`).
+const INDEX_PEAK_RSS: u64 = 433_405_952;
+const REWRITE_PEAK_RSS: u64 = 699_596_800;
+
+/// Run alone, `--ignored` with an exact filter, so no other test shares the
+/// process maximum. The copy is a production archive and stays out of the repo.
+#[test]
+#[ignore = "needs ALLSOURCE_TRIM_ARCHIVE_COPY, the archive copy's storage root"]
+fn the_trim_pass_stays_within_the_check_trim_peak_rss() {
+    use allsource_core::infrastructure::persistence::{
+        storage_trim::TrimLimits,
+        storage_trim_pass::{PassOptions, TrimPassState, run_pass},
+    };
+    let source = PathBuf::from(
+        std::env::var("ALLSOURCE_TRIM_ARCHIVE_COPY").expect("ALLSOURCE_TRIM_ARCHIVE_COPY"),
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("storage");
+    copy_tree(&source, &root).unwrap();
+    for tenant in std::fs::read_dir(&root).unwrap() {
+        let tenant = tenant.unwrap().path();
+        if !tenant.is_dir() || tenant.file_name().is_some_and(|name| name == "__system") {
+            continue;
+        }
+        journal::index_tenant(
+            &parquet_files(&tenant).unwrap(),
+            Instant::now() + std::time::Duration::from_secs(240),
+            &ArchiveReadLimits::maintenance_file(),
+            &ArchiveReadLimits::maintenance_batch(),
+        )
+        .unwrap()
+        .unwrap();
+    }
+    let after_index = peak_rss_bytes();
+    let leader = || true;
+    let report = run_pass(
+        &root,
+        &mut TrimPassState::default(),
+        &PassOptions {
+            deadline: Instant::now() + std::time::Duration::from_secs(240),
+            is_leader: &leader,
+            limits: TrimLimits::default(),
+        },
+        || (),
+        |_| (),
+    )
+    .unwrap();
+    let after_pass = peak_rss_bytes();
+    eprintln!("index peak {after_index} B, pass peak {after_pass} B, {report:?}");
+    assert!(report.rows_removed > 0, "{report:?}");
+    assert!(report.refused.is_empty(), "{report:?}");
+    assert!(after_index <= INDEX_PEAK_RSS, "index peak {after_index} B");
+    assert!(after_pass <= REWRITE_PEAK_RSS, "pass peak {after_pass} B");
+}

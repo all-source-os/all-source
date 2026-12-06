@@ -27,6 +27,8 @@ tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
+cap = { version = "=0.1.2", features = ["stats"] }
+mimalloc = { version = "=0.1.52", default-features = false }
 tempfile = "3"
 
 [lints.clippy]

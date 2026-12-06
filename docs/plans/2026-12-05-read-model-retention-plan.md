@@ -234,6 +234,37 @@ As the operator, I want the pass to run on the compaction tick on the leader onl
   the leader check made before each tenant and at the next tick (review nit 2)
 - [ ] All tests green: `cargo test -p allsource-core read_model_trim`
 
+Named deviation from the design: the six metric series carry the repo's `allsource_` prefix, as every Core
+series does (`metrics.rs`). Design name → shipped name:
+
+| Design | Shipped |
+|---|---|
+| `read_model_trim_skipped_total{reason}` | `allsource_read_model_trim_skipped_total{reason}` |
+| `read_model_trim_refused_total{reason}` | `allsource_read_model_trim_refused_total{reason}` |
+| `read_model_trim_unindexed_files` | `allsource_read_model_trim_unindexed_files` |
+| `read_model_trim_unreachable_bytes` | `allsource_read_model_trim_unreachable_bytes` |
+| (not named) files rewritten | `allsource_read_model_trim_files_rewritten_total` |
+| (not named) rows removed | `allsource_read_model_trim_rows_removed_total` |
+
+Memory on the archive copy, measured per phase (release build, laptop). US-005's ceilings (433,405,952 B
+after the index, 699,596,800 B after the rewrites) were measured on the macOS system allocator; the server
+binary runs `cap::Cap<mimalloc::MiMalloc>` (`apps/core/src/main.rs:10-11`), which the `allsource-inspect`
+test binary now uses too.
+
+| Allocator | After the index | After the pass | Live heap peak |
+|---|---|---|---|
+| macOS libmalloc | 769 MB resident | 1,300 MB peak resident | ≤ 8 MB live after each phase |
+| mimalloc (as the server) | 208.9 MB peak resident | 222.9 MB peak resident | 116 MB, inside the index |
+
+On libmalloc live bytes stay under 8 MB while resident memory climbs: freed memory the allocator keeps, not a
+holder in the pass. The ceiling test passes on mimalloc with the ceilings unchanged. The index's 116 MB live
+peak is above the design's tens-of-MB estimate; what it holds is not yet measured. Not measured on Linux.
+
+Acceptance 4 is checked against the shipped names: `allsource_read_model_trim_refused_total` stays at zero for
+Longhand's models other than any `--check-trim` listed as `version_mismatch` or `duplicate_version`. The design
+file is not edited, since an edit sends the flow back to Spec. The Review report lists this deviation for the
+owner; rejecting it is a rename.
+
 #### US-013: Trim the archive copy [Measurement]
 As the owner, I want the pass run on a scratch copy of Longhand's archive so that Acceptance 3 is read from
 data.

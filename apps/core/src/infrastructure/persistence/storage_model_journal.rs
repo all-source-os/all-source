@@ -204,11 +204,10 @@ fn entity_outcome(entries: &[&IndexEntry]) -> Outcome {
     if versions.windows(2).any(|pair| pair[0] == pair[1]) {
         return Outcome::Refused(Refusal::DuplicateVersion);
     }
-    let mut counter = match reset.head {
-        Some(head) => head.expected_revision,
-        None => return Outcome::Refused(Refusal::Undecodable),
+    let Some(seed) = reset.head.map(|head| head.expected_revision) else {
+        return Outcome::Refused(Refusal::Undecodable);
     };
-    for entry in from_reset.values() {
+    for (counter, entry) in (seed..).zip(from_reset.values()) {
         let Some(head) = entry.head else {
             return Outcome::Refused(Refusal::Undecodable);
         };
@@ -218,7 +217,6 @@ fn entity_outcome(entries: &[&IndexEntry]) -> Outcome {
         if entry.version != counter + 1 {
             return Outcome::Refused(Refusal::VersionMismatch);
         }
-        counter += 1;
     }
 
     if candidates.is_empty() {
@@ -382,13 +380,12 @@ fn index_file(
             }
             let id = Uuid::parse_str(ids.value(row)).map_err(|_| UNREADABLE)?;
             let entity_id = entity_ids.value(row);
-            let entity = match entities.get(entity_id) {
-                Some(entity) => Arc::clone(entity),
-                None => {
-                    let entity: Arc<str> = Arc::from(entity_id);
-                    entities.insert(entity_id.to_owned(), Arc::clone(&entity));
-                    entity
-                }
+            let entity = if let Some(entity) = entities.get(entity_id) {
+                Arc::clone(entity)
+            } else {
+                let entity: Arc<str> = Arc::from(entity_id);
+                entities.insert(entity_id.to_owned(), Arc::clone(&entity));
+                entity
             };
             let payload = (!payloads.is_null(row)).then(|| payloads.value(row));
             entries.push(IndexEntry {

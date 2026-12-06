@@ -203,7 +203,10 @@ fn in_pending_repack(directory: &Path, name: &str) -> Result<bool> {
         let Some(receipt_name) = receipt_path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !(receipt_name.contains(".parquet.repair.") && receipt_name.ends_with(".json")) {
+        let json = Path::new(receipt_name)
+            .extension()
+            .is_some_and(|extension| extension == "json");
+        if !(receipt_name.contains(".parquet.repair.") && json) {
             continue;
         }
         let receipt: Receipt = serde_json::from_slice(&fs::read(&receipt_path).map_err(io_error)?)?;
