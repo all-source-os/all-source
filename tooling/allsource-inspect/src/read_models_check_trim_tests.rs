@@ -276,10 +276,10 @@ fn the_trim_pass_memory_by_phase() {
     eprintln!("{report:?}");
 }
 
-/// US-005's peak RSS on Longhand's archive copy, after the index and after the
-/// rewrites (`docs/reports/data/2026-12-05-read-model-retention-check-trim.json`).
-const INDEX_PEAK_RSS: u64 = 433_405_952;
-const REWRITE_PEAK_RSS: u64 = 699_596_800;
+/// Peak RSS of this test's run on Longhand's archive copy under mimalloc, after
+/// the index and after the pass, plus 25%; the plan's US-012 entry names the run.
+const INDEX_PEAK_RSS: u64 = 261_140_480;
+const REWRITE_PEAK_RSS: u64 = 278_609_920;
 
 /// Run alone, `--ignored` with an exact filter, so no other test shares the
 /// process maximum. The copy is a production archive and stays out of the repo.

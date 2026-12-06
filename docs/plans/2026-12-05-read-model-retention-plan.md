@@ -257,7 +257,19 @@ test binary now uses too.
 | mimalloc (as the server) | 208.9 MB peak resident | 222.9 MB peak resident | 116 MB, inside the index |
 
 On libmalloc live bytes stay under 8 MB while resident memory climbs: freed memory the allocator keeps, not a
-holder in the pass. The ceiling test passes on mimalloc with the ceilings unchanged. The index's 116 MB live
+holder in the pass. The ceiling test passes on mimalloc with the ceilings unchanged.
+
+Owner decision, 2026-12-06: the ceilings are the mimalloc run plus 25%, index 261,140,480 B
+(208,912,384 × 1.25) and whole pass 278,609,920 B (222,887,936 × 1.25). They come from the
+`the_trim_pass_stays_within_the_check_trim_peak_rss` run on 2026-12-06 with the test binary on
+`cap::Cap<mimalloc::MiMalloc>`, release build, laptop
+([log](../reports/data/2026-12-06-read-model-trim-rss-ceiling.txt)). The earlier 433 MB and 700 MB figures
+were US-005's, measured on the macOS system allocator. The per-phase figures above come from
+`the_trim_pass_memory_by_phase` on each allocator
+([mimalloc](../reports/data/2026-12-06-read-model-trim-rss-phases-mimalloc.txt),
+[libmalloc](../reports/data/2026-12-06-read-model-trim-rss-phases-libmalloc.txt)); in those two logs the
+archive file names are withheld, since they carry a tenant's organisation, and each file keeps its position
+and sizes. Home-directory paths are shortened to `~` in all three. The index's 116 MB live
 peak is above the design's tens-of-MB estimate; what it holds is not yet measured. Not measured on Linux.
 
 Acceptance 4 is checked against the shipped names: `allsource_read_model_trim_refused_total` stays at zero for
