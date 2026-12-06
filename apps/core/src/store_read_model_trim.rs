@@ -6,6 +6,10 @@ use crate::{
     },
 };
 
+#[cfg(test)]
+#[path = "store_read_model_trim_tests.rs"]
+mod tests;
+
 impl EventStore {
     /// One read-model trim pass over this store's archive. Only the server
     /// binary starts it, on the leader, after the compaction sweep. With a cold
