@@ -293,6 +293,11 @@ impl ReadModel {
         Ok(())
     }
 
+    /// The revision at which each row was last written.
+    pub fn versions(&self) -> &BTreeMap<String, u64> {
+        &self.versions
+    }
+
     /// Every field a fold produces, so a field added to `ReadModel` fails to
     /// compile here until it is either compared or named as excluded.
     pub fn same_fold_state(&self, other: &ReadModel) -> bool {
@@ -387,6 +392,13 @@ impl EventStore {
         // Id breaks version ties so the replay order is reproducible.
         commits.sort_by_key(|event| (event.version(), event.id));
         Ok(commits)
+    }
+
+    /// The model stored under `entity`, restored from the archive and the
+    /// resident set by the same path a cache miss takes, without caching it.
+    /// For operators and tools that hold entity ids rather than model names.
+    pub fn restore_read_model_entity(&self, tenant: &str, entity: &str) -> Result<ReadModel> {
+        self.restore_read_model(tenant, entity)
     }
 
     fn restore_read_model(&self, tenant: &str, entity: &str) -> Result<ReadModel> {

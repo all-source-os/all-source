@@ -342,7 +342,7 @@ fn unique_by_id<'a>(entries: &[&'a IndexEntry]) -> Vec<&'a IndexEntry> {
 
 /// Every commit payload of `entity`, keyed by `(version, id)` so iteration is
 /// journal order and duplicate copies collapse.
-fn entity_payloads(
+pub(crate) fn entity_payloads(
     entries: &[&IndexEntry],
     entity: &str,
 ) -> anyhow::Result<BTreeMap<(u64, Uuid), Value>> {
@@ -511,7 +511,7 @@ fn rewrite_without(path: &Path, ids: &HashSet<Uuid>) -> anyhow::Result<u64> {
     Ok(kept)
 }
 
-fn parquet_files(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
+pub(crate) fn parquet_files(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(directory) = stack.pop() {
@@ -530,7 +530,7 @@ fn parquet_files(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let path = entry?.path();
@@ -544,7 +544,7 @@ fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn elapsed_ms(started: Instant) -> u64 {
+pub(crate) fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 

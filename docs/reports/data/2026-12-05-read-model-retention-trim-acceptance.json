@@ -1,0 +1,93 @@
+{
+  "story": "US-013: trim the archive copy",
+  "measured": "2026-12-06, release build, laptop, Longhand's tenant archive copied read-only from production (tenant directory `default`); the pass ran on a scratch copy, never on the copy itself",
+  "commands": [
+    "allsource-inspect --data-dir <clone of the archive copy> read-models",
+    "allsource-inspect read-models --trim-acceptance --storage <archive copy>/storage --tenant default --scratch <empty>/storage",
+    "allsource-inspect --data-dir <empty, now holding the trimmed copy> read-models"
+  ],
+  "restore": {
+    "path": "EventStore::restore_read_model_entity, which calls the private restore_read_model a cache miss uses, on a fresh read-only EventStore over the copy before and after the pass",
+    "strict_archive_limits": "production's: 805,306,368 decoded bytes, 60 s (apps/core/fly.toml). Each model is also restored on a second store with the library's default limits (134,217,728 decoded bytes, 4 s; ArchiveReadLimits::default)",
+    "default_limits_effect": "Before the trim, read-model:8ab9f528 and read-model:a1745f5e restore only under production's raised budget; under the defaults both fail with \"Strict archive read budget exceeded: uncompressed bytes\". After the trim all three restore under the defaults.",
+    "digest": "SHA-256 of the restored rows and the revision each row was last written at",
+    "models": [
+      {
+        "entity": "read-model:3ee2d90293bbf867de0bb78c847296766b16bcc5e6c8cf23cd863290c9b26370",
+        "revision_before": 604,
+        "revision_after": 604,
+        "digest_before": "af7d36282d51bb311ed4faf0fd9fb052c64e0bae7805ece430825b6ff89fc70e",
+        "digest_after": "af7d36282d51bb311ed4faf0fd9fb052c64e0bae7805ece430825b6ff89fc70e",
+        "same_fold_state": true,
+        "default_limits_error_before": null,
+        "default_limits_error_after": null
+      },
+      {
+        "entity": "read-model:8ab9f528ece092a7131b1da8cf9ad64ff94a59d5680cb794e6d1745fdb0fa4e8",
+        "revision_before": 21915,
+        "revision_after": 21915,
+        "digest_before": "716353667d5fc812aeecad64f0020d5976f698928b83fb9ebf20c6083cf7753f",
+        "digest_after": "716353667d5fc812aeecad64f0020d5976f698928b83fb9ebf20c6083cf7753f",
+        "same_fold_state": true,
+        "default_limits_error_before": "Strict archive read budget exceeded: uncompressed bytes",
+        "default_limits_error_after": null
+      },
+      {
+        "entity": "read-model:a1745f5ea4f40b98115e1d7e819c70c21367ecf45d4b0117d471c476b07b6499",
+        "revision_before": 6317,
+        "revision_after": 6317,
+        "digest_before": "64da72c4e7a7e9bbf992ed4b8c5777252148e37a4f3b908c8cb49b25c7e38887",
+        "digest_after": "64da72c4e7a7e9bbf992ed4b8c5777252148e37a4f3b908c8cb49b25c7e38887",
+        "same_fold_state": true,
+        "default_limits_error_before": "Strict archive read budget exceeded: uncompressed bytes",
+        "default_limits_error_after": null
+      }
+    ]
+  },
+  "pass": {
+    "files_rewritten": 8,
+    "rows_removed": 19860,
+    "refused": {},
+    "skipped": {},
+    "unindexed_files": 0,
+    "unreachable_bytes": 0,
+    "wall_ms": 6697
+  },
+  "read_models_command": {
+    "before": {
+      "commits": 28836,
+      "resets": 13,
+      "journal_bytes": 440884867,
+      "bytes_before_last_reset": 329801446,
+      "state_bytes": 50037275,
+      "undecodable_commits": 0
+    },
+    "after": {
+      "commits": 8977,
+      "resets": 3,
+      "journal_bytes": 111083421,
+      "bytes_before_last_reset": 0,
+      "state_bytes": 50037275,
+      "undecodable_commits": 0
+    },
+    "expected_bytes_before_last_reset_after": 0,
+    "expected_from": "US-005: no unindexed file and no candidate in an unreachable file (2026-12-05-read-model-retention-check-trim.json)"
+  },
+  "commit_tree_bytes": {
+    "how": "parsed-tree bytes of every archived read-model commit payload, one copy per id, computed from the archive rows a hydration of the tenant decodes; not measured inside a hydrated process",
+    "before": 1296011420,
+    "after": 327098202,
+    "dropped": 968913218,
+    "reachable_candidate_tree_bytes": 968913218,
+    "dropped_share_of_reachable": 1.0
+  },
+  "criteria": {
+    "restored_hash_and_revision_equal": true,
+    "bytes_before_last_reset_equals_unreachable_plus_unindexed": true,
+    "tree_bytes_dropped_at_least_90_percent_of_reachable": true
+  },
+  "limits": [
+    "Measured on one tenant's archive copy, on macOS; not on Linux or against a live Core.",
+    "The tree-byte figures come from the archive, not from a hydrated store's resident ledger."
+  ]
+}

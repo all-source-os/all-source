@@ -9,6 +9,7 @@ mod filter;
 mod lifecycle;
 mod read_models;
 mod read_models_check_trim;
+mod read_models_trim_acceptance;
 mod stores;
 mod text_storage;
 
@@ -167,6 +168,11 @@ enum Command {
         #[arg(long, requires_all = ["storage", "tenant"])]
         check_trim: bool,
 
+        /// Run the trim pass on a copy of one tenant's archive in --scratch and
+        /// compare each model's restore before and after (never writes --storage)
+        #[arg(long, requires_all = ["storage", "tenant", "scratch"], conflicts_with = "check_trim")]
+        trim_acceptance: bool,
+
         /// Archive root for --check-trim, laid out `<tenant>/<yyyy-mm>/*.parquet`
         #[arg(long)]
         storage: Option<PathBuf>,
@@ -215,7 +221,23 @@ async fn main() -> anyhow::Result<()> {
         };
         return cmd_archive_ratios(storage, &options, &cli.format);
     }
-    if let Command::ReadModels { check_trim: true, storage: Some(storage), tenant: Some(tenant), scratch } =
+    if let Command::ReadModels {
+        trim_acceptance: true,
+        storage: Some(storage),
+        tenant: Some(tenant),
+        scratch: Some(scratch),
+        ..
+    } = &cli.command
+    {
+        let report = read_models_trim_acceptance::trim_acceptance(&read_models_trim_acceptance::Options {
+            storage,
+            tenant,
+            scratch,
+        })?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    if let Command::ReadModels { check_trim: true, storage: Some(storage), tenant: Some(tenant), scratch, .. } =
         &cli.command
     {
         let report = read_models_check_trim::check_trim(&read_models_check_trim::Options {
