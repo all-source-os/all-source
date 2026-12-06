@@ -759,3 +759,187 @@ fn candidates_a_compaction_merges_into_a_new_file_are_trimmed_by_the_next_pass()
     assert_eq!(archived_versions(dir.path(), "alice", &entity), vec![7, 8, 9]);
     assert_eq!(restored(dir.path()), before);
 }
+
+static FREE_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn free_bytes(_: &Path) -> std::io::Result<u64> {
+    Ok(FREE_BYTES.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+#[test]
+fn free_disk_recovering_on_an_unchanged_tenant_lets_the_next_pass_rewrite() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    journal(&store, "alice", "board", 0, 4, &[2]);
+    store.flush_storage().unwrap();
+    let leader = || true;
+    let limits = || TrimLimits {
+        free_space: free_bytes,
+        ..TrimLimits::default()
+    };
+    let mut state = TrimPassState::default();
+    FREE_BYTES.store(0, std::sync::atomic::Ordering::SeqCst);
+    let full = store
+        .trim_read_models(
+            &mut state,
+            &PassOptions {
+                deadline: Instant::now() + Duration::from_secs(60),
+                is_leader: &leader,
+                limits: limits(),
+            },
+        )
+        .unwrap();
+    assert_eq!(full.skipped, BTreeMap::from([("disk", 1)]), "{full:?}");
+    assert_eq!(full.rows_removed, 0);
+
+    FREE_BYTES.store(u64::MAX, std::sync::atomic::Ordering::SeqCst);
+    let recovered = store
+        .trim_read_models(
+            &mut state,
+            &PassOptions {
+                deadline: Instant::now() + Duration::from_secs(60),
+                is_leader: &leader,
+                limits: limits(),
+            },
+        )
+        .unwrap();
+    assert_eq!(recovered.rows_removed, 2, "{recovered:?}");
+}
+
+#[test]
+fn an_unindexed_file_holding_a_commit_above_the_reset_refuses_broken_continuity() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let mut files = Vec::new();
+    for (from, to) in [(0, 2), (2, 4), (4, 6), (6, 7)] {
+        journal(&store, "alice", "board", from, to, &[2]);
+        store.flush_storage().unwrap();
+        let now = parquet_files(&dir.path().join("alice"));
+        files.push(now.into_iter().find(|file| !files.contains(file)).unwrap());
+    }
+    let below_reset = fs::read(&files[0]).unwrap();
+    fs::write(&files[2], b"not parquet").unwrap();
+
+    let report = pass(&store, &mut TrimPassState::default());
+    assert_eq!(
+        report.refused,
+        BTreeMap::from([("broken_continuity", 1)]),
+        "{report:?}"
+    );
+    assert_eq!(report.unindexed_files, 1, "{report:?}");
+    assert_eq!(report.rows_removed, 0);
+    assert_eq!(fs::read(&files[0]).unwrap(), below_reset);
+}
+
+#[test]
+fn a_follower_caught_up_by_snapshot_from_a_trimmed_leader_restores_and_commits() {
+    use allsource_core::infrastructure::persistence::ParquetStorage;
+    let _serial = serial();
+    let leader = tempfile::tempdir().unwrap();
+    let before;
+    {
+        let store = open(leader.path());
+        journal(&store, "alice", "board", 0, 2, &[]);
+        store.flush_storage().unwrap();
+        journal(&store, "alice", "board", 2, 4, &[2]);
+        store.flush_storage().unwrap();
+        before = restored(leader.path());
+        assert_eq!(pass(&store, &mut TrimPassState::default()).rows_removed, 2);
+    }
+    let zero_row = parquet_files(&leader.path().join("alice")).into_iter().any(|file| {
+        ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&file).unwrap())
+            .unwrap()
+            .metadata()
+            .file_metadata()
+            .num_rows()
+            == 0
+    });
+    assert!(zero_row, "the trim left a zero-row file");
+
+    let snapshot = tempfile::tempdir().unwrap();
+    for file in parquet_files(leader.path()) {
+        let target = snapshot.path().join(file.strip_prefix(leader.path()).unwrap());
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(&file, &target).unwrap();
+    }
+    let events = ParquetStorage::new(snapshot.path())
+        .unwrap()
+        .load_all_events()
+        .unwrap();
+    let follower_dir = tempfile::tempdir().unwrap();
+    let follower = open(follower_dir.path());
+    for event in &events {
+        follower.ingest_replicated(event).unwrap();
+    }
+    follower.flush_storage().unwrap();
+    assert_eq!(restored(follower_dir.path()), before);
+
+    let first = pass(&follower, &mut TrimPassState::default());
+    assert!(first.refused.is_empty(), "{first:?}");
+    assert!(
+        matches!(first.tenants[0].1, TenantResult::Indexed { .. }),
+        "the promoted follower's first pass indexes in full: {first:?}"
+    );
+    drop(follower);
+    let follower = open(follower_dir.path());
+    assert_eq!(commit_after_restart(&follower, "alice", "board", 4), 5);
+}
+
+#[test]
+fn offline_erasure_of_a_trimmed_tenant_and_a_recreated_model_index_afresh() {
+    use allsource_core::infrastructure::persistence::{
+        CompactionConfig, WALConfig,
+        erasure_maintenance::{ErasureManifest, LocalCopy, apply, preview},
+    };
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let storage = dir.path().join("storage");
+    let wal = dir.path().join("wal");
+    let open_with_wal = || {
+        EventStore::with_config(EventStoreConfig::production(
+            &storage,
+            &wal,
+            WALConfig::default(),
+            CompactionConfig::default(),
+        ))
+    };
+    let entity = model_entity("alice", "board");
+    {
+        let store = open_with_wal();
+        journal(&store, "alice", "board", 0, 4, &[2]);
+        store.flush_storage().unwrap();
+        assert_eq!(pass(&store, &mut TrimPassState::default()).rows_removed, 2);
+        store.checkpoint().unwrap();
+    }
+    let record = storage.join("alice").join(RECORD_FILE_NAME);
+    assert!(record.exists());
+
+    let manifest = ErasureManifest {
+        version: 1,
+        tenant_id: "alice".into(),
+        entity_ids: vec![entity.clone()],
+        redactions: vec![],
+        copies: vec![LocalCopy {
+            wal_dir: wal.canonicalize().unwrap(),
+            storage_dir: storage.canonicalize().unwrap(),
+            backup_dir: None,
+        }],
+        external_copies: vec![],
+    };
+    let deadline = || Instant::now() + Duration::from_secs(240);
+    let previewed = preview(&manifest, deadline()).unwrap();
+    assert!(previewed.matches > 0, "{previewed:?}");
+    apply(&manifest, &previewed.inventory_sha256, true, deadline()).unwrap();
+    assert!(!record.exists(), "offline erasure removes the derived trim record");
+    assert!(archived_versions(&storage, "alice", &entity).is_empty());
+
+    let store = open_with_wal();
+    journal(&store, "alice", "board", 0, 7, &[5]);
+    store.flush_storage().unwrap();
+    let report = pass(&store, &mut TrimPassState::default());
+    assert!(report.refused.is_empty(), "{report:?}");
+    assert_eq!(report.rows_removed, 5, "{report:?}");
+    assert_eq!(archived_versions(&storage, "alice", &entity), vec![6, 7]);
+}
