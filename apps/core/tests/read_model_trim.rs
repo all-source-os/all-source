@@ -675,3 +675,87 @@ async fn a_follower_promoted_through_the_api_trims_from_the_next_tick() {
     assert_eq!(as_leader.rows_removed, 2, "{as_leader:?}");
     assert_eq!(archived_versions(dir.path(), "alice", &entity), vec![3, 4]);
 }
+
+/// The model as Core restores it from the archive alone, on a fresh
+/// read-only store.
+fn restored(storage: &Path) -> (u64, BTreeMap<String, Value>) {
+    let mut config = EventStoreConfig::with_persistence(storage);
+    config.read_only = true;
+    let model = EventStore::with_config(config)
+        .restore_read_model_entity("alice", &model_entity("alice", "board"))
+        .unwrap();
+    (model.revision, model.rows)
+}
+
+#[test]
+fn trimmed_commits_reflushed_from_the_wal_on_boot_are_trimmed_by_the_next_pass() {
+    use allsource_core::infrastructure::persistence::{CompactionConfig, WALConfig};
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let storage = dir.path().join("storage");
+    let open_with_wal = || {
+        EventStore::with_config(EventStoreConfig::production(
+            &storage,
+            dir.path().join("wal"),
+            WALConfig::default(),
+            CompactionConfig::default(),
+        ))
+    };
+    let entity = model_entity("alice", "board");
+    let before;
+    {
+        let store = open_with_wal();
+        journal(&store, "alice", "board", 0, 4, &[2]);
+        store.flush_storage().unwrap();
+        before = restored(&storage);
+        assert_eq!(pass(&store, &mut TrimPassState::default()).rows_removed, 2);
+        assert_eq!(archived_versions(&storage, "alice", &entity), vec![3, 4]);
+    }
+    let store = open_with_wal();
+    store.flush_storage().unwrap();
+    let reflushed = archived_versions(&storage, "alice", &entity);
+    assert!(
+        reflushed.contains(&1) && reflushed.contains(&2),
+        "the WAL replay re-flushes the trimmed commits: {reflushed:?}"
+    );
+    assert_eq!(restored(&storage), before);
+
+    let next = pass(&store, &mut TrimPassState::default());
+    assert!(next.refused.is_empty(), "{next:?}");
+    let after = archived_versions(&storage, "alice", &entity);
+    assert!(after.iter().all(|version| *version >= 3), "{after:?}");
+    assert!(after.contains(&3) && after.contains(&4), "{after:?}");
+    assert_eq!(restored(&storage), before);
+}
+
+#[test]
+fn candidates_a_compaction_merges_into_a_new_file_are_trimmed_by_the_next_pass() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let entity = model_entity("alice", "board");
+    let mut state = TrimPassState::default();
+    journal(&store, "alice", "board", 0, 3, &[1]);
+    store.flush_storage().unwrap();
+    assert_eq!(pass(&store, &mut state).rows_removed, 1);
+    assert_eq!(archived_versions(dir.path(), "alice", &entity), vec![2, 3]);
+
+    for (from, to) in [(3, 5), (5, 7), (7, 9)] {
+        append(&store, "alice", &format!("item-{from}"));
+        journal(&store, "alice", "board", from, to, &[6]);
+        store.flush_storage().unwrap();
+    }
+    let before = restored(dir.path());
+    let merged = store
+        .compaction_manager()
+        .expect("persistent stores compact")
+        .compact()
+        .unwrap();
+    assert!(merged.files_compacted >= 3, "{merged:?}");
+
+    let next = pass(&store, &mut state);
+    assert_eq!(next.rows_removed, 5, "{next:?}");
+    assert!(next.refused.is_empty(), "{next:?}");
+    assert_eq!(archived_versions(dir.path(), "alice", &entity), vec![7, 8, 9]);
+    assert_eq!(restored(dir.path()), before);
+}
