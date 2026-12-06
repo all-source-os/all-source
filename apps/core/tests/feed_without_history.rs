@@ -68,6 +68,7 @@ fn head_pages_and_commits_serve_a_tenant_over_the_strict_budget() {
                 checkpoint: head,
                 ready: true,
                 reset: false,
+                prune: false,
                 changes: BTreeMap::from([("q/one".into(), Some(json!(1)))]),
             },
         )

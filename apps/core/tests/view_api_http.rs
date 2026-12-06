@@ -516,3 +516,173 @@ async fn only_the_admin_principal_acts_for_a_tenant_or_writes_reserved_models() 
     .await
     .expect("act-as proof exceeded 60s");
 }
+
+fn status_definition(status: Value) -> Value {
+    json!({
+        "source": { "prefixes": ["queue.triage.item."] },
+        "key": "{entity_id}",
+        "ops": [ { "on": "queue.triage.item.", "status": status } ]
+    })
+}
+
+#[test]
+fn the_status_op_accepts_initial_and_on_reject_within_bounds() {
+    for status in [
+        json!({"field": "status", "from": "suffix", "initial": ["enqueued"], "on_reject": "skip_event"}),
+        json!({"field": "status", "from": "suffix", "on_reject": "apply_rest"}),
+        json!({"field": "status", "from": "suffix", "initial": []}),
+        json!({
+            "field": "status",
+            "from": "suffix",
+            "transitions": { "enqueued": ["claimed"] },
+            "initial": (0..32).map(|i| format!("{i:0>128}")).collect::<Vec<_>>(),
+        }),
+    ] {
+        assert_eq!(
+            view::validate_view_definition(&status_definition(status.clone())),
+            Ok(()),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn the_status_op_refuses_initial_and_on_reject_out_of_bounds() {
+    let too_many: Vec<String> = (0..33).map(|i| i.to_string()).collect();
+    for (status, detail) in [
+        (
+            json!({"field": "status", "from": "suffix", "initial": too_many}),
+            "ops[0]: status.initial must list at most 32 states of 128 bytes",
+        ),
+        (
+            json!({"field": "status", "from": "suffix", "initial": ["x".repeat(129)]}),
+            "ops[0]: status.initial must list at most 32 states of 128 bytes",
+        ),
+        (
+            json!({"field": "status", "from": "suffix", "initial": "enqueued"}),
+            "ops[0]: status.initial must list at most 32 states of 128 bytes",
+        ),
+        (
+            json!({"field": "status", "from": "suffix", "initial": [1]}),
+            "ops[0]: status.initial must list at most 32 states of 128 bytes",
+        ),
+        (
+            json!({"field": "status", "from": "suffix", "on_reject": "other"}),
+            "ops[0]: status.on_reject must be \"apply_rest\" or \"skip_event\"",
+        ),
+        (
+            json!({"field": "status", "from": "suffix", "on_reject": true}),
+            "ops[0]: status.on_reject must be \"apply_rest\" or \"skip_event\"",
+        ),
+        (
+            json!({"field": "status", "from": "suffix", "on_rejected": "skip_event"}),
+            "ops[0]: status has unknown field 'on_rejected'",
+        ),
+    ] {
+        assert_eq!(
+            view::validate_view_definition(&status_definition(status.clone())),
+            Err(detail.to_owned()),
+            "{status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_on_reject_is_an_invalid_view() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let store = seeded_store();
+        let tenant = serve(&store, principal("alice", Role::Developer)).await;
+        let http = client();
+        let definition =
+            status_definition(json!({"field": "status", "from": "suffix", "on_reject": "other"}));
+        let (status, body) = send(
+            http.put(format!("{tenant}/api/v1/views/q_check"))
+                .json(&definition),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"], "invalid_view");
+    })
+    .await
+    .expect("validator proof exceeded 60s");
+}
+
+#[tokio::test]
+async fn a_prune_commit_drops_deleted_row_versions_and_resets_older_cursors() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let store = seeded_store();
+        let tenant = serve(&store, principal("alice", Role::Developer)).await;
+        let admin = serve(&store, principal("system", Role::Admin)).await;
+        let http = client();
+        send(
+            http.put(format!("{tenant}/api/v1/views/ops_status"))
+                .json(&definition()),
+        )
+        .await;
+        admin_commit(
+            &http,
+            &admin,
+            "alice",
+            "view_ops_status",
+            0,
+            false,
+            json!({"a": {"ok": 1}, "b": {"ok": 2}}),
+        )
+        .await;
+        admin_commit(
+            &http,
+            &admin,
+            "alice",
+            "view_ops_status",
+            1,
+            false,
+            json!({"a": null}),
+        )
+        .await;
+
+        let (_, feed) =
+            send(http.get(format!("{admin}/api/v1/event-feed?tenant_id=alice&limit=0"))).await;
+        let url = format!("{admin}/api/v1/read-models/view_ops_status?tenant_id=alice");
+        let prune = |expected_revision: u64, changes: Value, reset: bool| {
+            json!({
+                "expected_revision": expected_revision,
+                "checkpoint": feed["head"],
+                "ready": true,
+                "reset": reset,
+                "prune": true,
+                "changes": changes,
+            })
+        };
+
+        let (status, body) = send(http.put(&url).json(&prune(2, json!({"b": null}), false))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, body) = send(http.put(&url).json(&prune(2, json!({}), true))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, body) = send(http.put(&url).json(&prune(1, json!({}), false))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"], "version_conflict");
+
+        let (status, body) = send(http.put(&url).json(&prune(2, json!({}), false))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"revision": 3, "keys": 1, "rows": 1}));
+
+        let (status, page) = send(http.get(&url)).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["rows"], json!({"b": {"ok": 2}}));
+        assert_eq!(
+            (page["keys"].clone(), page["row_count"].clone()),
+            (json!(1), json!(1))
+        );
+
+        let (status, reset) =
+            send(http.get(format!("{tenant}/api/v1/views/ops_status/changes?after=2"))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(reset, json!({"error": "view_reset", "generation": 1}));
+        let (status, current) =
+            send(http.get(format!("{tenant}/api/v1/views/ops_status/changes?after=3"))).await;
+        assert_eq!(status, StatusCode::OK, "{current}");
+        assert_eq!(current["changes"], json!([]));
+    })
+    .await
+    .expect("prune proof exceeded 60s");
+}

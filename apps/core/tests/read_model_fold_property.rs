@@ -36,6 +36,7 @@ fn payloads(steps: &[Step]) -> Vec<Value> {
                 checkpoint: FeedCursor::default(),
                 ready: revision % 2 == 0,
                 reset: step.reset,
+                prune: false,
                 changes: step.changes.clone(),
             })
             .unwrap()

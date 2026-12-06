@@ -46,7 +46,7 @@ which holds only request/response files.
 
 ## File format
 
-One file per call. Every file has exactly this shape:
+One file per call. A single-request file has exactly this shape:
 
 ```json
 {
@@ -79,6 +79,77 @@ One file per call. Every file has exactly this shape:
   `"sha256:<32 hex>"` form. They are not the hash of the fixture body; an SDK
   never recomputes a tag, it only stores and resends it.
 
+### Optional fields for calls with state
+
+The `queue_*` files use the fields below. All are optional, so a file without
+them is read exactly as above.
+
+- **`now`** (RFC 3339 UTC, milliseconds), top level: the runner sets it as the
+  SDK's clock seam before the call. A file whose requests depend on time
+  carries it.
+- **`now`** on an exchange: the clock moves to it for that exchange. When the
+  exchange's request is sent by a call the driver makes (`queue_extend`), the
+  driver sets the clock before making that call; in every case the runner has
+  set it before serving the exchange's response. This lets time pass between
+  two calls (`queue_extend`, `queue_progress_coalesced`).
+- **The sleep seam records, it never sleeps.** A sleep the SDK asks for is
+  recorded, moves the clock forward by its duration, and returns at once. The
+  description names every sleep a file expects (`queue_wait_unavailable`: one
+  recorded sleep of 2 s), and the suite asserts them.
+- **`ids`** (array of 26-character ULIDs): fed in order to the SDK's item-id
+  seam. A file whose call creates an item carries it.
+- **`exchanges`**: an ordered array of `{request, response}` pairs (each may
+  carry `now`), served in order. A file has either top-level
+  `request`/`response` or `exchanges`, never both. The runner checks request
+  `i` against exchange `i` with the five rules above and fails on any request
+  past the last one. A file whose call needs earlier state (a claimed job, a
+  known revision, a page already read) holds the whole sequence from a fresh
+  object onwards; there is no test-only constructor for that state.
+- **`"response": null` on an exchange**: the request gets no answer. The stub
+  transport fails it as a connection error (`queue_enqueue_ambiguous_claimed`).
+- **`"request": null, "response": null`** at top level: a call the SDK must
+  refuse before sending anything. The description names the typed error; the
+  runner asserts the stub transport recorded zero requests.
+- **`body_bytes`** (string, on a request): the exact request body. Encode the
+  string as UTF-8 and compare byte for byte, instead of rule 4's JSON equality,
+  which still applies everywhere else. `body` carries the same value as JSON
+  for reading. It pins key order and escaping too
+  (`queue_payload_boundary`).
+
+`request.query` values in every file are decoded: `"prefix": "urgent:"`, not
+`urgent%3A`. Runners compare decoded values.
+
+**Ending a call.** A single-request file ends when the call returns or raises.
+In an `exchanges` file, once the last exchange's response is served, the runner
+cancels the call (abort signal, context, or dropping the stream) before the SDK
+can send again; any further request fails the test. Handlers in fixtures return
+at once.
+
+## Queue fixtures
+
+Every `queue_*` file drives queue `triage` with lanes `["urgent", "default"]`
+and default options unless its description says otherwise: lease 5 minutes,
+`maxAge` 14 days, `maxAttempts` 5, `retryBackoff` 30 s, `clockSkew` 5 s,
+`pageLimit` 20, `maxPagesPerScan` 5. Workers are `"worker-1"`. The runner sets
+the queue's five test seams: clock from `now`, sleep recorded, ids from `ids`,
+start offset `0`, random `0` (so backoff has no jitter).
+
+- Every request carries `"X-Allsource-Caller": "queue.triage"`. Reads that
+  resolve an ambiguous append, and the recovery read of `sweep()`, also carry
+  `"X-Consistency": "strong"`.
+- An `enqueue()` or `work()` file starts with the view-info
+  `GET /api/v1/views/queue_triage`. `list()`, `dismiss()` and `sweep()` make no
+  view-info call.
+- A `work()` file then reads the `urgent` page and, whenever `urgent` yields no
+  claim, the `default` page, before anything else.
+- The `PUT` body in `queue_view_define` and `queue_view_migrate` is the queue's
+  generated definition from the design
+  ([2026-12-05-sdk-work-queues-design.md](../../docs/plans/2026-12-05-sdk-work-queues-design.md),
+  "The view definition"). View-info answers serve it with keys sorted, as Core
+  does; the SDK compares structurally.
+- Every `seq` is the `expected_version` sent plus one, and every `after` comes
+  from a `revision` or `next` answered earlier in the same file.
+
 ## The sync scenario
 
 `sync(view)` must be derivable from the fixtures alone:
@@ -97,3 +168,22 @@ One file per call. Every file has exactly this shape:
 
 After steps 1 to 3 the caller's state is `probe-a:2026-10-26` (version 40),
 `probe-a:2026-10-27` (version 62, `ok` 1431) and no `probe-z:2026-10-20`.
+
+## The work scenario
+
+A queue's life must be derivable from the fixtures alone:
+
+1. `queue_view_define`: the first `enqueue` finds no view, `PUT`s the
+   definition, then appends `enqueued` with `expected_version` 0 and `seq` 1.
+2. `queue_claim_conflict`: `work()` reads view info and the `urgent` page; with
+   start offset 0 it claims row 1, loses it to a `409`, and claims row 2 with
+   `expected_version` 1, `seq` 2, `lease_until` now + 5 min, `attempt` 1. The
+   job holds version 2.
+3. `queue_complete`: the job completes with `expected_version` 2, `seq` 3;
+   the view deletes the row.
+4. `queue_wait_idle`: with no claimable row, `work()` long-polls
+   `changes?after=7&wait=20&limit=100`; an empty, caught-up answer sends the
+   identical request again.
+
+After steps 1 to 3 the claimed item's entity is at version 3 and has no row,
+and nothing in the queue is held by `worker-1`.

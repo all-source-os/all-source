@@ -1,4 +1,4 @@
-"""Every fixture in sdks/contract/fixtures, driven through the sync client."""
+"""Every fixture in sdks/contract/fixtures: `queue_*` through both clients, the rest through the sync client."""
 
 from typing import Any, Callable, Dict, List
 
@@ -23,6 +23,8 @@ from allsource_client import (
     ViewResetError,
 )
 from tests.contract import assert_request, fixture_names, load, respond
+from tests.queue_drivers import QUEUE_DRIVERS
+from tests.queue_harness import Script, Harness
 
 BASE_URL = "http://localhost:3902"
 
@@ -345,12 +347,33 @@ def test_fixtures_exist() -> None:
 
 
 def test_every_fixture_has_a_driver() -> None:
-    assert set(fixture_names()) == set(DRIVERS)
+    unconsumed = set(fixture_names()) - set(DRIVERS) - set(QUEUE_DRIVERS)
+    assert not unconsumed, f"fixtures with no runner: {sorted(unconsumed)}"
+    assert set(fixture_names()) == set(DRIVERS) | set(QUEUE_DRIVERS)
+    assert not set(DRIVERS) & set(QUEUE_DRIVERS)
 
 
-@pytest.mark.parametrize("name", fixture_names())
+@pytest.mark.parametrize("name", [n for n in fixture_names() if not n.startswith("queue_")])
 def test_fixture(name: str, httpx_mock: HTTPXMock) -> None:
     fixture = load(name)
     assert fixture["name"] == name
     with AllSourceClient(api_key="test-key", base_url=BASE_URL) as client:
         DRIVERS[name](client, httpx_mock, fixture)
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize("name", [n for n in fixture_names() if n.startswith("queue_")])
+async def test_queue_fixture(name: str, mode: str) -> None:
+    fixture = load(name)
+    assert fixture["name"] == name
+    assert ("exchanges" in fixture) != ("request" in fixture)
+    script = Script.from_fixture(fixture, asynchronous=mode == "async")
+    harness = Harness(script, mode)
+    try:
+        await QUEUE_DRIVERS[name](harness, fixture)
+    finally:
+        await harness.close()
+    assert script.errors == []
+    assert len(script.requests) == len(script.exchanges), (
+        f"served {len(script.requests)} of {len(script.exchanges)} exchanges"
+    )

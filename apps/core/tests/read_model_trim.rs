@@ -52,6 +52,7 @@ fn commit(store: &EventStore, tenant: &str, name: &str, revision: u64, reset: bo
                 checkpoint: head(store, tenant),
                 ready: true,
                 reset,
+                prune: false,
                 changes: BTreeMap::from([(key.clone(), Some(json!(key)))]),
             },
         )
@@ -70,6 +71,7 @@ fn commit_after_restart(store: &EventStore, tenant: &str, name: &str, revision: 
                 checkpoint: head(store, tenant),
                 ready: true,
                 reset: true,
+                prune: false,
                 changes: BTreeMap::from([("after".to_owned(), Some(json!("restart")))]),
             },
         )
@@ -113,6 +115,7 @@ fn planted(expected_revision: u64, reset: bool) -> Value {
         checkpoint: FeedCursor::default(),
         ready: true,
         reset,
+        prune: false,
         changes: BTreeMap::from([(
             format!("k/{expected_revision}"),
             Some(json!(expected_revision)),

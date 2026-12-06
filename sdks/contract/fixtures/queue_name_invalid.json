@@ -1,0 +1,7 @@
+{
+  "name": "queue_name_invalid",
+  "description": "queue(\"Triage-1\", {lanes: [\"urgent\", \"default\"]}). The name breaks ^[a-z][a-z0-9_]{0,41}$; the SDK raises InvalidQueueInput { field: \"name\" } and sends nothing, not even view info.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "request": null,
+  "response": null
+}

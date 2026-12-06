@@ -11,7 +11,9 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -77,6 +79,9 @@ type Client struct {
 	http    *http.Client
 	retry   *RetryConfig
 	cb      *CircuitBreaker
+	// queues holds one *queueShared per queue name, so every Queue value
+	// for a name shares its view check and its changes long-poll.
+	queues sync.Map
 }
 
 // New creates a new AllSource client. Options are applied in order after defaults.
@@ -130,7 +135,28 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 	return resp.body, resp.status, nil
 }
 
+// rawBody is a request body sent byte for byte, without re-encoding.
+type rawBody []byte
+
+// sendOptions changes how one request goes out.
+type sendOptions struct {
+	// once sends the request a single time: no WithRetry attempts, and the
+	// circuit breaker is neither consulted nor fed.
+	once bool
+}
+
 func (c *Client) send(ctx context.Context, method, path string, body any, header http.Header) (*response, error) {
+	return c.sendWith(ctx, method, path, body, header, sendOptions{})
+}
+
+func (c *Client) sendWith(ctx context.Context, method, path string, body any, header http.Header, opts sendOptions) (*response, error) {
+	if opts.once {
+		if err := ctx.Err(); err != nil {
+			return &response{}, err
+		}
+		return c.doOnce(ctx, method, path, body, header)
+	}
+
 	// Check circuit breaker before attempting the request.
 	if c.cb != nil && !c.cb.Allow() {
 		return &response{}, ErrCircuitOpen
@@ -232,7 +258,9 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body any, head
 	}
 
 	var reqBody io.Reader
-	if body != nil {
+	if raw, ok := body.(rawBody); ok {
+		reqBody = bytes.NewReader(raw)
+	} else if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return &response{}, fmt.Errorf("marshal request body: %w", err)
@@ -361,6 +389,22 @@ type IngestResponse struct {
 	Timestamp  string `json:"timestamp"`
 	ValidFrom  string `json:"valid_from,omitempty"`
 	RecordedAt string `json:"recorded_at,omitempty"`
+	// Version is the entity version the append produced, zero when Core
+	// did not report one.
+	Version int64 `json:"version,omitempty"`
+}
+
+// IngestOptions configures IngestWithOptions.
+type IngestOptions struct {
+	// ExpectedVersion makes the append conditional: Core appends only when
+	// the entity is at this version, and otherwise answers 409 with an
+	// *APIError carrying ExpectedVersion and CurrentVersion. Zero means the
+	// entity must not exist yet.
+	ExpectedVersion *int64
+	Valid           ValidTime
+	// Caller is sent as X-Allsource-Caller for this request; it must match
+	// ^[a-z][a-z0-9_.]{0,63}$.
+	Caller string
 }
 
 // ValidTime is the interval during which a fact held. Empty fields are omitted.
@@ -382,27 +426,43 @@ func (c *Client) Ingest(ctx context.Context, eventType, entityID string, data ma
 }
 
 func (c *Client) IngestValidTime(ctx context.Context, eventType, entityID string, data map[string]any, valid ValidTime) (*IngestResponse, error) {
+	return c.IngestWithOptions(ctx, eventType, entityID, data, IngestOptions{Valid: valid})
+}
+
+// IngestWithOptions sends a single event, optionally conditional on the
+// entity's version and attributed to a caller.
+func (c *Client) IngestWithOptions(ctx context.Context, eventType, entityID string, data map[string]any, opts IngestOptions) (*IngestResponse, error) {
+	if opts.Caller != "" && !callerPattern.MatchString(opts.Caller) {
+		return nil, ErrInvalidCaller
+	}
 	body := map[string]any{
 		"event_type": eventType,
 		"entity_id":  entityID,
 		"payload":    data,
 	}
-	if valid.From != "" {
-		body["valid_from"] = valid.From
+	if opts.Valid.From != "" {
+		body["valid_from"] = opts.Valid.From
 	}
-	if valid.To != "" {
-		body["valid_to"] = valid.To
+	if opts.Valid.To != "" {
+		body["valid_to"] = opts.Valid.To
 	}
-	respData, _, err := c.do(ctx, http.MethodPost, "/api/v1/events", body)
+	if opts.ExpectedVersion != nil {
+		body["expected_version"] = *opts.ExpectedVersion
+	}
+	var header http.Header
+	if opts.Caller != "" {
+		header = http.Header{callerHeader: []string{opts.Caller}}
+	}
+	resp, err := c.send(ctx, http.MethodPost, "/api/v1/events", body, header)
 	if err != nil {
 		return nil, err
 	}
 
-	var resp IngestResponse
-	if err := json.Unmarshal(respData, &resp); err != nil {
+	var out IngestResponse
+	if err := json.Unmarshal(resp.body, &out); err != nil {
 		return nil, fmt.Errorf("decode ingest response: %w", err)
 	}
-	return &resp, nil
+	return &out, nil
 }
 
 // IngestBatch sends multiple events in a single request.
@@ -437,6 +497,8 @@ type QueryOptions struct {
 	// IfNoneMatch is an ETag from an earlier EventList; an unchanged result
 	// returns a *NotModifiedError (errors.Is(err, ErrNotModified)).
 	IfNoneMatch string
+	// Caller is sent as X-Allsource-Caller for this request.
+	Caller string
 }
 
 // Query retrieves events matching the given filters.
@@ -473,8 +535,12 @@ func (c *Client) Query(ctx context.Context, opts QueryOptions) (*EventList, erro
 		params.Set("offset", strconv.Itoa(opts.Offset))
 	}
 
+	header := http.Header{}
+	if opts.Caller != "" {
+		header.Set(callerHeader, opts.Caller)
+	}
 	var el EventList
-	etag, err := c.getJSON(ctx, withQuery("/api/v1/events/query", params), opts.IfNoneMatch, "event list", &el)
+	etag, err := c.getJSONWith(ctx, withQuery("/api/v1/events/query", params), opts.IfNoneMatch, "event list", &el, header)
 	if err != nil {
 		return nil, err
 	}
@@ -482,12 +548,23 @@ func (c *Client) Query(ctx context.Context, opts QueryOptions) (*EventList, erro
 	return &el, nil
 }
 
+const callerHeader = "X-Allsource-Caller"
+
+var callerPattern = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`)
+
+// ErrInvalidCaller is returned when IngestOptions.Caller does not match
+// ^[a-z][a-z0-9_.]{0,63}$; nothing is sent.
+var ErrInvalidCaller = errors.New("allsource: caller must match ^[a-z][a-z0-9_.]{0,63}$")
+
 // getJSON performs a conditional GET. A 304 returns a *NotModifiedError
 // carrying the ETag; any other success decodes into out.
 func (c *Client) getJSON(ctx context.Context, path, ifNoneMatch, what string, out any) (string, error) {
-	var header http.Header
+	return c.getJSONWith(ctx, path, ifNoneMatch, what, out, http.Header{})
+}
+
+func (c *Client) getJSONWith(ctx context.Context, path, ifNoneMatch, what string, out any, header http.Header) (string, error) {
 	if ifNoneMatch != "" {
-		header = http.Header{"If-None-Match": []string{ifNoneMatch}}
+		header.Set("If-None-Match", ifNoneMatch)
 	}
 	resp, err := c.send(ctx, http.MethodGet, path, nil, header)
 	if err != nil {

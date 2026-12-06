@@ -706,6 +706,10 @@ jobs:
         working-directory: sdks/rust
         run: cargo clippy --locked -p allsource --all-targets --features es256-assertion -- -D warnings
 
+      - name: Rust SDK clippy (queue)
+        working-directory: sdks/rust
+        run: cargo clippy --locked -p allsource --all-targets --features queue -- -D warnings
+
       - name: Rust SDK tests
         working-directory: sdks/rust
         run: cargo test --locked -p allsource
@@ -717,6 +721,10 @@ jobs:
       - name: Rust SDK tests (gzip)
         working-directory: sdks/rust
         run: cargo test --locked -p allsource --features gzip
+
+      - name: Rust SDK tests (queue)
+        working-directory: sdks/rust
+        run: cargo test --locked -p allsource --features queue
 
       - uses: actions/setup-go@v7
         with:

@@ -1,0 +1,25 @@
+{
+  "name": "queue_list_not_modified",
+  "description": "q.list({lane: \"urgent\", ifNoneMatch}) on queue(\"triage\", {lanes: [\"urgent\", \"default\"]}) with the tag from queue_list_lane. Core answers 304 with no body; the SDK returns NotModified.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/views/queue_triage/entities",
+    "query": {
+      "prefix": "urgent:",
+      "limit": "50"
+    },
+    "headers": {
+      "X-Allsource-Caller": "queue.triage",
+      "If-None-Match": "\"sha256:5d1f3a7c9e2b4d6f8a0c1e3b5d7f9a2c\""
+    },
+    "body": null
+  },
+  "response": {
+    "status": 304,
+    "headers": {
+      "ETag": "\"sha256:5d1f3a7c9e2b4d6f8a0c1e3b5d7f9a2c\""
+    },
+    "body": null
+  }
+}

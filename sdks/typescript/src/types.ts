@@ -66,6 +66,17 @@ export interface IngestEventInput {
   valid_from?: string;
   /** When the fact stopped being true (ISO 8601). Omit for open-ended. */
   valid_to?: string;
+  /**
+   * Append only if the entity is at this version (`0`: no events yet). A
+   * mismatch throws `VersionConflictError`.
+   */
+  expected_version?: number;
+}
+
+/** Per-request options for `ingestEvent`. */
+export interface IngestOptions {
+  /** `X-Allsource-Caller` for this request, `^[a-z][a-z0-9_.]{0,63}$`. */
+  caller?: string;
 }
 
 /** A stored event returned from AllSource. */
@@ -271,6 +282,10 @@ export interface ViewOperation {
     field: string;
     from: "suffix" | ViewValueExpr;
     transitions?: Record<string, string[]>;
+    /** States a row may start in; a first event outside them is rejected. */
+    initial?: string[];
+    /** `skip_event` makes a rejected status a no-op for the whole event. */
+    on_reject?: "apply_rest" | "skip_event";
   };
 }
 

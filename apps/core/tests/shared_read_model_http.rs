@@ -28,7 +28,7 @@ async fn one_five_twenty_idle_http_clients_transfer_metadata_only_after_warmup()
         let store = Arc::new(EventStore::new());
         store.ingest(&Event::from_strings("item.enqueued".into(), "one".into(), "alice".into(), json!({"id":"one"}), None).unwrap()).unwrap();
         let head = store.tenant_feed("alice", None, 0).unwrap().head;
-        store.commit_read_model("alice", "board", ModelCommit { expected_revision: 0, checkpoint: head, ready: true, reset: false, changes: BTreeMap::from([("q/one".into(), Some(json!({"title":"x".repeat(60000)})))]) }).unwrap();
+        store.commit_read_model("alice", "board", ModelCommit { expected_revision: 0, checkpoint: head, ready: true, reset: false, prune: false, changes: BTreeMap::from([("q/one".into(), Some(json!({"title":"x".repeat(60000)})))]) }).unwrap();
         let auth = AuthContext { claims: Claims::new("owner".into(), "alice".into(), Role::Admin, chrono::Duration::minutes(5)) };
         let app = Router::new().route("/api/v1/event-feed", get(read_model_api::feed)).route("/api/v1/read-models/{name}", get(read_model_api::read).put(read_model_api::commit)).route("/api/v1/events", post(api::ingest_event)).route("/api/v1/events/batch", post(api::ingest_events_batch)).with_state(store.clone()).layer(Extension(auth)).layer(middleware::from_fn(response_limit::bounded));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

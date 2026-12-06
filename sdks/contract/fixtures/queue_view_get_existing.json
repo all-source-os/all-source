@@ -1,0 +1,182 @@
+{
+  "name": "queue_view_get_existing",
+  "description": "q.enqueue({lane: \"urgent\", rank: 42, ref: \"doc:4711\", data: {subject: \"Refund request\"}}) on a fresh queue(\"triage\", {lanes: [\"urgent\", \"default\"]}). View info answers 200 with the SDK's own definition as Core serves it, keys sorted. The SDK compares structurally (key order ignored), finds it equal, sends no PUT and appends. Returns {id: \"01M92TAW80BGX9W5YJTGRPB3J3\", version: 1}.",
+  "now": "2026-12-05T10:00:00.000Z",
+  "ids": [
+    "01M92TAW80BGX9W5YJTGRPB3J3"
+  ],
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/views/queue_triage",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "view": "queue_triage",
+          "definition": {
+            "key": "{payload.lane}:{payload.rank}:{entity_id}",
+            "ops": [
+              {
+                "on": "queue.triage.item.",
+                "status": {
+                  "field": "status",
+                  "from": "suffix",
+                  "initial": [
+                    "enqueued"
+                  ],
+                  "on_reject": "skip_event",
+                  "transitions": {
+                    "claimed": [
+                      "released",
+                      "completed",
+                      "retry_scheduled",
+                      "dead_lettered",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "enqueued": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "released": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ],
+                    "retry_scheduled": [
+                      "claimed",
+                      "expired",
+                      "dismissed"
+                    ]
+                  }
+                }
+              },
+              {
+                "on": "queue.triage.item.",
+                "set": {
+                  "seq": "payload.seq",
+                  "updated_at": "timestamp"
+                }
+              },
+              {
+                "on": "queue.triage.item.enqueued",
+                "set": {
+                  "attempts": {
+                    "literal": 0
+                  },
+                  "enqueued_at": "timestamp",
+                  "expires_at": "payload.expires_at",
+                  "lane": "payload.lane",
+                  "rank": "payload.rank",
+                  "ref": "payload.ref"
+                }
+              },
+              {
+                "on": "queue.triage.item.claimed",
+                "set": {
+                  "attempts": "payload.attempt",
+                  "lease_until": "payload.lease_until",
+                  "worker": "payload.worker"
+                }
+              },
+              {
+                "on": "queue.triage.item.released",
+                "unset": [
+                  "worker",
+                  "lease_until"
+                ]
+              },
+              {
+                "on": "queue.triage.item.retry_scheduled",
+                "set": {
+                  "last_error": "payload.reason",
+                  "not_before": "payload.not_before"
+                }
+              },
+              {
+                "on": "queue.triage.item.retry_scheduled",
+                "unset": [
+                  "worker",
+                  "lease_until"
+                ]
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.completed"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.dead_lettered"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.expired"
+              },
+              {
+                "delete": true,
+                "on": "queue.triage.item.dismissed"
+              }
+            ],
+            "source": {
+              "prefixes": [
+                "queue.triage.item."
+              ]
+            }
+          },
+          "generation": 1,
+          "revision": 6,
+          "checkpoint": {
+            "epoch": 1,
+            "position": 4416
+          },
+          "ready": true
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/events",
+        "query": {},
+        "headers": {
+          "X-Allsource-Caller": "queue.triage"
+        },
+        "body": {
+          "event_type": "queue.triage.item.enqueued",
+          "entity_id": "queue:triage:item:01M92TAW80BGX9W5YJTGRPB3J3",
+          "expected_version": 0,
+          "payload": {
+            "lane": "urgent",
+            "rank": "000000042",
+            "seq": 1,
+            "expires_at": "2026-12-19T10:00:00.000Z",
+            "ref": "doc:4711",
+            "data": {
+              "subject": "Refund request"
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "event_id": "0193a0b0-5c1e-7d40-8a2b-000000000002",
+          "timestamp": "2026-12-05T10:00:00.012Z",
+          "valid_from": "2026-12-05T10:00:00.012Z",
+          "recorded_at": "2026-12-05T10:00:00.012Z",
+          "version": 1
+        }
+      }
+    }
+  ]
+}
