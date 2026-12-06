@@ -3,7 +3,9 @@
 //! after it.
 
 use crate::{
-    read_models_check_trim::{copy_tree, elapsed_ms, entity_payloads, parquet_files},
+    read_models_check_trim::{
+        copy_tree, elapsed_ms, entity_payloads, parquet_files, refuse_overlap,
+    },
     text_storage::tree_bytes,
 };
 use allsource_core::{
@@ -81,6 +83,7 @@ pub struct Report {
 }
 
 pub fn trim_acceptance(options: &Options<'_>) -> anyhow::Result<Report> {
+    refuse_overlap(options.storage, options.scratch)?;
     let copy = options.scratch.join(options.tenant);
     if copy.exists() {
         bail!("{} already exists; --scratch must not hold this tenant", copy.display());

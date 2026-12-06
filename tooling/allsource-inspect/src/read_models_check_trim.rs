@@ -117,6 +117,9 @@ pub struct Report {
 }
 
 pub fn check_trim(options: &Options<'_>) -> anyhow::Result<Report> {
+    if let Some(scratch) = options.scratch {
+        refuse_overlap(options.storage, scratch)?;
+    }
     let tenant_root = options.storage.join(options.tenant);
     let files = parquet_files(&tenant_root)?;
     let (index, index_run) = run_index(&files)?;
@@ -528,6 +531,41 @@ pub(crate) fn parquet_files(root: &Path) -> anyhow::Result<Vec<PathBuf>> {
     }
     files.sort();
     Ok(files)
+}
+
+/// Refuses a scratch directory inside the storage root or containing it: the
+/// copy and the trim would then write under the archive being read.
+pub(crate) fn refuse_overlap(storage: &Path, scratch: &Path) -> anyhow::Result<()> {
+    let storage = resolve(storage)?;
+    let scratch = resolve(scratch)?;
+    if scratch.starts_with(&storage) || storage.starts_with(&scratch) {
+        bail!(
+            "--scratch {} and --storage {} overlap; the scratch must be outside the archive",
+            scratch.display(),
+            storage.display()
+        );
+    }
+    Ok(())
+}
+
+/// `path` with symlinks resolved, through its nearest existing ancestor when
+/// it does not exist yet.
+fn resolve(path: &Path) -> anyhow::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let mut existing = absolute.as_path();
+    let mut missing = Vec::new();
+    loop {
+        match existing.canonicalize() {
+            Ok(mut resolved) => {
+                resolved.extend(missing.iter().rev());
+                return Ok(resolved);
+            }
+            Err(_) => {
+                missing.push(existing.file_name().context("path has no existing ancestor")?);
+                existing = existing.parent().context("path has no existing ancestor")?;
+            }
+        }
+    }
 }
 
 pub(crate) fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {

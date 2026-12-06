@@ -134,6 +134,41 @@ fn the_rewrite_runs_on_the_scratch_copy_only() {
     assert!(report.feed_scan_ms.is_some(), "{:?}", report.feed_scan_error);
 }
 
+#[test]
+fn a_scratch_overlapping_the_storage_is_refused_before_anything_is_written() {
+    let root = tempfile::tempdir().unwrap();
+    let files = archive(root.path());
+    let before: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    let mut listing_before = Vec::new();
+    collect(root.path(), &mut listing_before);
+    for scratch in [root.path().join("scratch"), root.path().join(TENANT).join("scratch")] {
+        let refused = check_trim(&Options {
+            storage: root.path(),
+            tenant: TENANT,
+            scratch: Some(&scratch),
+        });
+        assert!(refused.is_err(), "{}", scratch.display());
+        assert!(!scratch.exists(), "{}", scratch.display());
+    }
+    let outer = tempfile::tempdir().unwrap();
+    let inner = outer.path().join("storage");
+    archive(&inner);
+    assert!(
+        check_trim(&Options {
+            storage: &inner,
+            tenant: TENANT,
+            scratch: Some(outer.path()),
+        })
+        .is_err()
+    );
+    assert!(!outer.path().join(TENANT).exists());
+    let after: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    assert_eq!(before, after);
+    let mut listing_after = Vec::new();
+    collect(root.path(), &mut listing_after);
+    assert_eq!(listing_before, listing_after);
+}
+
 /// Resident bytes now, unlike `ru_maxrss`, which only rises.
 fn current_rss_bytes() -> u64 {
     #[cfg(target_os = "macos")]
