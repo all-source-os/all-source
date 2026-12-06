@@ -3,14 +3,14 @@ use crate::{
     error::Result,
     infrastructure::{
         persistence::{
-            ArchiveReadLimits,
+            ArchiveReadLimits, CompactionManager, CompactionResult,
             storage_trim::TrimLimits,
             storage_trim_pass::{self, PassOptions, PassReport, TrimPassState},
         },
         web::api_v1::{AtomicNodeRole, NodeRole},
     },
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 #[path = "store_read_model_trim_tests.rs"]
@@ -74,5 +74,27 @@ impl EventStore {
                 limits: TrimLimits::default(),
             },
         )
+    }
+
+    /// One compaction tick, in order on the calling thread: the sweep, then
+    /// the trim when `trim` is given, so the trim sees the files the sweep
+    /// left and never overlaps it.
+    pub fn compaction_tick(
+        &self,
+        manager: &CompactionManager,
+        trim: Option<(&AtomicNodeRole, &mut TrimPassState)>,
+    ) -> (Option<Result<CompactionResult>>, Option<Result<PassReport>>) {
+        let sweep = manager.should_compact().then(|| manager.compact());
+        let trim = trim.map(|(role, state)| self.trim_read_models_on_tick(role, state));
+        (sweep, trim)
+    }
+
+    /// The compaction tick's interval. `Delay` waits a full interval after a
+    /// late tick instead of firing the missed ones back to back, so a tick
+    /// that outlives the interval is not followed by a burst of passes.
+    pub fn compaction_ticker(interval: Duration) -> tokio::time::Interval {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker
     }
 }

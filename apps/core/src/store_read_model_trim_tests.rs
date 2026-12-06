@@ -438,3 +438,122 @@ fn a_pending_repack_is_left_unreachable_and_trimmed_after_it_resumes() {
     assert_eq!(archived(dir.path()).0, vec![3, 4]);
     assert_eq!(restored(dir.path()), before);
 }
+
+fn leader() -> crate::infrastructure::web::api_v1::AtomicNodeRole {
+    crate::infrastructure::web::api_v1::AtomicNodeRole::new(
+        crate::infrastructure::web::api_v1::NodeRole::Leader,
+    )
+}
+
+#[test]
+fn a_tick_trims_the_files_its_sweep_left() {
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    flushed(&store, &[(0, 2), (2, 4), (4, 5)], 2);
+    let before = restored(dir.path());
+    let manager = store.compaction_manager().unwrap();
+    let role = leader();
+    let mut state = TrimPassState::default();
+
+    let (sweep, trim) = store.compaction_tick(&manager, Some((&role, &mut state)));
+    assert!(sweep.unwrap().unwrap().files_compacted >= 3);
+    let trim = trim.unwrap().unwrap();
+    assert_eq!(trim.rows_removed, 2, "{trim:?}");
+    assert!(trim.skipped.is_empty(), "{trim:?}");
+
+    let (_, next) = store.compaction_tick(&manager, Some((&role, &mut state)));
+    let next = next.unwrap().unwrap();
+    assert_eq!(
+        next.tenants,
+        vec![(TENANT.to_owned(), TenantResult::Skipped("unchanged"))],
+        "the first tick's trim recorded the files its sweep left"
+    );
+    assert_eq!(restored(dir.path()), before);
+}
+
+#[test]
+fn three_ticks_on_an_active_tenant_complete_the_trim_without_busy_skips() {
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let manager = store.compaction_manager().unwrap();
+    let role = leader();
+    let mut state = TrimPassState::default();
+    let mut next_revision = 0;
+    for tick in 0..3u64 {
+        let reset = next_revision + 1;
+        for slice in 0..3 {
+            append(&store, &format!("item-{tick}-{slice}"));
+            commit(&store, next_revision, next_revision == reset);
+            next_revision += 1;
+            store.flush_storage().unwrap();
+        }
+        let (_, trim) = store.compaction_tick(&manager, Some((&role, &mut state)));
+        let trim = trim.unwrap().unwrap();
+        assert!(!trim.skipped.contains_key("busy"), "tick {tick}: {trim:?}");
+        assert!(!trim.skipped.contains_key("file_changed"), "tick {tick}: {trim:?}");
+        assert!(trim.refused.is_empty(), "tick {tick}: {trim:?}");
+    }
+    let newest_reset_version = next_revision - 1;
+    assert!(
+        archived(dir.path()).0.iter().all(|version| *version >= newest_reset_version),
+        "{:?}",
+        archived(dir.path()).0
+    );
+}
+
+#[tokio::test]
+async fn the_compaction_ticker_delays_after_a_late_tick() {
+    let ticker = EventStore::compaction_ticker(Duration::from_secs(60));
+    assert_eq!(
+        ticker.missed_tick_behavior(),
+        tokio::time::MissedTickBehavior::Delay
+    );
+}
+
+/// The strict slot is the web layer's archive-work semaphore, which the trim
+/// has no path to; this shows the strict read itself is served unchanged while
+/// a rewrite unit holds its guards.
+#[test]
+fn a_strict_retained_query_during_a_rewrite_is_served_as_without_the_pass() {
+    use crate::store::ReadScope;
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(open(dir.path()));
+    flushed(&store, &[(0, 2), (2, 4)], 2);
+    let query = |store: &EventStore| {
+        store
+            .query_retained_entity(TENANT, "item-0", 100, &ReadScope::unrestricted())
+            .map(|(events, total)| {
+                (events.into_iter().map(|event| event.id).collect::<Vec<_>>(), total)
+            })
+            .map_err(|error| error.to_string())
+    };
+    let before = query(&store).unwrap();
+    let during = RefCell::new(None);
+    let storage = Arc::clone(store.parquet_storage().unwrap());
+    let leader = || true;
+    let report = run_pass(
+        &root(&store),
+        &mut TrimPassState::default(),
+        &options(&leader),
+        || storage.read(),
+        |tenant| {
+            let reader = Arc::clone(&store);
+            let (sent, received) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sent.send(query(&reader));
+            });
+            *during.borrow_mut() = Some(received.recv_timeout(Duration::from_secs(10)));
+            store.begin_archive_rename(tenant)
+        },
+    )
+    .unwrap();
+    assert_eq!(report.rows_removed, 2, "{report:?}");
+    let during = during.into_inner().expect("the rewrite unit ran");
+    assert_eq!(
+        during.expect("the strict query returned while the rewrite unit held its guards"),
+        Ok(before)
+    );
+}

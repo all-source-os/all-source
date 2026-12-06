@@ -306,5 +306,22 @@ US-010 and US-011. US-013 depends on US-012.
 - Streaming rewrite for files over 128 MiB declared decoded.
 - Deploying, or turning the flag on in production: Acceptance 4 is the owner's action after merge.
 
+### Code review follow-up (2026-12-06)
+
+The code review (`2026-12-06-read-model-retention-code-review.md`) found design ISA rows without a test. Owner
+decisions on the rows not given a test of their own:
+
+- Dropped: "a restore lists files before a rename and opens them after", "hydration lists a file before a
+  rename and opens it after", "hydration opens a file before a rename". Each needs a hook inside the restore
+  or hydration reader between its listing and its open, code outside the trim. What they assert, that the
+  old and the new copy of a file restore and hydrate the same model, is covered by the restore-before-equals-
+  after tests and the snapshot catch-up test in `apps/core/tests/read_model_trim.rs`.
+- Closed by structure plus a served-during-pass test: "a strict retained query during a pass". The strict
+  slot is the web layer's archive-work semaphore (`infrastructure/web/archive_work.rs`,
+  `ALLSOURCE_ARCHIVE_WORKERS`), which the trim code has no path to; the test shows a strict retained query is
+  served unchanged during a pass.
+- "Restart more often than the interval" is covered by compaction's
+  `a_restart_does_not_push_the_next_sweep_a_full_interval_away`; the trim runs in the same tick.
+
 ### Open questions
 - None blocking. US-001's answer may add one criterion to US-010.

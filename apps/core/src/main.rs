@@ -328,22 +328,23 @@ async fn main() -> Result<()> {
         );
         tokio::spawn(async move {
             tokio::time::sleep(first_delay).await;
-            let mut ticker = tokio::time::interval(interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut ticker = EventStore::compaction_ticker(interval);
             loop {
                 ticker.tick().await;
                 let manager = Arc::clone(&manager);
                 let trim_store = Arc::clone(&trim_store);
                 let trim_role = trim_role.clone();
                 let trim_state = Arc::clone(&trim_state);
-                // One sweep, then one trim, at a time: `spawn_blocking` is
-                // awaited before the next tick is read, and `Delay` waits a
-                // full interval after a late tick instead of firing missed
-                // ticks back to back.
+                // `spawn_blocking` is awaited before the next tick is read, so
+                // ticks never overlap.
                 let result = tokio::task::spawn_blocking(move || {
-                    let sweep = manager.should_compact().then(|| manager.compact());
-                    if trim_enabled {
-                        run_read_model_trim(&trim_store, &trim_role, &mut trim_state.lock());
+                    let mut state = trim_state.lock();
+                    let (sweep, trim) = trim_store.compaction_tick(
+                        &manager,
+                        trim_enabled.then_some((&trim_role, &mut *state)),
+                    );
+                    if let Some(trim) = trim {
+                        log_read_model_trim(trim);
                     }
                     sweep
                 })
@@ -633,14 +634,13 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// One read-model trim pass, on the compaction tick after the sweep, while the
-/// node is the leader. Errors are logged; the next tick retries.
-fn run_read_model_trim(
-    store: &EventStore,
-    role: &AtomicNodeRole,
-    state: &mut allsource_core::infrastructure::persistence::storage_trim_pass::TrimPassState,
+/// Errors are logged; the next tick retries.
+fn log_read_model_trim(
+    result: allsource_core::error::Result<
+        allsource_core::infrastructure::persistence::storage_trim_pass::PassReport,
+    >,
 ) {
-    match store.trim_read_models_on_tick(role, state) {
+    match result {
         Ok(report) if report.files_rewritten > 0 || !report.refused.is_empty() => tracing::info!(
             files_rewritten = report.files_rewritten,
             rows_removed = report.rows_removed,
