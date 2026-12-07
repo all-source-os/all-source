@@ -1,0 +1,41 @@
+   Compiling allsource-inspect v0.1.0 (~/Projects/chronos/all-source-wt-retention/tooling/allsource-inspect)
+    Finished `release` profile [optimized] target(s) in 9.47s
+     Running unittests src/main.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/release/deps/allsource_inspect-f6d301697465d30c)
+
+running 1 test
+start                                    peak       6701056 B  current       6701056 B  live heap         93904 B
+after copy_tree                          peak       6914048 B  current       6914048 B  live heap         94368 B
+after the test's index_tenant loop       peak     447430656 B  current     447430656 B  live heap        965024 B
+after the pass's index (no rewrite)      peak     768507904 B  current     768507904 B  live heap        998256 B
+file 0: name withheld, on disk 12475692 B, declared decoded 59647920 B
+  rewrite done, before rename            peak    1123844096 B  current    1123844096 B  live heap       7845440 B
+  after rename                           peak    1123844096 B  current    1123844096 B  live heap       7845440 B
+file 1: name withheld, on disk 10747684 B, declared decoded 48413072 B
+  rewrite done, before rename            peak    1147289600 B  current    1147289600 B  live heap       7862256 B
+  after rename                           peak    1147289600 B  current    1147289600 B  live heap       7862256 B
+file 2: name withheld, on disk 10571825 B, declared decoded 49493252 B
+  rewrite done, before rename            peak    1157726208 B  current    1157726208 B  live heap       7862256 B
+  after rename                           peak    1157726208 B  current    1157726208 B  live heap       7862256 B
+file 3: name withheld, on disk 10502360 B, declared decoded 48838352 B
+  rewrite done, before rename            peak    1171570688 B  current    1171570688 B  live heap       7862256 B
+  after rename                           peak    1171570688 B  current    1171570688 B  live heap       7862256 B
+file 4: name withheld, on disk 11344757 B, declared decoded 73067040 B
+  rewrite done, before rename            peak    1215660032 B  current    1215660032 B  live heap       7862576 B
+  after rename                           peak    1215660032 B  current    1215660032 B  live heap       7862576 B
+file 5: name withheld, on disk 13295092 B, declared decoded 105148872 B
+  rewrite done, before rename            peak    1244594176 B  current    1244594176 B  live heap       7862576 B
+  after rename                           peak    1244594176 B  current    1244594176 B  live heap       7862576 B
+file 6: name withheld, on disk 11767162 B, declared decoded 94088522 B
+  rewrite done, before rename            peak    1287323648 B  current    1286062080 B  live heap       7862576 B
+  after rename                           peak    1287323648 B  current    1286062080 B  live heap       7862576 B
+file 7: name withheld, on disk 10648127 B, declared decoded 59569703 B
+  rewrite done, before rename            peak    1300348928 B  current    1067171840 B  live heap       7862576 B
+  after rename                           peak    1300348928 B  current    1067171840 B  live heap       7862576 B
+after the pass                           peak    1300348928 B  current    1032208384 B  live heap       1014944 B
+PassReport { tenants: [("default", Indexed { files_rewritten: 8, rows_removed: 19860, settled: true })], skipped: {}, refused: {}, files_rewritten: 8, rows_removed: 19860, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+test read_models_check_trim::tests::the_trim_pass_memory_by_phase ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 3.33s
+
+
+[exited with code 0]

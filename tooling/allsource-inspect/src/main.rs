@@ -1,6 +1,16 @@
+/// Core's server allocator, so the trim's memory tests measure what production
+/// runs. The shipped tool keeps the system allocator.
+#[cfg(test)]
+#[global_allocator]
+static GLOBAL: cap::Cap<mimalloc::MiMalloc> = cap::Cap::new(mimalloc::MiMalloc, usize::MAX);
+
 mod filter;
 mod lifecycle;
+mod read_models;
+mod read_models_check_trim;
+mod read_models_trim_acceptance;
 mod stores;
+mod text_storage;
 
 use allsource_core::{
     embedded::{DurabilityStatus, EmbeddedCore, EventView, Query},
@@ -130,6 +140,51 @@ enum Command {
         #[arg(long, value_delimiter = ',')]
         fields: Vec<String>,
     },
+    /// Measure payload text: resident bytes by namespace, and the cost of storing
+    /// one event family's text as content-addressed zstd blobs
+    TextStorage {
+        /// Event type prefix whose long string fields form the text corpus
+        #[arg(long, default_value = "skill.")]
+        text_prefix: String,
+
+        /// A string field at least this long counts as text
+        #[arg(long, default_value = "1024")]
+        min_field_bytes: usize,
+
+        /// Unique texts under this size are also compressed with a trained dictionary
+        #[arg(long, default_value = "32768")]
+        small_file_bytes: usize,
+
+        /// Trained dictionary size
+        #[arg(long, default_value = "65536")]
+        dict_bytes: usize,
+    },
+    /// Replay every read model's commit journal: commits, resets, bytes before the
+    /// last reset, folded state, and changes that rewrite an identical value
+    ReadModels {
+        /// Report what the read-model trim would remove from one tenant's archive,
+        /// read-only (opens no store; needs --storage and --tenant)
+        #[arg(long, requires_all = ["storage", "tenant"])]
+        check_trim: bool,
+
+        /// Run the trim pass on a copy of one tenant's archive in --scratch and
+        /// compare each model's restore before and after (never writes --storage)
+        #[arg(long, requires_all = ["storage", "tenant", "scratch"], conflicts_with = "check_trim")]
+        trim_acceptance: bool,
+
+        /// Archive root for --check-trim, laid out `<tenant>/<yyyy-mm>/*.parquet`
+        #[arg(long)]
+        storage: Option<PathBuf>,
+
+        /// Tenant whose archive --check-trim reads
+        #[arg(long)]
+        tenant: Option<String>,
+
+        /// Empty directory that receives a trimmed copy, to time the rewrite and the
+        /// next index; without it --check-trim writes nothing
+        #[arg(long)]
+        scratch: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -138,6 +193,10 @@ async fn main() -> anyhow::Result<()> {
 
     if let Command::Stores { root, max_depth } = &cli.command {
         return cmd_stores(root, *max_depth, &cli.format);
+    }
+    if let Some(report) = cmd_read_models_archive(&cli.command)? {
+        println!("{report}");
+        return Ok(());
     }
 
     let data_dir = cli
@@ -229,8 +288,54 @@ async fn main() -> anyhow::Result<()> {
             };
             cmd_lifecycle(&core, &cli.format, &spec, state.as_deref()).await?;
         }
+        Command::TextStorage { text_prefix, min_field_bytes, small_file_bytes, dict_bytes } => {
+            let options = text_storage::Options { text_prefix: &text_prefix, min_field_bytes, small_file_bytes, dict_bytes };
+            cmd_text_storage(&core, &options).await?;
+        }
+        Command::ReadModels { .. } => cmd_read_models(&core).await?,
     }
 
+    Ok(())
+}
+
+/// `read-models --trim-acceptance` and `--check-trim`, which read an archive
+/// directly and open no store. The report as JSON, or `None` for any other command.
+fn cmd_read_models_archive(command: &Command) -> anyhow::Result<Option<String>> {
+    let Command::ReadModels { check_trim, trim_acceptance, storage: Some(storage), tenant: Some(tenant), scratch } =
+        command
+    else {
+        return Ok(None);
+    };
+    let report = match (trim_acceptance, scratch) {
+        (true, Some(scratch)) => serde_json::to_string_pretty(&read_models_trim_acceptance::trim_acceptance(
+            &read_models_trim_acceptance::Options { storage, tenant, scratch },
+        )?)?,
+        _ if *check_trim => serde_json::to_string_pretty(&read_models_check_trim::check_trim(
+            &read_models_check_trim::Options { storage, tenant, scratch: scratch.as_deref() },
+        )?)?,
+        _ => return Ok(None),
+    };
+    Ok(Some(report))
+}
+
+async fn cmd_text_storage(core: &EmbeddedCore, options: &text_storage::Options<'_>) -> anyhow::Result<()> {
+    let events = core.query(Query::new().limit(usize::MAX)).await?;
+    eprintln!("measuring {} events", events.len());
+    let report = text_storage::measure(&events, options)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+async fn cmd_read_models(core: &EmbeddedCore) -> anyhow::Result<()> {
+    let events = core
+        .query(
+            Query::new()
+                .event_type(allsource_core::store::feed::MODEL_EVENT)
+                .limit(usize::MAX),
+        )
+        .await?;
+    eprintln!("replaying {} read-model commits", events.len());
+    println!("{}", serde_json::to_string_pretty(&read_models::measure(&events))?);
     Ok(())
 }
 

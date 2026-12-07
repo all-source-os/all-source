@@ -29,12 +29,37 @@ use std::{
 pub(crate) const MANIFEST_FILE_NAME: &str = "_version_manifest.json";
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(from = "RawManifest")]
 pub(crate) struct VersionManifest {
     /// Highest version folded so far, per entity.
     pub(crate) entities: HashMap<String, u64>,
     /// Archive files these versions were folded from, relative to the
     /// tenant directory. A file absent here has not been accounted for.
     pub(crate) covered: BTreeSet<String>,
+    /// Some entity is a read model, so its commits may have been trimmed from
+    /// the archive. Derived from `entities`, never stored.
+    #[serde(skip_serializing)]
+    pub(crate) holds_read_model: bool,
+}
+
+#[derive(Deserialize)]
+struct RawManifest {
+    entities: HashMap<String, u64>,
+    covered: BTreeSet<String>,
+}
+
+fn is_model_entity(entity_id: &str) -> bool {
+    entity_id.starts_with(super::storage_model_journal::MODEL_ENTITY_PREFIX)
+}
+
+impl From<RawManifest> for VersionManifest {
+    fn from(raw: RawManifest) -> Self {
+        Self {
+            holds_read_model: raw.entities.keys().any(|entity| is_model_entity(entity)),
+            entities: raw.entities,
+            covered: raw.covered,
+        }
+    }
 }
 
 impl VersionManifest {
@@ -73,6 +98,7 @@ impl VersionManifest {
     /// Raise an entity's recorded version. Folding is a max, so folding the
     /// same file twice changes nothing.
     pub(crate) fn observe(&mut self, entity_id: &str, version: u64) {
+        self.holds_read_model |= is_model_entity(entity_id);
         self.entities
             .entry(entity_id.to_string())
             .and_modify(|current| *current = (*current).max(version))
@@ -106,6 +132,10 @@ pub(crate) enum ResolvedVersion {
     /// `reason` is the limit that stopped the fold.
     Incomplete { remaining: usize, reason: String },
 }
+
+#[cfg(test)]
+#[path = "version_manifest_read_model_tests.rs"]
+mod read_model_tests;
 
 #[cfg(test)]
 mod tests {

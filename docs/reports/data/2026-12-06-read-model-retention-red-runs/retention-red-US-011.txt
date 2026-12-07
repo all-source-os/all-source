@@ -1,0 +1,78 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hot665gekv-1sw58c0-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 56s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 8 tests
+test infrastructure::persistence::storage_trim_record::tests::a_settled_unchanged_tenant_is_skipped ... FAILED
+test infrastructure::persistence::storage_trim_record::tests::the_digest_ignores_listing_order_and_sees_any_fingerprint_change ... FAILED
+test infrastructure::persistence::storage_trim_record::tests::only_a_manifest_without_models_proves_a_tenant_holds_none ... FAILED
+test infrastructure::persistence::storage_trim_record::tests::the_write_syncs_the_file_then_renames_then_syncs_the_directory ... FAILED
+test infrastructure::persistence::storage_trim_record::tests::a_record_round_trips ... FAILED
+test infrastructure::persistence::storage_trim_record::tests::an_unparseable_or_missing_record_reads_as_absent ... FAILED
+test infrastructure::persistence::storage_trim_record::tests::a_hard_linked_file_that_lost_its_link_ends_the_skip ... FAILED
+test infrastructure::persistence::storage_trim_record::tests::only_exactly_named_temporaries_are_removed ... FAILED
+
+failures:
+
+---- infrastructure::persistence::storage_trim_record::tests::a_settled_unchanged_tenant_is_skipped stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::a_settled_unchanged_tenant_is_skipped' (38011775) panicked at apps/core/src/infrastructure/persistence/storage_trim_record.rs:117:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim_record::tests::the_digest_ignores_listing_order_and_sees_any_fingerprint_change stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::the_digest_ignores_listing_order_and_sees_any_fingerprint_change' (38011779) panicked at apps/core/src/infrastructure/persistence/storage_trim_record.rs:109:5:
+not implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- infrastructure::persistence::storage_trim_record::tests::only_a_manifest_without_models_proves_a_tenant_holds_none stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::only_a_manifest_without_models_proves_a_tenant_holds_none' (38011777) panicked at apps/core/src/infrastructure/persistence/storage_trim_record.rs:123:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim_record::tests::the_write_syncs_the_file_then_renames_then_syncs_the_directory stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::the_write_syncs_the_file_then_renames_then_syncs_the_directory' (38011780) panicked at apps/core/src/infrastructure/persistence/storage_trim_record.rs:103:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim_record::tests::a_record_round_trips stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::a_record_round_trips' (38011774) panicked at apps/core/src/infrastructure/persistence/storage_trim_record.rs:103:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim_record::tests::an_unparseable_or_missing_record_reads_as_absent stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::an_unparseable_or_missing_record_reads_as_absent' (38011776) panicked at apps/core/src/infrastructure/persistence/storage_trim_record.rs:90:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim_record::tests::a_hard_linked_file_that_lost_its_link_ends_the_skip stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::a_hard_linked_file_that_lost_its_link_ends_the_skip' (38011773) panicked at apps/core/src/infrastructure/persistence/storage_trim_record.rs:117:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim_record::tests::only_exactly_named_temporaries_are_removed stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::only_exactly_named_temporaries_are_removed' (38011778) panicked at apps/core/src/infrastructure/persistence/storage_trim_record.rs:132:5:
+not implemented
+
+
+failures:
+    infrastructure::persistence::storage_trim_record::tests::a_hard_linked_file_that_lost_its_link_ends_the_skip
+    infrastructure::persistence::storage_trim_record::tests::a_record_round_trips
+    infrastructure::persistence::storage_trim_record::tests::a_settled_unchanged_tenant_is_skipped
+    infrastructure::persistence::storage_trim_record::tests::an_unparseable_or_missing_record_reads_as_absent
+    infrastructure::persistence::storage_trim_record::tests::only_a_manifest_without_models_proves_a_tenant_holds_none
+    infrastructure::persistence::storage_trim_record::tests::only_exactly_named_temporaries_are_removed
+    infrastructure::persistence::storage_trim_record::tests::the_digest_ignores_listing_order_and_sees_any_fingerprint_change
+    infrastructure::persistence::storage_trim_record::tests::the_write_syncs_the_file_then_renames_then_syncs_the_directory
+
+test result: FAILED. 0 passed; 8 failed; 0 ignored; 0 measured; 1942 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

@@ -30,11 +30,62 @@ pub struct RepackReceipt {
     pub original_created_at: Option<std::time::SystemTime>,
 }
 
-pub(crate) fn archive_mutation_guard(
-    deadline: Option<Instant>,
-) -> Option<parking_lot::MutexGuard<'static, ()>> {
-    static LOCK: parking_lot::Mutex<()> = parking_lot::const_mutex(());
-    LOCK.try_lock_until(deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(240)))
+static MUTATION_LOCK: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+
+/// Serializes tests, across modules, that hold or expect the process-wide
+/// mutation guard.
+#[cfg(test)]
+pub(crate) static MUTATION_GUARD_TESTS: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+
+/// The mutation guard for a test, waiting for other modules' tests that hold
+/// it, since a one-attempt take would fail whenever one does.
+#[cfg(test)]
+pub(crate) fn mutation_guard_for_test() -> MutationGuard {
+    archive_mutation_guard(Some(Instant::now() + Duration::from_secs(120)))
+        .expect("archive mutation guard within two minutes")
+}
+
+/// The process-wide archive mutation lock, held. Only the two functions below
+/// build one, so a parameter of this type proves that lock is held.
+pub(crate) struct MutationGuard {
+    _held: parking_lot::MutexGuard<'static, ()>,
+}
+
+/// The trim pass takes the guard with one attempt and skips a busy tenant, so a
+/// test that holds it without `MUTATION_GUARD_TESTS` makes trim tests in other
+/// modules skip the rewrite they assert on.
+#[cfg(test)]
+fn assert_test_serialized() {
+    assert!(
+        MUTATION_GUARD_TESTS.is_locked(),
+        "a test took the archive mutation guard without holding MUTATION_GUARD_TESTS"
+    );
+}
+
+pub(crate) fn archive_mutation_guard(deadline: Option<Instant>) -> Option<MutationGuard> {
+    #[cfg(test)]
+    assert_test_serialized();
+    MUTATION_LOCK
+        .try_lock_until(deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(240)))
+        .map(|held| MutationGuard { _held: held })
+}
+
+/// One attempt, no wait, for callers that must not block while holding
+/// something else; `None` when the guard is busy.
+pub(crate) fn try_archive_mutation_guard() -> Option<MutationGuard> {
+    #[cfg(test)]
+    assert_test_serialized();
+    MUTATION_LOCK
+        .try_lock()
+        .map(|held| MutationGuard { _held: held })
+}
+
+/// One attempt at the directory's cross-process lock; `Ok(None)` when it is
+/// held. Unlike [`archive_directory_guard`] it does not wait out a lock a
+/// spawned child briefly shares, so it can report busy spuriously.
+pub(crate) fn try_archive_directory_guard(directory: &Path) -> Result<Option<File>> {
+    let file = open_lock_file(&directory.join(".archive-mutation.lock"))?;
+    Ok(file.try_lock().is_ok().then_some(file))
 }
 
 pub(crate) fn archive_directory_guard(directory: &Path) -> Result<File> {
@@ -69,6 +120,13 @@ pub fn read_repack_receipt(path: &Path) -> Result<RepackReceipt> {
 /// Stream one oversized archive into bounded replacements and retain its original.
 pub fn repack_archive_file(path: &Path, deadline: Option<Instant>) -> Result<PathBuf> {
     repack_with_limit(path, deadline, ArchiveReadLimits::default().max_file_bytes)
+}
+
+/// [`repack_archive_file`] with a smaller size limit, so a test can repack a
+/// small archive.
+#[cfg(test)]
+pub(crate) fn repack_archive_file_with_limit(path: &Path, max_bytes: u64) -> Result<PathBuf> {
+    repack_with_limit(path, None, max_bytes)
 }
 
 fn repack_with_limit(path: &Path, deadline: Option<Instant>, max_bytes: u64) -> Result<PathBuf> {

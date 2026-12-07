@@ -1,0 +1,44 @@
+   Compiling cap v0.1.2
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+   Compiling allsource-inspect v0.1.0 (~/Projects/chronos/all-source-wt-retention/tooling/allsource-inspect)
+warning: fields `storage`, `tenant`, and `scratch` are never read
+  --> src/read_models_trim_acceptance.rs:10:9
+   |
+ 8 | pub struct Options<'a> {
+   |            ------- fields in this struct
+ 9 |     /// Archive root, laid out `<tenant>/<yyyy-mm>/*.parquet`. Never written.
+10 |     pub storage: &'a Path,
+   |         ^^^^^^^
+11 |     pub tenant: &'a str,
+   |         ^^^^^^
+12 |     /// Empty or absent directory that receives the copy the pass trims.
+13 |     pub scratch: &'a Path,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `allsource-inspect` (bin "allsource-inspect" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 32s
+     Running unittests src/main.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_inspect-cda954bd08c0108f)
+
+running 2 tests
+test read_models_trim_acceptance::tests::the_trimmed_copy_restores_every_model_unchanged_and_drops_the_candidates ... FAILED
+test read_models_trim_acceptance::tests::a_scratch_that_already_holds_the_tenant_is_refused ... ok
+
+failures:
+
+---- read_models_trim_acceptance::tests::the_trimmed_copy_restores_every_model_unchanged_and_drops_the_candidates stdout ----
+
+thread 'read_models_trim_acceptance::tests::the_trimmed_copy_restores_every_model_unchanged_and_drops_the_candidates' (41730361) panicked at src/read_models_trim_acceptance_tests.rs:75:6:
+called `Result::unwrap()` on an `Err` value: not implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    read_models_trim_acceptance::tests::the_trimmed_copy_restores_every_model_unchanged_and_drops_the_candidates
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `--bin allsource-inspect`
+
+[exited with code 101]

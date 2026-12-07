@@ -1,5 +1,6 @@
 #[path = "storage_feed.rs"]
 mod feed;
+pub(crate) use feed::FeedRows;
 #[path = "storage_retained_entity.rs"]
 mod retained_entity;
 

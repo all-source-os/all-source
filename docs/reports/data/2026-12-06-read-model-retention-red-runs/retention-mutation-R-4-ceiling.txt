@@ -1,0 +1,75 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-3jyt9s9yaf748/s-hotukehyss-0r0uj0i-working`
+
+warning: type `MutationGuard` is more private than the item `trim_parquet_file`
+  --> ~/Projects/chronos/all-source-wt-retention/apps/core/src/infrastructure/persistence/storage_trim.rs:89:1
+   |
+89 | / pub fn trim_parquet_file<G>(
+90 | |     _mutation: &MutationGuard,
+91 | |     root: &Path,
+92 | |     path: &Path,
+...  |
+97 | |     on_rename: impl FnOnce() -> G,
+98 | | ) -> Result<TrimOutcome> {
+   | |________________________^ function `trim_parquet_file` is reachable at visibility `pub`
+   |
+note: but type `MutationGuard` is only usable at visibility `pub(crate)`
+  --> ~/Projects/chronos/all-source-wt-retention/apps/core/src/infrastructure/persistence/archive_repack.rs:50:1
+   |
+50 | pub(crate) struct MutationGuard {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `#[warn(private_interfaces)]` on by default
+
+warning: type `MutationGuard` is more private than the item `remove_stale_temporaries`
+   --> ~/Projects/chronos/all-source-wt-retention/apps/core/src/infrastructure/persistence/storage_trim_record.rs:194:1
+    |
+194 | / pub fn remove_stale_temporaries(
+195 | |     _mutation: &super::archive_repack::MutationGuard,
+196 | |     tenant_dir: &Path,
+197 | | ) -> Result<Cleanup> {
+    | |____________________^ function `remove_stale_temporaries` is reachable at visibility `pub`
+    |
+note: but type `MutationGuard` is only usable at visibility `pub(crate)`
+   --> ~/Projects/chronos/all-source-wt-retention/apps/core/src/infrastructure/persistence/archive_repack.rs:50:1
+    |
+ 50 | pub(crate) struct MutationGuard {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `allsource-core` (lib) generated 3 warnings
+   Compiling allsource-inspect v0.1.0 (~/Projects/chronos/all-source-wt-retention/tooling/allsource-inspect)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/trim_memory_ceiling-0wwfh9rbsqc2o/s-hotul3h2x6-0o7mjoh-working`
+
+warning: `allsource-inspect` (test "trim_memory_ceiling") generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_inspect-0ddlrain3b4y1/s-hotul3hcv3-1ls1caq-working`
+
+warning: `allsource-inspect` (bin "allsource-inspect") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 40s
+     Running tests/trim_memory_ceiling.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/trim_memory_ceiling-9cf4f6ac9e456678)
+
+running 2 tests
+test build_the_ceiling_archive ... ignored, run by the_trim_pass_holds_less_than_half_the_archive_text in a child process
+
+running 1 test
+test build_the_ceiling_archive ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.59s
+
+test the_trim_pass_holds_less_than_half_the_archive_text ... FAILED
+
+failures:
+
+---- the_trim_pass_holds_less_than_half_the_archive_text stdout ----
+
+thread 'the_trim_pass_holds_less_than_half_the_archive_text' (46320099) panicked at tests/trim_memory_ceiling.rs:91:5:
+live heap peak 10807566 B, archive text 8192000 B
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_trim_pass_holds_less_than_half_the_archive_text
+
+test result: FAILED. 0 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.92s
+
+error: test failed, to rerun pass `--test trim_memory_ceiling`
+
+[exited with code 101]

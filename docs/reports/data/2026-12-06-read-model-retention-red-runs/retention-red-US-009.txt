@@ -1,0 +1,54 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-183b59ej96xzf/s-hot5kiom0n-1p6uii6-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.97s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-c1757c9183f7da31)
+
+running 5 tests
+test store::feed::trim_tests::the_generation_is_even_again_after_a_rename_panics ... ok
+test store::feed::trim_tests::a_row_past_the_end_of_a_trimmed_file_is_remapped ... FAILED
+test store::feed::trim_tests::a_rename_in_another_tenant_does_not_change_this_tenants_miss ... FAILED
+test store::feed::trim_tests::a_miss_while_a_rename_is_in_progress_keeps_the_index ... FAILED
+test store::feed::trim_tests::a_miss_with_no_rename_drops_the_index_as_before ... FAILED
+
+failures:
+
+---- store::feed::trim_tests::a_row_past_the_end_of_a_trimmed_file_is_remapped stdout ----
+
+thread 'store::feed::trim_tests::a_row_past_the_end_of_a_trimmed_file_is_remapped' (37705525) panicked at apps/core/src/store_feed_trim_tests.rs:121:10:
+called `Result::unwrap()` on an `Err` value: StorageError("feed row is past the end of its archive file")
+
+---- store::feed::trim_tests::a_rename_in_another_tenant_does_not_change_this_tenants_miss stdout ----
+
+thread 'store::feed::trim_tests::a_rename_in_another_tenant_does_not_change_this_tenants_miss' (37705524) panicked at apps/core/src/store_feed_trim_tests.rs:186:5:
+assertion `left != right` failed: this tenant's miss drops its index as today
+  left: 3533780092603780
+ right: 3533780092603780
+
+---- store::feed::trim_tests::a_miss_while_a_rename_is_in_progress_keeps_the_index stdout ----
+
+thread 'store::feed::trim_tests::a_miss_while_a_rename_is_in_progress_keeps_the_index' (37705522) panicked at apps/core/src/store_feed_trim_tests.rs:142:5:
+Storage error: feed row is past the end of its archive file
+
+---- store::feed::trim_tests::a_miss_with_no_rename_drops_the_index_as_before stdout ----
+
+thread 'store::feed::trim_tests::a_miss_with_no_rename_drops_the_index_as_before' (37705523) panicked at apps/core/src/store_feed_trim_tests.rs:165:5:
+assertion `left != right` failed
+  left: 484899587441047
+ right: 484899587441047
+
+
+failures:
+    store::feed::trim_tests::a_miss_while_a_rename_is_in_progress_keeps_the_index
+    store::feed::trim_tests::a_miss_with_no_rename_drops_the_index_as_before
+    store::feed::trim_tests::a_rename_in_another_tenant_does_not_change_this_tenants_miss
+    store::feed::trim_tests::a_row_past_the_end_of_a_trimmed_file_is_remapped
+
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 1919 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

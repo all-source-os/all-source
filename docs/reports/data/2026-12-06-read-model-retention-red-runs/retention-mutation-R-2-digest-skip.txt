@@ -1,0 +1,59 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2o4p966lgtcn4/s-hote1v1ooj-0fo9fhh-working`
+
+warning: `allsource-core` (lib) generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_migrate_storage-0oy4puyju26kx/s-hote2iwoj8-1jzti7i-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_erase-0x7cywcl8ou6s/s-hote2iw4bv-16bezed-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_repack_archive-0f0lgywqlyupn/s-hote2iwojs-02c6nzv-working`
+
+warning: `allsource-core` (bin "allsource-erase") generated 1 warning
+warning: `allsource-core` (bin "allsource-migrate-storage") generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_admin-21rbxgqkwm2bc/s-hote2iwegl-0adie4y-working`
+
+warning: `allsource-core` (bin "allsource-repack-archive") generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/read_model_trim-1rb93tkyfgpd9/s-hote2ivlqu-0av8iax-working`
+
+warning: `allsource-core` (bin "allsource-admin") generated 1 warning
+warning: `allsource-core` (test "read_model_trim") generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_sentinel-2ym3hqbsdlj9z/s-hote2iwoku-12hlrnc-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-3om12y958xe4b/s-hote2iwok3-035m70h-working`
+
+warning: `allsource-core` (bin "allsource-sentinel") generated 1 warning
+warning: `allsource-core` (bin "allsource-core") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 00s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/read_model_trim.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/read_model_trim-1657ad5f63646610)
+
+running 2 tests
+test candidates_a_compaction_merges_into_a_new_file_are_trimmed_by_the_next_pass ... FAILED
+test trimmed_commits_reflushed_from_the_wal_on_boot_are_trimmed_by_the_next_pass ... FAILED
+
+failures:
+
+---- candidates_a_compaction_merges_into_a_new_file_are_trimmed_by_the_next_pass stdout ----
+
+thread 'candidates_a_compaction_merges_into_a_new_file_are_trimmed_by_the_next_pass' (43427365) panicked at apps/core/tests/read_model_trim.rs:757:5:
+assertion `left == right` failed: PassReport { tenants: [("alice", Skipped("unchanged"))], skipped: {}, refused: {}, files_rewritten: 0, rows_removed: 0, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+  left: 0
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- trimmed_commits_reflushed_from_the_wal_on_boot_are_trimmed_by_the_next_pass stdout ----
+
+thread 'trimmed_commits_reflushed_from_the_wal_on_boot_are_trimmed_by_the_next_pass' (43427366) panicked at apps/core/tests/read_model_trim.rs:726:5:
+[1, 2, 3, 3, 4, 4]
+
+
+failures:
+    candidates_a_compaction_merges_into_a_new_file_are_trimmed_by_the_next_pass
+    trimmed_commits_reflushed_from_the_wal_on_boot_are_trimmed_by_the_next_pass
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.31s
+
+error: test failed, to rerun pass `-p allsource-core --test read_model_trim`
+
+[exited with code 101]

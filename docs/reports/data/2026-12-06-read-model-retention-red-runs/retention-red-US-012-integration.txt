@@ -1,0 +1,174 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 55s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/read_model_trim.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/read_model_trim-1657ad5f63646610)
+
+running 19 tests
+test a_file_whose_rows_are_all_candidates_stays_readable_and_compactable ... FAILED
+test a_follower_bootstrapped_from_a_trimmed_leader_restores_the_same_model ... FAILED
+test a_crashed_rewrite_temporary_is_removed_at_tenant_start ... FAILED
+test a_deleted_or_unparseable_record_costs_a_full_index_and_no_refusal ... FAILED
+test a_cold_tier_store_trims_nothing ... FAILED
+test a_follower_never_starts_a_pass ... FAILED
+test a_gap_after_the_reset_is_refused_once_and_nothing_is_dropped ... FAILED
+test a_model_without_an_archived_reset_has_no_candidates_and_is_settled ... FAILED
+test a_pass_after_a_trimming_pass_skips_the_unchanged_tenant ... FAILED
+test a_pass_drops_commits_below_the_newest_reset_and_restore_is_unchanged ... FAILED
+test a_pass_out_of_time_before_a_tenant_leaves_the_cursor_on_it ... FAILED
+test a_new_reset_between_passes_trims_to_it ... FAILED
+test a_publishing_marker_skips_the_tenant_until_it_is_gone ... FAILED
+test a_tenant_that_runs_out_of_time_after_leading_is_skipped_and_passed ... FAILED
+test a_tenant_whose_manifest_holds_no_model_is_skipped_before_listing ... FAILED
+test a_version_that_skips_at_the_reset_is_refused_version_mismatch ... FAILED
+test commits_arriving_after_the_index_are_never_dropped ... FAILED
+test the_feed_returns_the_same_event_at_the_same_position_after_a_trim ... FAILED
+test two_models_with_candidates_in_one_file_are_trimmed_by_one_rewrite ... FAILED
+
+failures:
+
+---- a_file_whose_rows_are_all_candidates_stays_readable_and_compactable stdout ----
+
+thread 'a_file_whose_rows_are_all_candidates_stays_readable_and_compactable' (38493693) panicked at apps/core/tests/read_model_trim.rs:502:9:
+assertion `left == right` failed: PassReport { tenants: [], skipped: {}, refused: {}, files_rewritten: 0, rows_removed: 0, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+  left: 0
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_follower_bootstrapped_from_a_trimmed_leader_restores_the_same_model stdout ----
+
+thread 'a_follower_bootstrapped_from_a_trimmed_leader_restores_the_same_model' (38493694) panicked at apps/core/tests/read_model_trim.rs:141:10:
+called `Result::unwrap()` on an `Err` value: InvalidInput("bounded read requires limit 1..500 and keys <=512 bytes")
+
+---- a_crashed_rewrite_temporary_is_removed_at_tenant_start stdout ----
+
+thread 'a_crashed_rewrite_temporary_is_removed_at_tenant_start' (38493691) panicked at apps/core/tests/read_model_trim.rs:149:47:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+
+---- a_deleted_or_unparseable_record_costs_a_full_index_and_no_refusal stdout ----
+
+thread 'a_deleted_or_unparseable_record_costs_a_full_index_and_no_refusal' (38493692) panicked at apps/core/tests/read_model_trim.rs:456:30:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+
+---- a_cold_tier_store_trims_nothing stdout ----
+
+thread 'a_cold_tier_store_trims_nothing' (38493690) panicked at apps/core/tests/read_model_trim.rs:383:5:
+assertion `left == right` failed
+  left: {}
+ right: {"cold_tier": 1}
+
+---- a_follower_never_starts_a_pass stdout ----
+
+thread 'a_follower_never_starts_a_pass' (38493695) panicked at apps/core/tests/read_model_trim.rs:364:5:
+assertion failed: report.stopped_not_leader
+
+---- a_gap_after_the_reset_is_refused_once_and_nothing_is_dropped stdout ----
+
+thread 'a_gap_after_the_reset_is_refused_once_and_nothing_is_dropped' (38493696) panicked at apps/core/tests/read_model_trim.rs:316:5:
+assertion `left == right` failed: PassReport { tenants: [], skipped: {}, refused: {}, files_rewritten: 0, rows_removed: 0, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+  left: {}
+ right: {"broken_continuity": 1}
+
+---- a_model_without_an_archived_reset_has_no_candidates_and_is_settled stdout ----
+
+thread 'a_model_without_an_archived_reset_has_no_candidates_and_is_settled' (38493697) panicked at apps/core/tests/read_model_trim.rs:289:5:
+assertion `left == right` failed
+  left: []
+ right: [("alice", Indexed { files_rewritten: 0, rows_removed: 0, settled: true })]
+
+---- a_pass_after_a_trimming_pass_skips_the_unchanged_tenant stdout ----
+
+thread 'a_pass_after_a_trimming_pass_skips_the_unchanged_tenant' (38493699) panicked at apps/core/tests/read_model_trim.rs:236:5:
+assertion `left == right` failed
+  left: []
+ right: [("alice", Skipped("unchanged"))]
+
+---- a_pass_drops_commits_below_the_newest_reset_and_restore_is_unchanged stdout ----
+
+thread 'a_pass_drops_commits_below_the_newest_reset_and_restore_is_unchanged' (38493700) panicked at apps/core/tests/read_model_trim.rs:141:10:
+called `Result::unwrap()` on an `Err` value: InvalidInput("bounded read requires limit 1..500 and keys <=512 bytes")
+
+---- a_pass_out_of_time_before_a_tenant_leaves_the_cursor_on_it stdout ----
+
+thread 'a_pass_out_of_time_before_a_tenant_leaves_the_cursor_on_it' (38493701) panicked at apps/core/tests/read_model_trim.rs:573:5:
+assertion `left == right` failed
+  left: None
+ right: Some("alice")
+
+---- a_new_reset_between_passes_trims_to_it stdout ----
+
+thread 'a_new_reset_between_passes_trims_to_it' (38493698) panicked at apps/core/tests/read_model_trim.rs:149:47:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+
+---- a_publishing_marker_skips_the_tenant_until_it_is_gone stdout ----
+
+thread 'a_publishing_marker_skips_the_tenant_until_it_is_gone' (38493744) panicked at apps/core/tests/read_model_trim.rs:149:47:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+
+---- a_tenant_that_runs_out_of_time_after_leading_is_skipped_and_passed stdout ----
+
+thread 'a_tenant_that_runs_out_of_time_after_leading_is_skipped_and_passed' (38493766) panicked at apps/core/tests/read_model_trim.rs:554:5:
+assertion `left == right` failed: PassReport { tenants: [], skipped: {}, refused: {}, files_rewritten: 0, rows_removed: 0, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+  left: {}
+ right: {"deadline": 1}
+
+---- a_tenant_whose_manifest_holds_no_model_is_skipped_before_listing stdout ----
+
+thread 'a_tenant_whose_manifest_holds_no_model_is_skipped_before_listing' (38493772) panicked at apps/core/tests/read_model_trim.rs:398:5:
+assertion `left == right` failed
+  left: []
+ right: [("bob", Skipped("no_model"))]
+
+---- a_version_that_skips_at_the_reset_is_refused_version_mismatch stdout ----
+
+thread 'a_version_that_skips_at_the_reset_is_refused_version_mismatch' (38493777) panicked at apps/core/tests/read_model_trim.rs:343:5:
+assertion `left == right` failed: PassReport { tenants: [], skipped: {}, refused: {}, files_rewritten: 0, rows_removed: 0, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+  left: {}
+ right: {"version_mismatch": 1}
+
+---- commits_arriving_after_the_index_are_never_dropped stdout ----
+
+thread 'commits_arriving_after_the_index_are_never_dropped' (38493779) panicked at apps/core/tests/read_model_trim.rs:149:47:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+
+---- the_feed_returns_the_same_event_at_the_same_position_after_a_trim stdout ----
+
+thread 'the_feed_returns_the_same_event_at_the_same_position_after_a_trim' (38493780) panicked at apps/core/tests/read_model_trim.rs:484:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+
+---- two_models_with_candidates_in_one_file_are_trimmed_by_one_rewrite stdout ----
+
+thread 'two_models_with_candidates_in_one_file_are_trimmed_by_one_rewrite' (38493784) panicked at apps/core/tests/read_model_trim.rs:269:5:
+assertion `left == right` failed: PassReport { tenants: [], skipped: {}, refused: {}, files_rewritten: 0, rows_removed: 0, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+  left: 0
+ right: 1
+
+
+failures:
+    a_cold_tier_store_trims_nothing
+    a_crashed_rewrite_temporary_is_removed_at_tenant_start
+    a_deleted_or_unparseable_record_costs_a_full_index_and_no_refusal
+    a_file_whose_rows_are_all_candidates_stays_readable_and_compactable
+    a_follower_bootstrapped_from_a_trimmed_leader_restores_the_same_model
+    a_follower_never_starts_a_pass
+    a_gap_after_the_reset_is_refused_once_and_nothing_is_dropped
+    a_model_without_an_archived_reset_has_no_candidates_and_is_settled
+    a_new_reset_between_passes_trims_to_it
+    a_pass_after_a_trimming_pass_skips_the_unchanged_tenant
+    a_pass_drops_commits_below_the_newest_reset_and_restore_is_unchanged
+    a_pass_out_of_time_before_a_tenant_leaves_the_cursor_on_it
+    a_publishing_marker_skips_the_tenant_until_it_is_gone
+    a_tenant_that_runs_out_of_time_after_leading_is_skipped_and_passed
+    a_tenant_whose_manifest_holds_no_model_is_skipped_before_listing
+    a_version_that_skips_at_the_reset_is_refused_version_mismatch
+    commits_arriving_after_the_index_are_never_dropped
+    the_feed_returns_the_same_event_at_the_same_position_after_a_trim
+    two_models_with_candidates_in_one_file_are_trimmed_by_one_rewrite
+
+test result: FAILED. 0 passed; 19 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+
+error: test failed, to rerun pass `-p allsource-core --test read_model_trim`
+
+[exited with code 101]

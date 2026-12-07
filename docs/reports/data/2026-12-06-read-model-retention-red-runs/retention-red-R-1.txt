@@ -1,0 +1,48 @@
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-3jyt9s9yaf748/s-hotbgq9z9c-1sta4c7-working`
+
+warning: `allsource-core` (lib) generated 1 warning
+   Compiling allsource-inspect v0.1.0 (~/Projects/chronos/all-source-wt-retention/tooling/allsource-inspect)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_inspect-1nagjl43zyov1/s-hotctp20i0-0yypztj-working`
+
+warning: `allsource-inspect` (bin "allsource-inspect" test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.42s
+     Running unittests src/main.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_inspect-50f4362a551d9401)
+
+running 3 tests
+test read_models_check_trim::tests::a_scratch_overlapping_the_storage_is_refused_before_anything_is_written ... FAILED
+test read_models_trim_acceptance::tests::a_scratch_inside_the_storage_is_refused_before_anything_is_written ... FAILED
+test read_models_trim_acceptance::tests::a_storage_inside_the_scratch_is_refused_before_anything_is_written ... FAILED
+
+failures:
+
+---- read_models_check_trim::tests::a_scratch_overlapping_the_storage_is_refused_before_anything_is_written stdout ----
+
+thread 'read_models_check_trim::tests::a_scratch_overlapping_the_storage_is_refused_before_anything_is_written' (42696536) panicked at src/read_models_check_trim_tests.rs:150:9:
+/var/folders/l0/hxk6b2l107l59n_v76sg2vp80000gn/T/.tmpRgBlQb/scratch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- read_models_trim_acceptance::tests::a_scratch_inside_the_storage_is_refused_before_anything_is_written stdout ----
+
+thread 'read_models_trim_acceptance::tests::a_scratch_inside_the_storage_is_refused_before_anything_is_written' (42696537) panicked at src/read_models_trim_acceptance_tests.rs:132:9:
+/var/folders/l0/hxk6b2l107l59n_v76sg2vp80000gn/T/.tmpIygZS8/scratch
+
+---- read_models_trim_acceptance::tests::a_storage_inside_the_scratch_is_refused_before_anything_is_written stdout ----
+
+thread 'read_models_trim_acceptance::tests::a_storage_inside_the_scratch_is_refused_before_anything_is_written' (42696538) panicked at src/read_models_trim_acceptance_tests.rs:152:5:
+assertion failed: trim_acceptance(&Options {
+                storage: &storage,
+                tenant: TENANT,
+                scratch: scratch.path(),
+            }).is_err()
+
+
+failures:
+    read_models_check_trim::tests::a_scratch_overlapping_the_storage_is_refused_before_anything_is_written
+    read_models_trim_acceptance::tests::a_scratch_inside_the_storage_is_refused_before_anything_is_written
+    read_models_trim_acceptance::tests::a_storage_inside_the_scratch_is_refused_before_anything_is_written
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.15s
+
+error: test failed, to rerun pass `--bin allsource-inspect`
+
+[exited with code 101]

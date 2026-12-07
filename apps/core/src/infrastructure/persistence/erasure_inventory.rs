@@ -221,7 +221,8 @@ pub(super) fn inventory(
             for partition in entries(&tenant, deadline)? {
                 check_inventory_size(&items)?;
                 let n = name(&partition)?;
-                if n.starts_with("_version_manifest.json") {
+                if n.starts_with("_version_manifest.json") || n.starts_with("_read_model_trim.json")
+                {
                     regular_file(&partition)?;
                     items.push(Item {
                         path: partition,

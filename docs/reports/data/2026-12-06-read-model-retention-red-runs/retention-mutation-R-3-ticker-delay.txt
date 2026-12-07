@@ -1,0 +1,31 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hotfr4lg2y-1827t9i-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 54.08s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 1 test
+test store::read_model_trim::tests::the_compaction_ticker_delays_after_a_late_tick ... FAILED
+
+failures:
+
+---- store::read_model_trim::tests::the_compaction_ticker_delays_after_a_late_tick stdout ----
+
+thread 'store::read_model_trim::tests::the_compaction_ticker_delays_after_a_late_tick' (44092483) panicked at apps/core/src/store_read_model_trim_tests.rs:509:5:
+assertion `left == right` failed
+  left: Burst
+ right: Delay
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    store::read_model_trim::tests::the_compaction_ticker_delays_after_a_late_tick
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1961 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

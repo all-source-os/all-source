@@ -1,0 +1,31 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hotd5e99w6-0s8h4mz-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 40s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 1 test
+test store::read_model_trim::tests::a_guard_taken_after_the_listing_skips_the_rewrite_busy_and_the_next_pass_completes ... FAILED
+
+failures:
+
+---- store::read_model_trim::tests::a_guard_taken_after_the_listing_skips_the_rewrite_busy_and_the_next_pass_completes stdout ----
+
+thread 'store::read_model_trim::tests::a_guard_taken_after_the_listing_skips_the_rewrite_busy_and_the_next_pass_completes' (42834256) panicked at apps/core/src/store_read_model_trim_tests.rs:294:5:
+assertion `left == right` failed: PassReport { tenants: [("alice", Indexed { files_rewritten: 1, rows_removed: 2, settled: true })], skipped: {}, refused: {}, files_rewritten: 1, rows_removed: 2, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+  left: None
+ right: Some(1)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    store::read_model_trim::tests::a_guard_taken_after_the_listing_skips_the_rewrite_busy_and_the_next_pass_completes
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1956 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

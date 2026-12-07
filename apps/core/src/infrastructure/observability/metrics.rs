@@ -125,6 +125,79 @@ impl ReadCostMetrics {
     }
 }
 
+/// The read-model trim's series. Registered on first use, because only the
+/// server's trim pass records them.
+pub struct ReadModelTrimMetrics {
+    pub skipped_total: IntCounterVec,
+    pub refused_total: IntCounterVec,
+    pub files_rewritten_total: IntCounter,
+    pub rows_removed_total: IntCounter,
+    pub unindexed_files: IntGauge,
+    pub unreachable_bytes: IntGauge,
+}
+
+impl ReadModelTrimMetrics {
+    fn register(registry: &Registry) -> Self {
+        let metrics = Self {
+            skipped_total: IntCounterVec::new(
+                Opts::new(
+                    "allsource_read_model_trim_skipped_total",
+                    "Tenants, files or passes the read-model trim left alone, by reason",
+                ),
+                &["reason"],
+            )
+            .unwrap(),
+            refused_total: IntCounterVec::new(
+                Opts::new(
+                    "allsource_read_model_trim_refused_total",
+                    "Read models the trim refused, counted once per change of the model or its tenant's files",
+                ),
+                &["reason"],
+            )
+            .unwrap(),
+            files_rewritten_total: IntCounter::with_opts(Opts::new(
+                "allsource_read_model_trim_files_rewritten_total",
+                "Archive files the read-model trim rewrote",
+            ))
+            .unwrap(),
+            rows_removed_total: IntCounter::with_opts(Opts::new(
+                "allsource_read_model_trim_rows_removed_total",
+                "Read-model commit rows the trim removed from the archive",
+            ))
+            .unwrap(),
+            unindexed_files: IntGauge::with_opts(Opts::new(
+                "allsource_read_model_trim_unindexed_files",
+                "Archive files the read-model trim could not index",
+            ))
+            .unwrap(),
+            unreachable_bytes: IntGauge::with_opts(Opts::new(
+                "allsource_read_model_trim_unreachable_bytes",
+                "On-disk bytes of files holding trim candidates the rewrite cannot reach",
+            ))
+            .unwrap(),
+        };
+        registry
+            .register(Box::new(metrics.skipped_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.refused_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.files_rewritten_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.rows_removed_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.unindexed_files.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.unreachable_bytes.clone()))
+            .unwrap();
+        metrics
+    }
+}
+
 /// Centralized metrics registry for AllSource
 pub struct MetricsRegistry {
     /// Prometheus registry
@@ -244,6 +317,7 @@ pub struct MetricsRegistry {
 
     ledger: OnceLock<LedgerMetrics>,
     read_cost: OnceLock<ReadCostMetrics>,
+    read_model_trim: OnceLock<ReadModelTrimMetrics>,
     startup: Tally,
 }
 
@@ -1010,6 +1084,7 @@ impl MetricsRegistry {
             wal_replay_events_total,
             ledger: OnceLock::new(),
             read_cost: OnceLock::new(),
+            read_model_trim: OnceLock::new(),
             startup: {
                 let startup = Tally::new(Owner::Metrics);
                 startup.add(METRICS_REGISTRY_BYTES);
@@ -1086,6 +1161,43 @@ impl MetricsRegistry {
     pub fn read_cost(&self) -> &ReadCostMetrics {
         self.read_cost
             .get_or_init(|| ReadCostMetrics::register(&self.registry))
+    }
+
+    /// The read-model trim series, registered with this registry on the first
+    /// call.
+    pub fn read_model_trim(&self) -> &ReadModelTrimMetrics {
+        self.read_model_trim
+            .get_or_init(|| ReadModelTrimMetrics::register(&self.registry))
+    }
+
+    /// Record one read-model trim pass. The gauges cover every tenant the
+    /// pass state knows.
+    pub fn record_read_model_trim(
+        &self,
+        skipped: &std::collections::BTreeMap<&str, u64>,
+        refused: &std::collections::BTreeMap<&str, u64>,
+        files_rewritten: u64,
+        rows_removed: u64,
+        unindexed_files: u64,
+        unreachable_bytes: u64,
+    ) {
+        let metrics = self.read_model_trim();
+        for (reason, count) in skipped {
+            metrics
+                .skipped_total
+                .with_label_values(&[reason])
+                .inc_by(*count);
+        }
+        for (reason, count) in refused {
+            metrics
+                .refused_total
+                .with_label_values(&[reason])
+                .inc_by(*count);
+        }
+        metrics.files_rewritten_total.inc_by(files_rewritten);
+        metrics.rows_removed_total.inc_by(rows_removed);
+        metrics.unindexed_files.set(unindexed_files as i64);
+        metrics.unreachable_bytes.set(unreachable_bytes as i64);
     }
 
     /// Record one completed compaction sweep.

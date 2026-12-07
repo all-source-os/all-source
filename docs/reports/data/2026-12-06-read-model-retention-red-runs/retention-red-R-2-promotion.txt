@@ -1,0 +1,50 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2o4p966lgtcn4/s-hotdbfl6hj-0lg8uy8-working`
+
+warning: `allsource-core` (lib) generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_migrate_storage-0oy4puyju26kx/s-hotdcd4rx3-03oj8gc-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_erase-0x7cywcl8ou6s/s-hotdcd4rdb-142k8ke-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_repack_archive-0f0lgywqlyupn/s-hotdcd4u0q-1stbrl9-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_admin-21rbxgqkwm2bc/s-hotdcd4sc9-0bv8azu-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/read_model_trim-1rb93tkyfgpd9/s-hotdcd3za7-0nv0ltf-working`
+
+warning: `allsource-core` (bin "allsource-repack-archive") generated 1 warning
+warning: `allsource-core` (bin "allsource-migrate-storage") generated 1 warning
+warning: `allsource-core` (bin "allsource-erase") generated 1 warning
+warning: `allsource-core` (bin "allsource-admin") generated 1 warning
+warning: `allsource-core` (test "read_model_trim") generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_sentinel-2ym3hqbsdlj9z/s-hotdcd4rfa-0m3fcxw-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-3om12y958xe4b/s-hotdcd4v6p-1lcjakg-working`
+
+warning: `allsource-core` (bin "allsource-sentinel") generated 1 warning
+warning: `allsource-core` (bin "allsource-core") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 23s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/read_model_trim.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/read_model_trim-1657ad5f63646610)
+
+running 1 test
+test a_follower_promoted_through_the_api_trims_from_the_next_tick ... FAILED
+
+failures:
+
+---- a_follower_promoted_through_the_api_trims_from_the_next_tick stdout ----
+
+thread 'a_follower_promoted_through_the_api_trims_from_the_next_tick' (42998240) panicked at apps/core/tests/read_model_trim.rs:655:5:
+PassReport { tenants: [], skipped: {}, refused: {}, files_rewritten: 0, rows_removed: 0, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_follower_promoted_through_the_api_trims_from_the_next_tick
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 19 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p allsource-core --test read_model_trim`
+
+[exited with code 101]

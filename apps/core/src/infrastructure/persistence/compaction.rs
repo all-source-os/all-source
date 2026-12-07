@@ -1854,6 +1854,8 @@ mod tests {
 
     #[test]
     fn test_compact_tenant_emits_one_snapshot_and_removes_originals() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         let temp_dir = TempDir::new().unwrap();
 
         // Seed 4 raw files for alice.
@@ -1910,6 +1912,8 @@ mod tests {
 
     #[test]
     fn test_compact_tenant_skips_existing_snapshot_files() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // Seed alice with 4 raw files, run compaction → 1 snapshot.
         // Run compaction AGAIN: the snapshot is excluded from the
         // candidate set, no qualifying raw files remain, the second
@@ -1938,6 +1942,8 @@ mod tests {
 
     #[test]
     fn test_compact_tenant_below_threshold_is_a_noop() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // 1 file < min_files_to_compact (default 3) → nothing happens.
         let temp_dir = TempDir::new().unwrap();
         ingest_and_flush_per_call(temp_dir.path(), "alice", 1);
@@ -1963,6 +1969,8 @@ mod tests {
 
     #[test]
     fn test_compact_iterates_every_tenant() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // Two tenants each with enough raw files. compact() must
         // produce one snapshot per tenant.
         let temp_dir = TempDir::new().unwrap();
@@ -1992,6 +2000,8 @@ mod tests {
 
     #[test]
     fn test_retention_drops_events_older_than_ttl() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // Bead's integration test: ingest 100 events spanning 60
         // days, run compaction with 30-day TTL, only the last
         // 30 days remain queryable.
@@ -2067,6 +2077,8 @@ mod tests {
 
     #[test]
     fn test_retention_keeps_forever_by_default_for_non_system_tenants() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // alice has no override → falls through to default_ttl
         // which is None. All events kept regardless of age.
         let temp_dir = TempDir::new().unwrap();
@@ -2143,6 +2155,8 @@ mod tests {
 
     #[test]
     fn test_retention_drops_all_events_deletes_originals_without_snapshot() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // Edge case: every event is past the TTL. We delete the
         // raw files and emit no snapshot — there's nothing to
         // write. Tenant ends with zero files on disk.
@@ -2224,6 +2238,8 @@ mod tests {
 
     #[test]
     fn test_cold_tier_archives_dropped_events_before_deletion() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // Cold-tier integration: when retention drops events AND an
         // archive target is configured, the dropped events end up
         // in the archive root before originals are removed. This is
@@ -2324,6 +2340,8 @@ mod tests {
 
     #[test]
     fn test_cold_tier_failure_keeps_originals_on_disk() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // Crash-safety contract: a failing archive must NOT delete
         // originals. We use a custom ArchiveTarget that always
         // returns Err to simulate an outage.
@@ -2418,6 +2436,8 @@ mod tests {
 
     #[test]
     fn test_cold_tier_not_invoked_when_no_events_dropped() {
+        let _serial =
+            crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
         // If retention drops zero events (e.g. tenant has no TTL),
         // the archive target must NOT be called. We assert by using
         // an archive that panics on call.

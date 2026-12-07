@@ -12,6 +12,7 @@ use crate::{
         persistence::{
             archive_budget::ArchiveReadBudget,
             feed_log::{Appended, FeedLog, FeedLogRecord, FeedLogScope},
+            storage::FeedRows,
         },
     },
 };
@@ -27,9 +28,58 @@ use uuid::Uuid;
 pub const MODEL_EVENT: &str = "allsource.read_model.committed";
 pub const FEED_BYTES: usize = 512 * 1024;
 const SCAN_WINDOW: usize = 10_000;
+/// Each remap scans the tenant's whole archive, so a feed read during a trim
+/// costs at most this many scans beyond the first read.
+const MAX_FEED_REMAPS: usize = 3;
 pub const DURABLE_LOG_ENV: &str = "ALLSOURCE_FEED_DURABLE_LOG";
 /// Under the WAL directory.
 pub const FEED_LOG_DIR: &str = "feed-log";
+
+/// Held around an in-place rename of one of a tenant's archive files. The
+/// tenant's archive generation is odd while it is held and even again when it
+/// drops, whether the rename succeeded, failed or panicked, so a feed read can
+/// tell a rewrite in progress from a file that changed for good.
+pub(crate) struct ArchiveRename<'a> {
+    store: &'a EventStore,
+    tenant: String,
+}
+
+impl Drop for ArchiveRename<'_> {
+    fn drop(&mut self) {
+        self.store.bump_archive_generation(&self.tenant);
+    }
+}
+
+impl EventStore {
+    pub(crate) fn begin_archive_rename(&self, tenant: &str) -> ArchiveRename<'_> {
+        self.bump_archive_generation(tenant);
+        ArchiveRename {
+            store: self,
+            tenant: tenant.to_owned(),
+        }
+    }
+
+    pub(crate) fn archive_generation(&self, tenant: &str) -> u64 {
+        self.archive_generations
+            .get(tenant)
+            .map_or(0, |generation| *generation)
+    }
+
+    fn bump_archive_generation(&self, tenant: &str) {
+        self.archive_generations_charge.ensure(
+            &self.archive_generations,
+            tenant,
+            || tenant.to_owned(),
+            || 0,
+            tenant.len() as u64,
+        );
+        let mut generation = self
+            .archive_generations
+            .entry(tenant.to_owned())
+            .or_insert(0);
+        *generation = generation.wrapping_add(1);
+    }
+}
 
 /// `ALLSOURCE_FEED_DURABLE_LOG` (default off, syntax in
 /// [`FeedLogScope::parse`]) keeps the named tenants' feed epoch and positions
@@ -653,17 +703,29 @@ impl EventStore {
     }
 
     /// Payloads for `candidates`, in order. If an archive file moved under the
-    /// index (compaction or repack), locators are remapped from a fresh narrow
-    /// scan once; positions do not change.
+    /// index (compaction, repack or a trim), locators are remapped from a fresh
+    /// narrow scan; positions do not change. While the tenant's archive
+    /// generation shows a rename in progress or completed since the remap, the
+    /// remap is repeated, at most [`MAX_FEED_REMAPS`] times, and the index is
+    /// kept; a miss with the generation even and unchanged drops the index.
     fn feed_payloads(&self, tenant: &str, candidates: &[Candidate]) -> Result<Vec<Event>> {
         if let Some(events) = self.read_feed_payloads(tenant, candidates)? {
             return Ok(events);
         }
-        let remapped = self.remap_feed_locators(tenant, candidates)?;
-        self.read_feed_payloads(tenant, &remapped)?.ok_or_else(|| {
-            self.remove_feed_index(tenant);
-            AllSourceError::StorageError("feed archive changed; retry".into())
-        })
+        let changed = || AllSourceError::StorageError("feed archive changed; retry".into());
+        for _ in 0..MAX_FEED_REMAPS {
+            let generation = self.archive_generation(tenant);
+            let remapped = self.remap_feed_locators(tenant, candidates)?;
+            if let Some(events) = self.read_feed_payloads(tenant, &remapped)? {
+                return Ok(events);
+            }
+            let renaming = generation % 2 == 1 || self.archive_generation(tenant) != generation;
+            if !renaming {
+                self.remove_feed_index(tenant);
+                return Err(changed());
+            }
+        }
+        Err(changed())
     }
 
     /// `None` when a locator no longer resolves.
@@ -708,11 +770,12 @@ impl EventStore {
                 rows.sort_unstable();
                 rows.dedup();
                 match storage.read_feed_rows(&file, &rows, tenant, &mut budget) {
-                    Ok(events) => {
+                    Ok(FeedRows::Read(events)) => {
                         for event in events {
                             found.insert(event.id, event);
                         }
                     }
+                    Ok(FeedRows::PastEnd) => return Ok(None),
                     Err(_) if !file.exists() => return Ok(None),
                     Err(error) => return Err(error),
                 }
@@ -767,3 +830,7 @@ impl EventStore {
             .collect())
     }
 }
+
+#[cfg(test)]
+#[path = "store_feed_trim_tests.rs"]
+mod trim_tests;

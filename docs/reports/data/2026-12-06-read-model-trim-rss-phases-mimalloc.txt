@@ -1,0 +1,43 @@
+   Compiling cap v0.1.2
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+   Compiling allsource-inspect v0.1.0 (~/Projects/chronos/all-source-wt-retention/tooling/allsource-inspect)
+    Finished `release` profile [optimized] target(s) in 47.56s
+     Running unittests src/main.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/release/deps/allsource_inspect-2fd396d2b8fa3ec8)
+
+running 1 test
+start                                    rss peak       7405568 B  rss now       7405568 B  live         20907 B  live peak         38282 B
+after copy_tree                          rss peak       7651328 B  rss now       7651328 B  live         21286 B  live peak         38282 B
+after the test's index_tenant loop       rss peak     210157568 B  rss now     210157568 B  live        860884 B  live peak     115556532 B
+after the pass's index (no rewrite)      rss peak     236961792 B  rss now     236961792 B  live        861363 B  live peak     116406546 B
+file 0: name withheld, on disk 12475692 B, declared decoded 59647920 B
+  rewrite done, before rename            rss peak     238403584 B  rss now     238403584 B  live       6440166 B  live peak     116407025 B
+  after rename                           rss peak     238403584 B  rss now     238403584 B  live       6440166 B  live peak     116407025 B
+file 1: name withheld, on disk 10747684 B, declared decoded 48413072 B
+  rewrite done, before rename            rss peak     238436352 B  rss now     238436352 B  live       6440795 B  live peak     116407025 B
+  after rename                           rss peak     238436352 B  rss now     238436352 B  live       6440795 B  live peak     116407025 B
+file 2: name withheld, on disk 10571825 B, declared decoded 49493252 B
+  rewrite done, before rename            rss peak     238436352 B  rss now     238436352 B  live       6441048 B  live peak     116407025 B
+  after rename                           rss peak     238436352 B  rss now     238436352 B  live       6441048 B  live peak     116407025 B
+file 3: name withheld, on disk 10502360 B, declared decoded 48838352 B
+  rewrite done, before rename            rss peak     238436352 B  rss now     238436352 B  live       6441301 B  live peak     116407025 B
+  after rename                           rss peak     238436352 B  rss now     238436352 B  live       6441301 B  live peak     116407025 B
+file 4: name withheld, on disk 11344757 B, declared decoded 73067040 B
+  rewrite done, before rename            rss peak     238436352 B  rss now     238436352 B  live       6441814 B  live peak     116407025 B
+  after rename                           rss peak     238436352 B  rss now     238436352 B  live       6441814 B  live peak     116407025 B
+file 5: name withheld, on disk 13295092 B, declared decoded 105148872 B
+  rewrite done, before rename            rss peak     238944256 B  rss now     238944256 B  live       6442067 B  live peak     116407025 B
+  after rename                           rss peak     238944256 B  rss now     238944256 B  live       6442067 B  live peak     116407025 B
+file 6: name withheld, on disk 11767162 B, declared decoded 94088522 B
+  rewrite done, before rename            rss peak     238944256 B  rss now     238944256 B  live       6442320 B  live peak     116407025 B
+  after rename                           rss peak     238944256 B  rss now     238944256 B  live       6442320 B  live peak     116407025 B
+file 7: name withheld, on disk 10648127 B, declared decoded 59569703 B
+  rewrite done, before rename            rss peak     238944256 B  rss now     238944256 B  live       6442573 B  live peak     116407025 B
+  after rename                           rss peak     238944256 B  rss now     238944256 B  live       6442573 B  live peak     116407025 B
+after the pass                           rss peak     238944256 B  rss now     238944256 B  live        861650 B  live peak     116407025 B
+PassReport { tenants: [("default", Indexed { files_rewritten: 8, rows_removed: 19860, settled: true })], skipped: {}, refused: {}, files_rewritten: 8, rows_removed: 19860, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+test read_models_check_trim::tests::the_trim_pass_memory_by_phase ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 4.26s
+
+
+[exited with code 0]

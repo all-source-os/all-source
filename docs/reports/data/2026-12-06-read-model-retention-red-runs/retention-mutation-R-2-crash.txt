@@ -1,0 +1,35 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hotd7jl79h-1nttl5g-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 17s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 1 test
+test store::read_model_trim::tests::a_crash_after_one_of_two_rewrites_is_completed_by_the_next_pass ... FAILED
+
+failures:
+
+---- store::read_model_trim::tests::a_crash_after_one_of_two_rewrites_is_completed_by_the_next_pass stdout ----
+
+thread 'store::read_model_trim::tests::a_crash_after_one_of_two_rewrites_is_completed_by_the_next_pass' (42920719) panicked at apps/core/src/store_read_model_trim_tests.rs:332:17:
+crash before the second rename
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'store::read_model_trim::tests::a_crash_after_one_of_two_rewrites_is_completed_by_the_next_pass' (42920719) panicked at apps/core/src/store_read_model_trim_tests.rs:349:5:
+assertion failed: pending_temporaries(dir.path()).is_empty()
+
+
+failures:
+    store::read_model_trim::tests::a_crash_after_one_of_two_rewrites_is_completed_by_the_next_pass
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1956 filtered out; finished in 0.17s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

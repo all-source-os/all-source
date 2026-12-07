@@ -12,6 +12,7 @@ use tempfile::TempDir;
 
 #[test]
 fn expired_sweep_preserves_archives_without_waiting_for_maintenance() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     use crate::infrastructure::persistence::{
         archive_repack::archive_mutation_guard,
         compaction::{CompactionConfig, CompactionManager},
@@ -41,6 +42,7 @@ fn expired_sweep_preserves_archives_without_waiting_for_maintenance() {
 
 #[test]
 fn maintenance_timeout_keeps_sweep_cursor_on_blocked_tenant() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     use crate::infrastructure::persistence::{
         archive_repack::archive_mutation_guard,
         compaction::{CompactionConfig, CompactionManager},
@@ -96,6 +98,7 @@ fn pending_generation(directory: &Path, outputs: &[String]) -> PathBuf {
 
 #[test]
 fn completed_receipt_retry_clears_own_marker_and_preserves_unrelated_generation() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("snapshot.parquet");
     let expected = rows(12, 2_048);
@@ -171,6 +174,7 @@ fn completed_receipt_retry_clears_own_marker_and_preserves_unrelated_generation(
 
 #[test]
 fn partial_pending_receipt_retry_preserves_original_rows_through_boot_cleanup() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("snapshot.parquet");
     let expected = rows(12, 2_048);
