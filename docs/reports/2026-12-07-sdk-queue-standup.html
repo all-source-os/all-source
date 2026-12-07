@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDK Queue Standup</title>
+<meta name="description" content="Stand-up for 2026-12-07: read-model commit retention (#455), SDK work queues (#456) and the Parquet ZSTD flow. What each changes, what a merge does, where each is blocked, and what the owner needs to do.">
+<style>
+  :root {
+    color-scheme: light;
+    --background: #fafafa;
+    --card: #ffffff;
+    --foreground: #09090b;
+    --muted-foreground: #71717a;
+    --border: #e4e4e7;
+    --muted: #f4f4f5;
+    --ring: rgba(9, 9, 11, 0.10);
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --before: #eb6834;
+    --after: #2a78d6;
+    --good: #0ca30c;
+    --warning: #fab219;
+    --critical: #d03b3b;
+    --good-text: #006300;
+    --warn-text: #8a5a00;
+    --crit-text: #a02020;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --background: #09090b;
+      --card: #111113;
+      --foreground: #fafafa;
+      --muted-foreground: #a1a1aa;
+      --border: #27272a;
+      --muted: #18181b;
+      --ring: rgba(255, 255, 255, 0.10);
+      --grid: #2c2c2a;
+      --axis: #383835;
+      --before: #d95926;
+      --after: #3987e5;
+      --good-text: #0ca30c;
+      --warn-text: #fab219;
+      --crit-text: #ff6b6b;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --background: #09090b;
+    --card: #111113;
+    --foreground: #fafafa;
+    --muted-foreground: #a1a1aa;
+    --border: #27272a;
+    --muted: #18181b;
+    --ring: rgba(255, 255, 255, 0.10);
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --before: #d95926;
+    --after: #3987e5;
+    --good-text: #0ca30c;
+    --warn-text: #fab219;
+    --crit-text: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .skip { position: absolute; left: -9999px; }
+  .skip:focus { left: 16px; top: 8px; background: var(--card); padding: 6px 10px; border-radius: 6px; z-index: 20; }
+  :focus-visible { outline: 2px solid var(--after); outline-offset: 2px; }
+  a { color: var(--after); }
+  .shell { max-width: 1180px; margin: 0 auto; padding: 24px 16px 64px; }
+  header.top { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
+  h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 4px; }
+  h2 { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
+  h3 { font-size: 14px; font-weight: 600; margin: 14px 0 6px; }
+  p { margin: 0 0 8px; }
+  .sub { color: var(--muted-foreground); font-size: 13px; }
+  button.toggle {
+    font: inherit; font-size: 13px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card); color: var(--foreground);
+    border-radius: 8px; padding: 6px 12px; min-height: 32px;
+  }
+  .grid { display: grid; gap: 16px; }
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: 16px; }
+  .two { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); margin-bottom: 16px; }
+  @media (max-width: 520px) { .two { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 18px; box-shadow: 0 1px 2px var(--ring); min-width: 0;
+  }
+  .wide { margin-bottom: 16px; }
+  .kpi-label { color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
+  .kpi-value { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 4px 0 2px; }
+  .kpi-note { color: var(--muted-foreground); font-size: 12px; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .ok { color: var(--good-text); }
+  .wait { color: var(--warn-text); }
+  .stop { color: var(--crit-text); }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted-foreground); font-weight: 500; font-size: 12px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--muted); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  .ba { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  @media (max-width: 640px) { .ba { grid-template-columns: 1fr; } }
+  .ba > div { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .ba .before { border-left: 4px solid var(--before); }
+  .ba .after { border-left: 4px solid var(--after); }
+  .ba h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  .ba ul { margin: 0; padding-left: 18px; }
+  .ba li { margin-bottom: 4px; }
+  .chart { width: 100%; overflow: hidden; margin-top: 10px; }
+  .chart svg { display: block; width: 100%; height: auto; }
+  .chart text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--muted-foreground); }
+  .chart text.val { fill: var(--foreground); font-variant-numeric: tabular-nums; }
+  .chart text.lbl { fill: var(--foreground); }
+  .chart .b { fill: var(--before); }
+  .chart .a { fill: var(--after); }
+  .chart line.grid { stroke: var(--grid); }
+  .chart line.base { stroke: var(--axis); }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted-foreground); margin-top: 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .flow svg { display: block; width: 100%; height: auto; }
+  .flow text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--foreground); }
+  .flow text.s { fill: var(--muted-foreground); font-size: 11px; }
+  .flow rect.node { fill: var(--card); stroke: var(--border); stroke-width: 1.5; }
+  .flow rect.you { stroke: var(--warning); stroke-width: 2.5; }
+  .flow rect.done { stroke: var(--good); stroke-width: 2; }
+  .flow path.arrow { stroke: var(--axis); stroke-width: 1.5; fill: none; marker-end: url(#head); }
+  .flow #head path { fill: var(--axis); }
+  ol.asks li, ul.plain li { margin-bottom: 10px; }
+  ol.asks b { font-weight: 600; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: var(--muted-foreground); font-size: 12px; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell" id="main">
+
+<header class="top">
+  <div>
+    <h1>Stand-up: retention, SDK work queues, Parquet ZSTD</h1>
+    <p class="sub">2026-12-07, read from GitHub and the conductor terminals at about 10:40Z. Main is at <code>2df9e809</code>, CI green. PRs: <a href="https://github.com/all-source-os/all-source/pull/455">#455</a>, <a href="https://github.com/all-source-os/all-source/pull/456">#456</a>.</p>
+  </div>
+  <button class="toggle" id="theme" type="button" aria-label="Toggle colour theme">◐ Theme</button>
+</header>
+
+<div class="grid kpis">
+  <div class="card">
+    <div class="kpi-label">#455 Read-model commit retention</div>
+    <div class="kpi-value"><span class="status wait"><span class="dot" style="background:var(--warning)"></span>Ready, needs your merge</span></div>
+    <div class="kpi-note">Every CI job green on <code>7d0ad804</code> except one non-required benchmark (explained below). Trim flag ships off.</div>
+  </div>
+  <div class="card">
+    <div class="kpi-label">#456 SDK work queues</div>
+    <div class="kpi-value"><span class="status wait"><span class="dot" style="background:var(--warning)"></span>Draft, waits on #455</span></div>
+    <div class="kpi-note">Stacked on #455. Full local gate green on <code>c2513a18</code>, gateway end to end 10/10. Restack onto main after #455 merges.</div>
+  </div>
+  <div class="card">
+    <div class="kpi-label">Parquet ZSTD (no PR yet)</div>
+    <div class="kpi-value"><span class="status stop"><span class="dot" style="background:var(--critical)"></span>Blocked on your answer</span></div>
+    <div class="kpi-note">Design round 6 found 11 blocking issues. The zstd conductor (terminal <code>t13m</code>) is waiting on two questions from you.</div>
+  </div>
+  <div class="card">
+    <div class="kpi-label">Main</div>
+    <div class="kpi-value"><span class="status ok"><span class="dot" style="background:var(--good)"></span>Green</span></div>
+    <div class="kpi-note">Red since dependabot's fastembed 7.8 bump (<code>3b418a71</code>); fixed today by <code>46558194</code> and <code>2df9e809</code>.</div>
+  </div>
+</div>
+
+<div class="card wide">
+  <h2>What you need to do</h2>
+  <p class="sub">In order. Nothing else is waiting on you.</p>
+  <ol class="asks">
+    <li><b>Answer the zstd conductor's questions in terminal <code>t13m</code>.</b> First: what must match before a repacked archive file's original is deleted. Your rule was "row counts and event_ids match"; both round-6 reviewers showed that cannot catch payload, metadata, entity, version or timestamp corruption, and the deletion cannot be undone. Its recommendation is <i>every value, row by row</i>: a second streaming pass that compares every column of every row, and keeps the original if anything differs. The second question ("Next") is behind it in the same dialog. Until you answer, that flow does not move.</li>
+    <li><b>Merge #455.</b> It is marked ready and mergeable. The one red check, <code>iai-callgrind (chronis)</code>, is not required (main has no branch protection) and is fixed on main by <code>2df9e809</code>; it stays red on the PR because the benchmark workflow re-uses the original event's base commit on a re-run.</li>
+    <li><b>Merge #456 once it is marked ready.</b> After #455 merges, the queue conductor restacks it onto main, re-runs the full gate, watches its first CI run (the gateway end-to-end steps run in CI for the first time then), and marks it ready.</li>
+    <li><b>Deploy Core and the Query Service</b> from main when you choose (no workflow deploys on merge). Both PRs change Core; #456 also changes the Query Service. The deploy commands are in <code>CLAUDE.md</code>, Production Deployment Topology.</li>
+    <li><b>Turn on the trim in production</b> (Acceptance 4 of the retention design), only after the deployed release runs on every Core machine: set <code>ALLSOURCE_READ_MODEL_TRIM=1</code> on <code>allsource-core</code>, then check <code>allsource_read_model_trim_refused_total</code> stays at zero and, after the next restart, <code>allsource_resident_structure_bytes{structure="events"}</code> falls.</li>
+    <li><b>Publish the SDK releases</b> (tags <code>sdk-&lt;lang&gt;-v…</code> need your go-ahead), only after step 4: the queue's view definition is refused with <code>400 invalid_view</code> by a Core that predates #456, and <code>fly secrets list -a allsource-core</code> must show <code>ALLSOURCE_VIEWS</code>.</li>
+    <li><b>Merge <a href="https://github.com/decebal/chief-of-staff-v3/pull/36">chief-of-staff-v3 #36</a></b> (docs only: the Reflect report for <code>cos hc watch</code> and <code>cos lock run</code>).</li>
+  </ol>
+</div>
+
+<div class="card wide">
+  <h2>What happens when you merge</h2>
+  <p class="sub">Amber boxes are yours. Merging changes main only; production changes at the deploy, and behaviour at the flag and the SDK release.</p>
+  <div class="flow">
+    <svg viewBox="0 0 1140 250" role="img" aria-label="Merge and rollout sequence for #455 and #456">
+      <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <g>
+        <rect class="node you" x="10" y="20" width="150" height="62" rx="8"/>
+        <text x="85" y="45" text-anchor="middle">Merge #455</text>
+        <text class="s" x="85" y="64" text-anchor="middle">retention, flag off</text>
+
+        <rect class="node" x="200" y="20" width="160" height="62" rx="8"/>
+        <text x="280" y="45" text-anchor="middle">Restack #456 on main</text>
+        <text class="s" x="280" y="64" text-anchor="middle">queue conductor, full gate, CI</text>
+
+        <rect class="node you" x="400" y="20" width="150" height="62" rx="8"/>
+        <text x="475" y="45" text-anchor="middle">Merge #456</text>
+        <text class="s" x="475" y="64" text-anchor="middle">main gains queues</text>
+
+        <rect class="node you" x="590" y="20" width="170" height="62" rx="8"/>
+        <text x="675" y="45" text-anchor="middle">Deploy Core + Query Svc</text>
+        <text class="s" x="675" y="64" text-anchor="middle">every Core machine</text>
+
+        <rect class="node you" x="800" y="10" width="160" height="56" rx="8"/>
+        <text x="880" y="33" text-anchor="middle">Trim flag on</text>
+        <text class="s" x="880" y="51" text-anchor="middle">Fly secret, then watch</text>
+
+        <rect class="node you" x="800" y="86" width="160" height="56" rx="8"/>
+        <text x="880" y="109" text-anchor="middle">Tag SDK releases</text>
+        <text class="s" x="880" y="127" text-anchor="middle">sdk-ts / rust / go / python</text>
+
+        <rect class="node" x="990" y="10" width="140" height="56" rx="8"/>
+        <text x="1060" y="33" text-anchor="middle">Archive shrinks</text>
+        <text class="s" x="1060" y="51" text-anchor="middle">on the compaction tick</text>
+
+        <rect class="node" x="990" y="86" width="140" height="56" rx="8"/>
+        <text x="1060" y="109" text-anchor="middle">Clients adopt queue()</text>
+        <text class="s" x="1060" y="127" text-anchor="middle">Longhand migrates</text>
+
+        <path class="arrow" d="M160,51 H198"/>
+        <path class="arrow" d="M360,51 H398"/>
+        <path class="arrow" d="M550,51 H588"/>
+        <path class="arrow" d="M760,45 C780,45 780,38 798,38"/>
+        <path class="arrow" d="M760,58 C780,58 780,114 798,114"/>
+        <path class="arrow" d="M960,38 H988"/>
+        <path class="arrow" d="M960,114 H988"/>
+      </g>
+      <g>
+        <rect class="node you" x="10" y="172" width="250" height="62" rx="8"/>
+        <text x="135" y="197" text-anchor="middle">Answer t13m: verify rule + next</text>
+        <text class="s" x="135" y="216" text-anchor="middle">unblocks the zstd design</text>
+        <rect class="node" x="300" y="172" width="210" height="62" rx="8"/>
+        <text x="405" y="197" text-anchor="middle">Design r7, review, approval</text>
+        <text class="s" x="405" y="216" text-anchor="middle">then its own PR from main</text>
+        <path class="arrow" d="M260,203 H298"/>
+        <text class="s" x="540" y="207">Independent of #455 / #456: the owner moved it off #455.</text>
+      </g>
+    </svg>
+  </div>
+</div>
+
+<div class="card wide">
+  <h2>#455 Read-model commit retention</h2>
+  <p class="sub"><code>feat(core): trim read-model commits below each model's newest reset</code>. 141 files, +15,802 / −306. One commit on main <code>46558194</code>. Evidence: <code>docs/reports/2026-12-06-read-model-retention-trim.html</code> on the branch.</p>
+  <div class="ba">
+    <div class="before">
+      <h4>Before</h4>
+      <ul>
+        <li>Every read-model commit is kept forever as an ordinary event. Longhand: 28,836 commits, 440.9 MB of JSON, at least 1,296 MB of resident payload trees (39% of the tenant's payload memory).</li>
+        <li>329.8 MB (74.8%) of that journal sits before each model's last reset, so no answer can ever read it.</li>
+        <li>Restoring a model replays its journal from revision 0; the active model replays 224.8 MB. Two models restore only under production's raised memory budget.</li>
+      </ul>
+    </div>
+    <div class="after">
+      <h4>After merge, deploy, flag on</h4>
+      <ul>
+        <li>Restore folds from the model's newest reset (always on, read-only; a property test pins it equal to the fold from 0).</li>
+        <li>A maintenance pass on the leader drops commits below each model's newest archived reset, after a continuity check, writing a durable record first.</li>
+        <li>On a copy of Longhand's archive: 19,860 rows removed from 8 files, 0 refusals, every model restores with the same revision and digest, and both large models restore under the default budget.</li>
+        <li>Off by default (<code>ALLSOURCE_READ_MODEL_TRIM</code>); never on a follower or with a cold tier.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="chart" id="retChart"></div>
+  <div class="legend"><span><i class="sw" style="background:var(--before)"></i>Before</span><span><i class="sw" style="background:var(--after)"></i>After trim, measured on the archive copy</span></div>
+  <h3>Limits</h3>
+  <ul class="plain">
+    <li>The archive-copy runs were made at <code>d8f07dec</code>, before the rebase onto main; the rebased head passed the test suites, not a second archive-copy run.</li>
+    <li>Keeping commits out of resident memory entirely is a separate design (the "resident commits" draft), not in this PR. Resident memory falls here only by what the trim removes, after a restart.</li>
+    <li>Followers are not trimmed. A model whose journal outgrows the 805 MB strict budget still fails to restore on a follower.</li>
+    <li><code>resident_bytes_accuracy</code> flaked once in CI (passed on re-run); the PR body records it as unrelated, with an unverified cause.</li>
+  </ul>
+</div>
+
+<div class="card wide">
+  <h2>#456 SDK work queues</h2>
+  <p class="sub"><code>feat(sdk): work queues on Core views in all four SDKs</code>. 138 files, +30,057 / −224. Stacked on #455. Design sha256 <code>50013cf6</code>, code review round 3 clean.</p>
+  <div class="ba">
+    <div class="before">
+      <h4>Before</h4>
+      <ul>
+        <li>No queue in any SDK; clients build one from raw events. Longhand's team queue: 7,557 items, 4,882 never claimed, 842 from September.</li>
+        <li>It writes whole-queue snapshots: 1,969 chunks, 460.2 MB of JSON, 99.1% superseded, 1,488.5 MB of Core's resident memory (44% of the tenant).</li>
+        <li>Read by polling: 13.4K reads a day for about 7 changed items, roughly 1,800 reads per change.</li>
+      </ul>
+    </div>
+    <div class="after">
+      <h4>After merge, deploy, SDK release</h4>
+      <ul>
+        <li><code>queue(name)</code> in TypeScript, Rust (feature <code>queue</code>), Go and Python: <code>enqueue</code>, <code>list</code>, <code>work</code> (claim, extend, progress, complete, fail, release), <code>sweep</code>, <code>dismiss</code>.</li>
+        <li>Each item is its own event-sourced entity; a claim is an append with <code>expected_version</code>, so two racing workers get one claim and one <code>409</code>.</li>
+        <li>A view holds only the open items; an idle worker holds one long-poll instead of polling.</li>
+        <li>Core gains an atomic <code>prune</code> for read-model commits; the Query Service's <code>status</code> op gains <code>initial</code> and <code>on_reject</code>. 46 contract fixtures pin one wire shape for all four SDKs.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="chart" id="qChart"></div>
+  <div class="legend"><span><i class="sw" style="background:var(--after)"></i>Measured end to end through the control-plane gateway (enterprise Core, auth on, funded trial tenant)</span></div>
+  <h3>Limits</h3>
+  <ul class="plain">
+    <li>The savings on Longhand arrive only when Longhand moves its team queue to the SDK. Nobody has started that; mapping its <code>records_removed</code> and <code>requeued</code> is open (rated water in the brief).</li>
+    <li>Push through the gateway is a separate flow: the brief puts reads at about 40× better without it and about 1,000× with it.</li>
+    <li>The gateway end-to-end steps in CI have not run in CI yet; CI runs them once the PR targets main.</li>
+  </ul>
+</div>
+
+<div class="card wide">
+  <h2>Parquet ZSTD and archive decoded limits</h2>
+  <p class="sub">No PR. The owner moved it off #455; its files are kept in the pre-collapse commit <code>2c78f0b9</code>. Worktree <code>all-source-wt-zstd</code> at <code>d8f07dec</code>, conductor terminal <code>t13m</code>.</p>
+  <div class="ba">
+    <div class="before">
+      <h4>Today</h4>
+      <ul>
+        <li>Every Parquet archive file is written with Snappy.</li>
+        <li>Longhand payload column: 180.3 MB; skill payloads 29.5 MB; team-queue payloads 50.4 MB.</li>
+      </ul>
+    </div>
+    <div class="after">
+      <h4>Planned (design, not built)</h4>
+      <ul>
+        <li>New and rewritten files use ZSTD level 3; existing Snappy files stay readable; rollback needs no data change.</li>
+        <li>Same columns measured: 57.5 MB, 6.5 MB, 15.6 MB, about 3× smaller as flushes, compaction and repacks rewrite the archive.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="chart" id="zChart"></div>
+  <div class="legend"><span><i class="sw" style="background:var(--before)"></i>Snappy</span><span><i class="sw" style="background:var(--after)"></i>ZSTD level 3, measured on the same columns</span></div>
+  <p style="margin-top:10px"><b>Blocked:</b> round 6 had two independent reviews; both found the same four blocking problems, and all 11 blocking findings survived a skeptic check. The next round waits on your answer to the delete-verification rule and the "Next" question.</p>
+</div>
+
+<div class="card wide">
+  <h2>Stand-up</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Item</th><th>Done</th><th>Next</th><th>Blocked on</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>#455</b> retention<br><span class="sub">retention conductor, <code>t13k</code></span></td>
+        <td>Rebased onto fixed main as <code>7d0ad804</code>; CI run 47797163901 green on every CI job; two code reviews resolved.</td>
+        <td>Nothing until merge. After deploy: Acceptance 4 with the flag on.</td>
+        <td><span class="status wait">You: merge</span></td>
+      </tr>
+      <tr>
+        <td><b>#456</b> SDK queues<br><span class="sub">queue conductor, <code>t12x</code></span></td>
+        <td>Restacked onto <code>7d0ad804</code> as <code>c2513a18</code>; full gate green: Core lib 1962/0, 82 integration binaries, all four SDKs, Query Service views 59/0, gateway end to end 10/10.</td>
+        <td>Restack onto main after #455 merges, re-gate, watch first main-targeted CI, mark ready.</td>
+        <td><span class="status wait">#455 merge</span></td>
+      </tr>
+      <tr>
+        <td><b>Parquet ZSTD</b><br><span class="sub">zstd conductor, <code>t13m</code></span></td>
+        <td>Design round 6 reviewed (13 agents); worktree moved to <code>d8f07dec</code>.</td>
+        <td>Fix the 11 blocking findings, design round 7, review, approval, build, own PR.</td>
+        <td><span class="status stop">You: 2 questions</span></td>
+      </tr>
+      <tr>
+        <td><b>Main</b><br><span class="sub">recovery session</span></td>
+        <td><code>46558194</code>: Prime embedder and recall-bench build against fastembed 7.8. <code>2df9e809</code>: chronis lockfile resolves fastembed 7.8 and image 0.25.10. Main CI green on both.</td>
+        <td>—</td>
+        <td><span class="status ok">None</span></td>
+      </tr>
+      <tr>
+        <td><b>hc-orchestrate + cos</b><br><span class="sub">recovery session</span></td>
+        <td>Skill merged (decebal-claude-skills #130), <code>cos hc watch</code> / <code>cos lock run</code> merged (chief-of-staff-v3 #34), installed and linked.</td>
+        <td>—</td>
+        <td><span class="status wait">You: merge cos-v3 #36</span></td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="grid two">
+  <div class="card">
+    <h2>Still to be worked on, not by you</h2>
+    <ul class="plain">
+      <li><b>#456 restack and first main-targeted CI</b>, queue conductor, after #455 merges.</li>
+      <li><b>Parquet ZSTD</b> design round 7 onward, zstd conductor, after your answers.</li>
+      <li><b>Resident read-model commits</b>: the half of retention the owner split out after round 3. A draft design exists; no flow is running on it.</li>
+      <li><b>Push through the gateway</b> for view changes: named in the queue brief as a separate flow; not started.</li>
+      <li><b>Longhand moving its team queue to <code>queue()</code></b>: not started; needs Longhand's meaning of <code>records_removed</code> and <code>requeued</code>.</li>
+      <li><b>Dependabot PRs #457–#461</b> are open against main; not looked at here.</li>
+      <li><b>#447 Stripe regional pricing</b> is a draft, last updated 2026-11-30; not part of this work.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h2>What I have not checked</h2>
+    <ul class="plain">
+      <li>The before/after figures come from the PR bodies, briefs and committed measurement JSON written by the conductors; I did not rerun the archive-copy measurements.</li>
+      <li>The ZSTD figures are measurements of the same columns written two ways, not a built feature.</li>
+      <li>Whether production has <code>ALLSOURCE_VIEWS</code> set on <code>allsource-core</code>.</li>
+      <li>Whether #456's CI on its next head passes the gateway end-to-end steps; they have run only locally.</li>
+      <li>The zstd conductor's 11 blocking findings beyond the verification rule; read them in its terminal or its review files.</li>
+    </ul>
+  </div>
+</div>
+
+</div>
+
+<script>
+const SVG = "http://www.w3.org/2000/svg";
+function el(tag, attrs, text) {
+  const n = document.createElementNS(SVG, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function bars(id, label, unit, rows) {
+  const host = document.getElementById(id);
+  const labelW = 230, valueW = 110, rowH = 22, gap = 4, groupGap = 14, W = 760;
+  const plotW = W - labelW - valueW;
+  const max = Math.max(...rows.flatMap(r => [r.before ?? 0, r.after ?? 0]));
+  let y = 6;
+  const svg = el("svg", { role: "img", "aria-label": label });
+  rows.forEach(r => {
+    const pairs = [["before", "b"], ["after", "a"]].filter(([k]) => r[k] !== undefined);
+    const groupH = pairs.length * (rowH + gap);
+    svg.appendChild(el("text", { class: "lbl", x: labelW - 10, y: y + groupH / 2 + 2, "text-anchor": "end" }, r.name));
+    pairs.forEach(([k, cls]) => {
+      const v = r[k];
+      const w = v === 0 ? 2 : Math.max(2, plotW * v / max);
+      svg.appendChild(el("rect", { class: cls, x: labelW, y: y + 2, width: w, height: rowH - 4, rx: 3 }));
+      svg.appendChild(el("text", { class: "val", x: labelW + w + 6, y: y + rowH / 2 + 4 }, (r.fmt ? r.fmt(v) : v.toLocaleString()) + (r.unit ?? unit)));
+      y += rowH + gap;
+    });
+    y += groupGap;
+  });
+  svg.insertBefore(el("line", { class: "base", x1: labelW, x2: labelW, y1: 0, y2: y - groupGap + 2 }), svg.firstChild);
+  svg.setAttribute("viewBox", `0 0 ${W} ${y}`);
+  host.appendChild(svg);
+}
+bars("retChart", "Longhand read-model journal before and after trim", " MB", [
+  { name: "Journal before last reset", before: 329.8, after: 0 },
+  { name: "Archived commit rows (thousands)", before: 19.86, after: 0, unit: "k", fmt: v => v.toFixed(2) },
+]);
+bars("qChart", "Queue end-to-end measurements through the gateway", "", [
+  { name: "50 items, 4 workers: drained in", after: 2.3, unit: " s", fmt: v => v.toFixed(1) },
+  { name: "Claim 409s while draining", after: 146, unit: "" },
+  { name: "Idle worker requests per 60 s", after: 3, unit: "" },
+]);
+bars("zChart", "Archive column size, Snappy against ZSTD level 3", " MB", [
+  { name: "Longhand payload column", before: 180.3, after: 57.5, fmt: v => v.toFixed(1) },
+  { name: "Team-queue payloads", before: 50.4, after: 15.6, fmt: v => v.toFixed(1) },
+  { name: "Skill payloads", before: 29.5, after: 6.5, fmt: v => v.toFixed(1) },
+]);
+document.getElementById("theme").addEventListener("click", () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme
+    ? root.dataset.theme === "dark"
+    : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark";
+});
+</script>
+</body>
+</html>
