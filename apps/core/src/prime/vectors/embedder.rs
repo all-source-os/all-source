@@ -152,9 +152,9 @@ impl TextEmbedder {
     /// Load the model via fastembed's HuggingFace download path.
     #[cfg(not(feature = "prime-bundled-model"))]
     fn try_from_network() -> anyhow::Result<TextEmbedding> {
-        TextEmbedding::try_new(
+        Ok(TextEmbedding::try_new(
             TextInitOptions::new(EmbeddingModel::AllMiniLML6V2).with_show_download_progress(false),
-        )
+        )?)
     }
 
     /// Embed a single string. Returns a `dimensions()`-length vector.
@@ -192,7 +192,10 @@ fn build_user_defined(
     let model = UserDefinedEmbeddingModel::new(onnx, tokenizer_files)
         .with_pooling(Pooling::Mean)
         .with_quantization(QuantizationMode::None);
-    TextEmbedding::try_new_from_user_defined(model, InitOptionsUserDefined::new())
+    Ok(TextEmbedding::try_new_from_user_defined(
+        model,
+        InitOptionsUserDefined::new(),
+    )?)
 }
 
 /// Resolve the offline model directory from env, if configured.
