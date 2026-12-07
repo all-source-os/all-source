@@ -1,0 +1,29 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hotd41yxln-019jv4a-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 44.21s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 1 test
+test store::read_model_trim::tests::a_compaction_triggered_during_a_rewrite_waits_for_the_rewrite_unit ... FAILED
+
+failures:
+
+---- store::read_model_trim::tests::a_compaction_triggered_during_a_rewrite_waits_for_the_rewrite_unit stdout ----
+
+thread 'store::read_model_trim::tests::a_compaction_triggered_during_a_rewrite_waits_for_the_rewrite_unit' (42806199) panicked at apps/core/src/store_read_model_trim_tests.rs:247:5:
+the triggered compaction ran before the rewrite unit released
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    store::read_model_trim::tests::a_compaction_triggered_during_a_rewrite_waits_for_the_rewrite_unit
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1956 filtered out; finished in 0.37s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

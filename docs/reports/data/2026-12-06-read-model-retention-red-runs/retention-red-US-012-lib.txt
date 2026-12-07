@@ -1,0 +1,40 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hot6r74ry3-0fgpetx-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 00s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 2 tests
+test infrastructure::persistence::storage_trim_pass::tests::a_mutation_guard_held_at_tenant_start_skips_the_tenant_busy ... FAILED
+test infrastructure::persistence::storage_trim_pass::tests::the_mutation_guard_is_free_before_each_tenant ... FAILED
+
+failures:
+
+---- infrastructure::persistence::storage_trim_pass::tests::a_mutation_guard_held_at_tenant_start_skips_the_tenant_busy stdout ----
+
+thread 'infrastructure::persistence::storage_trim_pass::tests::a_mutation_guard_held_at_tenant_start_skips_the_tenant_busy' (38453801) panicked at apps/core/src/infrastructure/persistence/storage_trim_pass_tests.rs:91:5:
+assertion `left == right` failed
+  left: []
+ right: [("alice", Skipped("busy"))]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- infrastructure::persistence::storage_trim_pass::tests::the_mutation_guard_is_free_before_each_tenant stdout ----
+
+thread 'infrastructure::persistence::storage_trim_pass::tests::the_mutation_guard_is_free_before_each_tenant' (38453802) panicked at apps/core/src/infrastructure/persistence/storage_trim_pass_tests.rs:68:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+
+
+failures:
+    infrastructure::persistence::storage_trim_pass::tests::a_mutation_guard_held_at_tenant_start_skips_the_tenant_busy
+    infrastructure::persistence::storage_trim_pass::tests::the_mutation_guard_is_free_before_each_tenant
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 1951 filtered out; finished in 0.12s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

@@ -1,0 +1,31 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hotu8azbm6-0nq4u3o-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 50s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 1 test
+test store::read_model_trim::tests::a_strict_retained_query_during_a_rewrite_is_served_as_without_the_pass ... FAILED
+
+failures:
+
+---- store::read_model_trim::tests::a_strict_retained_query_during_a_rewrite_is_served_as_without_the_pass stdout ----
+
+thread 'store::read_model_trim::tests::a_strict_retained_query_during_a_rewrite_is_served_as_without_the_pass' (46207880) panicked at apps/core/src/store_read_model_trim_tests.rs:556:5:
+assertion `left == right` failed
+  left: Err("Storage error: Strict retained read storage lock timed out")
+ right: Ok(([b0a7d061-2fec-488d-89a0-404c58a94785], 1))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    store::read_model_trim::tests::a_strict_retained_query_during_a_rewrite_is_served_as_without_the_pass
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1962 filtered out; finished in 4.17s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

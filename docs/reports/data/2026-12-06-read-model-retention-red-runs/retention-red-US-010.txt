@@ -1,0 +1,100 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hot5yh655y-07u2gh4-working`
+
+warning: unused import: `io::Write`
+ --> apps/core/src/infrastructure/persistence/erasure_rewrite_locked_tests.rs:7:5
+  |
+7 |     io::Write as _,
+  |     ^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `allsource-core` (lib test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.38s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 10 tests
+test infrastructure::persistence::storage_trim::tests::a_removed_count_that_differs_from_the_index_refuses_the_file ... FAILED
+test infrastructure::persistence::storage_trim::tests::a_legacy_flat_file_is_unreachable ... FAILED
+test infrastructure::persistence::storage_trim::tests::a_changed_file_is_left_for_the_next_pass ... FAILED
+test infrastructure::persistence::storage_trim::tests::size_and_link_limits_make_a_file_unreachable ... FAILED
+test infrastructure::persistence::storage_trim::tests::the_source_or_an_output_of_a_pending_repack_is_unreachable ... FAILED
+test infrastructure::persistence::storage_trim::tests::an_unreadable_receipt_skips_the_file ... FAILED
+test infrastructure::persistence::storage_trim::tests::the_rewrite_drops_exactly_the_candidates_and_keeps_everything_else ... FAILED
+test infrastructure::persistence::storage_trim::tests::a_held_mutation_guard_skips_without_waiting ... FAILED
+test infrastructure::persistence::storage_trim::tests::an_id_that_is_not_a_candidate_commit_refuses_the_file ... FAILED
+test infrastructure::persistence::storage_trim::tests::too_little_free_disk_skips_the_file ... FAILED
+
+failures:
+
+---- infrastructure::persistence::storage_trim::tests::a_removed_count_that_differs_from_the_index_refuses_the_file stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::a_removed_count_that_differs_from_the_index_refuses_the_file' (37893306) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- infrastructure::persistence::storage_trim::tests::a_legacy_flat_file_is_unreachable stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::a_legacy_flat_file_is_unreachable' (37893305) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim::tests::a_changed_file_is_left_for_the_next_pass stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::a_changed_file_is_left_for_the_next_pass' (37893303) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim::tests::size_and_link_limits_make_a_file_unreachable stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::size_and_link_limits_make_a_file_unreachable' (37893309) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim::tests::the_source_or_an_output_of_a_pending_repack_is_unreachable stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::the_source_or_an_output_of_a_pending_repack_is_unreachable' (37893311) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim::tests::an_unreadable_receipt_skips_the_file stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::an_unreadable_receipt_skips_the_file' (37893308) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim::tests::the_rewrite_drops_exactly_the_candidates_and_keeps_everything_else stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::the_rewrite_drops_exactly_the_candidates_and_keeps_everything_else' (37893310) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim::tests::a_held_mutation_guard_skips_without_waiting stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::a_held_mutation_guard_skips_without_waiting' (37893304) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim::tests::an_id_that_is_not_a_candidate_commit_refuses_the_file stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::an_id_that_is_not_a_candidate_commit_refuses_the_file' (37893307) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+---- infrastructure::persistence::storage_trim::tests::too_little_free_disk_skips_the_file stdout ----
+
+thread 'infrastructure::persistence::storage_trim::tests::too_little_free_disk_skips_the_file' (37893312) panicked at apps/core/src/infrastructure/persistence/storage_trim.rs:81:5:
+not implemented
+
+
+failures:
+    infrastructure::persistence::storage_trim::tests::a_changed_file_is_left_for_the_next_pass
+    infrastructure::persistence::storage_trim::tests::a_held_mutation_guard_skips_without_waiting
+    infrastructure::persistence::storage_trim::tests::a_legacy_flat_file_is_unreachable
+    infrastructure::persistence::storage_trim::tests::a_removed_count_that_differs_from_the_index_refuses_the_file
+    infrastructure::persistence::storage_trim::tests::an_id_that_is_not_a_candidate_commit_refuses_the_file
+    infrastructure::persistence::storage_trim::tests::an_unreadable_receipt_skips_the_file
+    infrastructure::persistence::storage_trim::tests::size_and_link_limits_make_a_file_unreachable
+    infrastructure::persistence::storage_trim::tests::the_rewrite_drops_exactly_the_candidates_and_keeps_everything_else
+    infrastructure::persistence::storage_trim::tests::the_source_or_an_output_of_a_pending_repack_is_unreachable
+    infrastructure::persistence::storage_trim::tests::too_little_free_disk_skips_the_file
+
+test result: FAILED. 0 passed; 10 failed; 0 ignored; 0 measured; 1932 filtered out; finished in 0.28s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

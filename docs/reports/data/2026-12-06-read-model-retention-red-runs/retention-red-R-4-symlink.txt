@@ -1,0 +1,63 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hotugmu7af-16m91ll-working`
+
+warning: type `MutationGuard` is more private than the item `storage_trim::trim_parquet_file`
+  --> apps/core/src/infrastructure/persistence/storage_trim.rs:89:1
+   |
+89 | / pub fn trim_parquet_file<G>(
+90 | |     _mutation: &MutationGuard,
+91 | |     root: &Path,
+92 | |     path: &Path,
+...  |
+97 | |     on_rename: impl FnOnce() -> G,
+98 | | ) -> Result<TrimOutcome> {
+   | |________________________^ function `storage_trim::trim_parquet_file` is reachable at visibility `pub`
+   |
+note: but type `MutationGuard` is only usable at visibility `pub(crate)`
+  --> apps/core/src/infrastructure/persistence/archive_repack.rs:50:1
+   |
+50 | pub(crate) struct MutationGuard {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `#[warn(private_interfaces)]` on by default
+
+warning: type `MutationGuard` is more private than the item `storage_trim_record::remove_stale_temporaries`
+   --> apps/core/src/infrastructure/persistence/storage_trim_record.rs:194:1
+    |
+194 | / pub fn remove_stale_temporaries(
+195 | |     _mutation: &super::archive_repack::MutationGuard,
+196 | |     tenant_dir: &Path,
+197 | | ) -> Result<Cleanup> {
+    | |____________________^ function `storage_trim_record::remove_stale_temporaries` is reachable at visibility `pub`
+    |
+note: but type `MutationGuard` is only usable at visibility `pub(crate)`
+   --> apps/core/src/infrastructure/persistence/archive_repack.rs:50:1
+    |
+ 50 | pub(crate) struct MutationGuard {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `allsource-core` (lib test) generated 3 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 16s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 1 test
+test infrastructure::persistence::storage_trim_record::tests::cleanup_follows_no_symlink_out_of_the_tenant ... FAILED
+
+failures:
+
+---- infrastructure::persistence::storage_trim_record::tests::cleanup_follows_no_symlink_out_of_the_tenant stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::cleanup_follows_no_symlink_out_of_the_tenant' (46290316) panicked at apps/core/src/infrastructure/persistence/storage_trim_record_tests.rs:241:5:
+["/var/folders/l0/hxk6b2l107l59n_v76sg2vp80000gn/T/.tmp9WZ13h/2026-12/.erasure-68a8087c-217b-4a90-b164-27e165964cca.pending"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    infrastructure::persistence::storage_trim_record::tests::cleanup_follows_no_symlink_out_of_the_tenant
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1963 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

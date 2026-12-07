@@ -197,6 +197,7 @@ fn assert_repaired_rows(directory: &Path, receipt: &RepackReceipt, expected: &[R
 
 #[test]
 fn repack_preserves_rows_and_original_with_byte_identical_idempotent_rollback() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("snapshot.parquet");
     let expected = rows(12, 2_048);
@@ -239,6 +240,7 @@ fn repack_preserves_rows_and_original_with_byte_identical_idempotent_rollback() 
 
 #[test]
 fn corrupt_archive_refuses_repair_and_preserves_source_bytes() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("corrupt.parquet");
     write_parquet(
@@ -260,6 +262,7 @@ fn corrupt_archive_refuses_repair_and_preserves_source_bytes() {
 
 #[test]
 fn oversized_single_row_refuses_repair_without_receipt_or_replacements() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("oversized-row.parquet");
     let limit = finalized_bytes(&rows(1, 128));
@@ -277,6 +280,7 @@ fn oversized_single_row_refuses_repair_without_receipt_or_replacements() {
 
 #[test]
 fn tampered_backup_fingerprint_refuses_rollback_and_preserves_replacements() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("snapshot.parquet");
     let expected = rows(8, 1_024);
@@ -300,6 +304,7 @@ fn tampered_backup_fingerprint_refuses_rollback_and_preserves_replacements() {
 
 #[test]
 fn repack_completed_retry_returns_same_receipt_after_source_retirement() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("snapshot.parquet");
     let expected = rows(12, 2_048);
@@ -324,6 +329,7 @@ fn repack_completed_retry_returns_same_receipt_after_source_retirement() {
 
 #[test]
 fn pending_repair_retry_preserves_rows_through_boot_cleanup() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("snapshot.parquet");
     let expected = rows(12, 2_048);
@@ -373,6 +379,7 @@ fn pending_repair_retry_preserves_rows_through_boot_cleanup() {
 
 #[test]
 fn tampered_replacement_refuses_rollback_without_mutation() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("snapshot.parquet");
     let expected = rows(8, 1_024);
@@ -404,6 +411,7 @@ fn tampered_replacement_refuses_rollback_without_mutation() {
 
 #[test]
 fn consumed_replacement_refuses_rollback_without_mutation() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     let directory = TempDir::new().expect("archive directory");
     let source = directory.path().join("snapshot.parquet");
     let expected = rows(8, 1_024);
@@ -459,6 +467,7 @@ fn competing_directory_lock_handles_refuse_concurrent_maintenance() {
 
 #[test]
 fn default_32_mib_boundary_repack_preserves_rows_and_versions() {
+    let _serial = crate::infrastructure::persistence::archive_repack::MUTATION_GUARD_TESTS.lock();
     const FILE_LIMIT: u64 = 32 * 1024 * 1024;
     const REPAIR_DECODED_LIMIT: i64 = 128 * 1024 * 1024;
     let directory = TempDir::new().expect("archive directory");

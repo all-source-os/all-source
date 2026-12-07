@@ -101,7 +101,7 @@ impl ParquetStorage {
         rows: &[u64],
         tenant_id: &str,
         budget: &mut ArchiveReadBudget,
-    ) -> Result<Vec<Event>> {
+    ) -> Result<FeedRows> {
         budget.check()?;
         let file = File::open(path).map_err(|error| unreadable(path, error))?;
         let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
@@ -141,9 +141,7 @@ impl ParquetStorage {
             group_start = group_end;
         }
         if wanted.next().is_some() {
-            return Err(AllSourceError::StorageError(
-                "feed row is past the end of its archive file".into(),
-            ));
+            return Ok(FeedRows::PastEnd);
         }
         let mut events = Vec::with_capacity(rows.len());
         for batch in builder
@@ -162,6 +160,15 @@ impl ParquetStorage {
                 "archive file returned a different number of feed rows".into(),
             ));
         }
-        Ok(events)
+        Ok(FeedRows::Read(events))
     }
+}
+
+/// What one archive file held at the requested feed rows.
+#[derive(Debug)]
+pub(crate) enum FeedRows {
+    Read(Vec<Event>),
+    /// A requested row lies past the end of the file, as after a rewrite
+    /// that removed rows; the caller remaps instead of failing.
+    PastEnd,
 }

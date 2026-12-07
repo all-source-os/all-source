@@ -54,7 +54,7 @@ fn heap_live_bytes() -> u64 {
 use allsource_core::replication::{ReplicationMode, WalReceiver, WalShipper};
 use allsource_core::{
     api_v1,
-    api_v1::NodeRole,
+    api_v1::{AtomicNodeRole, NodeRole},
     auth::AuthManager,
     config::ServerConfig,
     domain::repositories::TenantRepository,
@@ -113,6 +113,10 @@ async fn main() -> Result<()> {
 
     // Detect node role from environment
     let role = NodeRole::from_env();
+    // The one atomic `promote_handler` writes; the read-model trim reads it
+    // before each tenant, so a follower promoted at runtime trims from the
+    // next tick.
+    let node_role = AtomicNodeRole::new(role);
 
     tracing::info!(
         "🌟 AllSource Core v{} starting...",
@@ -294,6 +298,13 @@ async fn main() -> Result<()> {
     // Step 4: the only thing that drives the per-tenant compaction sweep,
     // and so the only thing that applies retention — a tenant's TTL is
     // enforced inside the sweep, not on its own cadence (gh#321).
+    let trim_enabled = std::env::var("ALLSOURCE_READ_MODEL_TRIM")
+        .is_ok_and(|value| matches!(value.as_str(), "1" | "true"));
+    if trim_enabled && store.compaction_manager().is_none() {
+        tracing::warn!(
+            "ALLSOURCE_READ_MODEL_TRIM is set but compaction is off; the read-model trim runs on the compaction tick and will not run"
+        );
+    }
     if let Some(manager) = store.compaction_manager() {
         let interval = std::time::Duration::from_secs(
             manager
@@ -309,26 +320,39 @@ async fn main() -> Result<()> {
         // their own unit test, so an alarm on them read zero however many sweeps
         // had run (gh#321).
         let sweep_metrics = store.metrics();
+        let trim_store = Arc::clone(&store);
+        let trim_role = node_role.clone();
+        let trim_state = Arc::new(parking_lot::Mutex::new(
+            allsource_core::infrastructure::persistence::storage_trim_pass::TrimPassState::default(
+            ),
+        ));
         tracing::info!(
             last_compaction = ?manager.last_compaction(),
             first_sweep_in_secs = first_delay.as_secs(),
+            read_model_trim = trim_enabled,
             "Compaction sweep scheduled"
         );
         tokio::spawn(async move {
             tokio::time::sleep(first_delay).await;
-            let mut ticker = tokio::time::interval(interval);
+            let mut ticker = EventStore::compaction_ticker(interval);
             loop {
                 ticker.tick().await;
                 let manager = Arc::clone(&manager);
-                // One sweep at a time. `spawn_blocking` is awaited before the
-                // next tick is read, and `tokio::time::interval` drops missed
-                // ticks rather than queueing them, so a sweep that outlives
-                // its interval cannot overlap the next.
+                let trim_store = Arc::clone(&trim_store);
+                let trim_role = trim_role.clone();
+                let trim_state = Arc::clone(&trim_state);
+                // `spawn_blocking` is awaited before the next tick is read, so
+                // ticks never overlap.
                 let result = tokio::task::spawn_blocking(move || {
-                    if !manager.should_compact() {
-                        return None;
+                    let mut state = trim_state.lock();
+                    let (sweep, trim) = trim_store.compaction_tick(
+                        &manager,
+                        trim_enabled.then_some((&trim_role, &mut *state)),
+                    );
+                    if let Some(trim) = trim {
+                        log_read_model_trim(trim);
                     }
-                    Some(manager.compact())
+                    sweep
                 })
                 .await;
                 match result {
@@ -585,7 +609,7 @@ async fn main() -> Result<()> {
         rate_limiter,
         service_container,
         &gate,
-        role,
+        node_role,
         wal_shipper,
         wal_receiver,
         replication_port,
@@ -614,6 +638,27 @@ async fn main() -> Result<()> {
     }
     tracing::info!("🛑 AllSource Core shutdown complete");
     Ok(())
+}
+
+/// Errors are logged; the next tick retries.
+fn log_read_model_trim(
+    result: allsource_core::error::Result<
+        allsource_core::infrastructure::persistence::storage_trim_pass::PassReport,
+    >,
+) {
+    match result {
+        Ok(report) if report.files_rewritten > 0 || !report.refused.is_empty() => tracing::info!(
+            files_rewritten = report.files_rewritten,
+            rows_removed = report.rows_removed,
+            refused = ?report.refused,
+            skipped = ?report.skipped,
+            "Read-model trim pass complete"
+        ),
+        Ok(report) => {
+            tracing::debug!(skipped = ?report.skipped, "Read-model trim pass found nothing to trim");
+        }
+        Err(error) => tracing::warn!("Read-model trim pass failed: {error}"),
+    }
 }
 
 /// Every 60 s: apply the cache budget, which otherwise runs only when a tenant

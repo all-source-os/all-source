@@ -1,0 +1,72 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-134nupi0ug7ck/s-hot5dy0o4i-08f9s0t-working`
+
+warning: `allsource-core` (lib) generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_migrate_storage-1alto7xn0qz85/s-hot5ectueq-1exefhv-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_erase-2v3p6mnhr1y4c/s-hot5ectv3j-0i6l2e8-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_repack_archive-04ev69axa2nhc/s-hot5ectv9z-18nzf65-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_admin-0txge2pfbw47p/s-hot5ectvex-0e2xwiy-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/event_history-1e97foplf2mzp/s-hot5ectvbc-1jf81kk-working`
+
+warning: `allsource-core` (bin "allsource-admin") generated 1 warning
+warning: `allsource-core` (bin "allsource-repack-archive") generated 1 warning
+warning: `allsource-core` (bin "allsource-erase") generated 1 warning
+warning: `allsource-core` (bin "allsource-migrate-storage") generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_sentinel-03jmg6i1obxof/s-hot5ectukb-0975t1p-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-1szhbhp1pjdsp/s-hot5ecturh-0much80-working`
+
+warning: `allsource-core` (bin "allsource-sentinel") generated 1 warning
+warning: `allsource-core` (test "event_history") generated 1 warning
+warning: `allsource-core` (bin "allsource-core") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 38.21s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/event_history.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/event_history-95a34a929923006f)
+
+running 13 tests
+test missing_inventory_reports_partial_and_rejects_mixed_selectors ... ok
+test gateway_bearer_is_authenticated_on_history_routes ... ok
+test tenant_admin_cannot_use_gateway_tenant_selector ... ok
+test snapshot_observes_whole_concurrent_batches ... ok
+test failed_configured_storage_or_wal_recovery_refuses_history ... ok
+test legacy_archive_cannot_place_a_row_across_a_submicrosecond_boundary ... ok
+test an_evidence_miss_on_a_tenant_without_read_models_stays_complete ... ok
+test a_manifest_naming_a_merged_input_keeps_the_inventory_error ... ok
+test certified_history_refuses_a_read_model_journal ... FAILED
+test submicrosecond_history_survives_flush_and_preserves_citation_time ... ok
+test an_evidence_miss_on_a_tenant_holding_a_read_model_is_partial ... FAILED
+test missing_or_unreadable_retained_segment_never_reports_complete ... ok
+test persisted_and_hot_history_has_total_order_half_open_bounds_and_exact_citations ... ok
+
+failures:
+
+---- certified_history_refuses_a_read_model_journal stdout ----
+
+thread 'certified_history_refuses_a_read_model_journal' (37668709) panicked at apps/core/tests/event_history.rs:393:5:
+assertion `left == right` failed: {"coverage":"complete","entity_id":"read-model:0123456789abcdef","event_id":null,"events":[{"entity_id":"read-model:0123456789abcdef","event_type":"allsource.read_model.committed","id":"00000000-0000-0000-0000-000000000002","metadata":null,"payload":{"changes":{"k":1},"checkpoint":{"epoch":1,"position":0},"expected_revision":0,"ready":true,"reset":true},"tenant_id":"shop","timestamp":"2026-11-20T00:00:00Z","version":1}],"protocol":"retained-history-v1","read_point":"2026-12-05T22:37:05.809061Z","since":"2026-11-20T00:00:00Z","tenant_id":"shop","truncated":false,"until":"2026-11-21T00:00:00Z"}
+  left: 200
+ right: 400
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- an_evidence_miss_on_a_tenant_holding_a_read_model_is_partial stdout ----
+
+thread 'an_evidence_miss_on_a_tenant_holding_a_read_model_is_partial' (37668707) panicked at apps/core/tests/event_history.rs:408:5:
+assertion `left == right` failed
+  left: String("complete")
+ right: "partial"
+
+
+failures:
+    an_evidence_miss_on_a_tenant_holding_a_read_model_is_partial
+    certified_history_refuses_a_read_model_journal
+
+test result: FAILED. 11 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+error: test failed, to rerun pass `-p allsource-core --test event_history`
+
+[exited with code 101]

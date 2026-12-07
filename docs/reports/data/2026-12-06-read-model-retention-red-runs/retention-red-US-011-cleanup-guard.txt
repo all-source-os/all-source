@@ -1,0 +1,37 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hot6aumwmd-0c98dwt-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 15s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 9 tests
+test infrastructure::persistence::storage_trim_record::tests::an_unparseable_or_missing_record_reads_as_absent ... ok
+test infrastructure::persistence::storage_trim_record::tests::a_settled_unchanged_tenant_is_skipped ... ok
+test infrastructure::persistence::storage_trim_record::tests::a_hard_linked_file_that_lost_its_link_ends_the_skip ... ok
+test infrastructure::persistence::storage_trim_record::tests::the_write_syncs_the_file_then_renames_then_syncs_the_directory ... ok
+test infrastructure::persistence::storage_trim_record::tests::the_digest_ignores_listing_order_and_sees_any_fingerprint_change ... ok
+test infrastructure::persistence::storage_trim_record::tests::only_a_manifest_without_models_proves_a_tenant_holds_none ... ok
+test infrastructure::persistence::storage_trim_record::tests::a_partition_whose_directory_guard_is_held_keeps_its_temporary ... FAILED
+test infrastructure::persistence::storage_trim_record::tests::a_record_round_trips ... ok
+test infrastructure::persistence::storage_trim_record::tests::only_exactly_named_temporaries_are_removed ... ok
+
+failures:
+
+---- infrastructure::persistence::storage_trim_record::tests::a_partition_whose_directory_guard_is_held_keeps_its_temporary stdout ----
+
+thread 'infrastructure::persistence::storage_trim_record::tests::a_partition_whose_directory_guard_is_held_keeps_its_temporary' (38082499) panicked at apps/core/src/infrastructure/persistence/storage_trim_record_tests.rs:215:5:
+assertion failed: cleanup.busy
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    infrastructure::persistence::storage_trim_record::tests::a_partition_whose_directory_guard_is_held_keeps_its_temporary
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 1942 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

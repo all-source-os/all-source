@@ -1,0 +1,49 @@
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-183b59ej96xzf/s-hot3r6zvrr-1l8u7kh-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.72s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-c1757c9183f7da31)
+
+running 4 tests
+test infrastructure::persistence::archive_budget::maintenance_tests::a_fresh_budget_per_batch_stands_in_for_a_release ... FAILED
+test infrastructure::persistence::archive_budget::maintenance_tests::the_file_profile_bounds_one_file_and_its_predicate_decode ... FAILED
+test infrastructure::persistence::archive_budget::maintenance_tests::the_listing_profile_admits_large_tenants_and_any_file_size ... FAILED
+test infrastructure::persistence::archive_budget::maintenance_tests::the_batch_profile_bounds_one_batch_of_kept_payloads ... FAILED
+
+failures:
+
+---- infrastructure::persistence::archive_budget::maintenance_tests::a_fresh_budget_per_batch_stands_in_for_a_release stdout ----
+
+thread 'infrastructure::persistence::archive_budget::maintenance_tests::a_fresh_budget_per_batch_stands_in_for_a_release' (36321314) panicked at apps/core/src/infrastructure/persistence/archive_budget.rs:59:9:
+not implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- infrastructure::persistence::archive_budget::maintenance_tests::the_file_profile_bounds_one_file_and_its_predicate_decode stdout ----
+
+thread 'infrastructure::persistence::archive_budget::maintenance_tests::the_file_profile_bounds_one_file_and_its_predicate_decode' (36321316) panicked at apps/core/src/infrastructure/persistence/archive_budget.rs:55:9:
+not implemented
+
+---- infrastructure::persistence::archive_budget::maintenance_tests::the_listing_profile_admits_large_tenants_and_any_file_size stdout ----
+
+thread 'infrastructure::persistence::archive_budget::maintenance_tests::the_listing_profile_admits_large_tenants_and_any_file_size' (36321317) panicked at apps/core/src/infrastructure/persistence/archive_budget.rs:51:9:
+not implemented
+
+---- infrastructure::persistence::archive_budget::maintenance_tests::the_batch_profile_bounds_one_batch_of_kept_payloads stdout ----
+
+thread 'infrastructure::persistence::archive_budget::maintenance_tests::the_batch_profile_bounds_one_batch_of_kept_payloads' (36321315) panicked at apps/core/src/infrastructure/persistence/archive_budget.rs:59:9:
+not implemented
+
+
+failures:
+    infrastructure::persistence::archive_budget::maintenance_tests::a_fresh_budget_per_batch_stands_in_for_a_release
+    infrastructure::persistence::archive_budget::maintenance_tests::the_batch_profile_bounds_one_batch_of_kept_payloads
+    infrastructure::persistence::archive_budget::maintenance_tests::the_file_profile_bounds_one_file_and_its_predicate_decode
+    infrastructure::persistence::archive_budget::maintenance_tests::the_listing_profile_admits_large_tenants_and_any_file_size
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 1910 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

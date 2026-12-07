@@ -1,0 +1,134 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-183b59ej96xzf/s-hot3r6zvrr-1l8u7kh-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 34.95s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-c1757c9183f7da31)
+
+running 16 tests
+test infrastructure::persistence::storage_model_journal::tests::a_version_that_skips_the_counter_refuses ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::a_journal_without_a_reset_has_no_candidates ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::a_journal_starting_at_its_reset_has_no_candidates ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::an_undecodable_row_below_r_is_a_candidate ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::an_undecodable_row_at_or_above_r_refuses ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::a_vanished_file_skips_the_tenant ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::a_gap_after_r_refuses ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::every_copy_of_a_candidate_is_dropped_and_duplicates_above_r_pass ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::an_unreadable_file_is_recorded_unindexed ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::two_ids_at_one_version_above_r_refuse ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::verdicts_report_each_entity_and_its_max_version ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::an_undecodable_head_is_indexed_without_a_head ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::a_file_over_the_size_limit_is_recorded_unindexed ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::the_index_keeps_only_read_model_commits ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::an_archived_journal_trims_below_its_newest_reset ... FAILED
+test infrastructure::persistence::storage_model_journal::tests::a_file_over_the_decode_budget_is_recorded_unindexed ... FAILED
+
+failures:
+
+---- infrastructure::persistence::storage_model_journal::tests::a_version_that_skips_the_counter_refuses stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::a_version_that_skips_the_counter_refuses' (36319156) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::a_journal_without_a_reset_has_no_candidates stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::a_journal_without_a_reset_has_no_candidates' (36319154) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::a_journal_starting_at_its_reset_has_no_candidates stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::a_journal_starting_at_its_reset_has_no_candidates' (36319153) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::an_undecodable_row_below_r_is_a_candidate stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::an_undecodable_row_below_r_is_a_candidate' (36319160) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::an_undecodable_row_at_or_above_r_refuses stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::an_undecodable_row_at_or_above_r_refuses' (36319159) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::a_vanished_file_skips_the_tenant stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::a_vanished_file_skips_the_tenant' (36319155) panicked at apps/core/src/infrastructure/persistence/archive_budget.rs:55:9:
+not implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- infrastructure::persistence::storage_model_journal::tests::a_gap_after_r_refuses stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::a_gap_after_r_refuses' (36319152) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::every_copy_of_a_candidate_is_dropped_and_duplicates_above_r_pass stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::every_copy_of_a_candidate_is_dropped_and_duplicates_above_r_pass' (36319162) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::an_unreadable_file_is_recorded_unindexed stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::an_unreadable_file_is_recorded_unindexed' (36319161) panicked at apps/core/src/infrastructure/persistence/archive_budget.rs:55:9:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::two_ids_at_one_version_above_r_refuse stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::two_ids_at_one_version_above_r_refuse' (36319164) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::verdicts_report_each_entity_and_its_max_version stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::verdicts_report_each_entity_and_its_max_version' (36319165) panicked at apps/core/src/infrastructure/persistence/storage_model_journal.rs:104:5:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::an_undecodable_head_is_indexed_without_a_head stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::an_undecodable_head_is_indexed_without_a_head' (36319158) panicked at apps/core/src/infrastructure/persistence/archive_budget.rs:55:9:
+not implemented
+
+---- infrastructure::persistence::storage_model_journal::tests::a_file_over_the_size_limit_is_recorded_unindexed stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::a_file_over_the_size_limit_is_recorded_unindexed' (36319151) panicked at apps/core/src/infrastructure/persistence/storage_model_journal_tests.rs:71:14:
+called `Result::unwrap()` on an `Err` value: InvalidInput("read model checkpoint is outside current feed generation")
+
+---- infrastructure::persistence::storage_model_journal::tests::the_index_keeps_only_read_model_commits stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::the_index_keeps_only_read_model_commits' (36319163) panicked at apps/core/src/infrastructure/persistence/storage_model_journal_tests.rs:71:14:
+called `Result::unwrap()` on an `Err` value: InvalidInput("read model checkpoint is outside current feed generation")
+
+---- infrastructure::persistence::storage_model_journal::tests::an_archived_journal_trims_below_its_newest_reset stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::an_archived_journal_trims_below_its_newest_reset' (36319157) panicked at apps/core/src/infrastructure/persistence/storage_model_journal_tests.rs:71:14:
+called `Result::unwrap()` on an `Err` value: InvalidInput("read model checkpoint is outside current feed generation")
+
+---- infrastructure::persistence::storage_model_journal::tests::a_file_over_the_decode_budget_is_recorded_unindexed stdout ----
+
+thread 'infrastructure::persistence::storage_model_journal::tests::a_file_over_the_decode_budget_is_recorded_unindexed' (36319150) panicked at apps/core/src/infrastructure/persistence/storage_model_journal_tests.rs:71:14:
+called `Result::unwrap()` on an `Err` value: InvalidInput("read model checkpoint is outside current feed generation")
+
+
+failures:
+    infrastructure::persistence::storage_model_journal::tests::a_file_over_the_decode_budget_is_recorded_unindexed
+    infrastructure::persistence::storage_model_journal::tests::a_file_over_the_size_limit_is_recorded_unindexed
+    infrastructure::persistence::storage_model_journal::tests::a_gap_after_r_refuses
+    infrastructure::persistence::storage_model_journal::tests::a_journal_starting_at_its_reset_has_no_candidates
+    infrastructure::persistence::storage_model_journal::tests::a_journal_without_a_reset_has_no_candidates
+    infrastructure::persistence::storage_model_journal::tests::a_vanished_file_skips_the_tenant
+    infrastructure::persistence::storage_model_journal::tests::a_version_that_skips_the_counter_refuses
+    infrastructure::persistence::storage_model_journal::tests::an_archived_journal_trims_below_its_newest_reset
+    infrastructure::persistence::storage_model_journal::tests::an_undecodable_head_is_indexed_without_a_head
+    infrastructure::persistence::storage_model_journal::tests::an_undecodable_row_at_or_above_r_refuses
+    infrastructure::persistence::storage_model_journal::tests::an_undecodable_row_below_r_is_a_candidate
+    infrastructure::persistence::storage_model_journal::tests::an_unreadable_file_is_recorded_unindexed
+    infrastructure::persistence::storage_model_journal::tests::every_copy_of_a_candidate_is_dropped_and_duplicates_above_r_pass
+    infrastructure::persistence::storage_model_journal::tests::the_index_keeps_only_read_model_commits
+    infrastructure::persistence::storage_model_journal::tests::two_ids_at_one_version_above_r_refuse
+    infrastructure::persistence::storage_model_journal::tests::verdicts_report_each_entity_and_its_max_version
+
+test result: FAILED. 0 passed; 16 failed; 0 ignored; 0 measured; 1898 filtered out; finished in 0.08s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

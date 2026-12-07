@@ -274,6 +274,11 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Core memory bound: review round 17](plans/2026-11-12-core-memory-bound-design-review-r17.md): review round record.
 - [Core memory bound: plan](plans/2026-11-12-core-memory-bound-plan.md): quality gates, the testing approach and the stories from manifest commits through the S1 run.
 - [SDK work queues: brief](plans/2026-12-05-sdk-work-queues-brief.md): a queue API in all four SDKs over OCC claims, an open-set view and change-driven workers; Longhand's queue reads ~1,800 times per changed item today.
+- [Read-model commit retention: brief](plans/2026-12-05-read-model-retention-brief.md) and [design](plans/2026-12-05-read-model-retention-design.md): trim each read model's commits older than its newest reset, after a continuity check on an index of the archived commits; restore folds from the newest reset. Reviews r1a–r3b, t1a–t12b and the clean [confirming review](plans/2026-12-05-read-model-retention-design-review.md).
+- [Read-model commit retention: plan](plans/2026-12-05-read-model-retention-plan.md): quality gates, the testing trophy and the stories from the Fly data-directory check and the `--check-trim` run through the archive-copy trim acceptance. [Trim acceptance](reports/data/2026-12-05-read-model-retention-trim-acceptance.json): on Longhand's archive copy the pass removes 19,860 archived commit rows, every model restores through Core with the same revision and digest, and `bytes_before_last_reset` falls to 0.
+- [Read-model commit retention: code review](plans/2026-12-06-read-model-retention-code-review.md): findings. ISA matrix rows without a test, `--scratch` overlapping `--storage`, and the peak-RSS ceiling in no gate. [Round 2](plans/2026-12-06-read-model-retention-code-review-r2.md): every round 1 finding resolved; one nit (the design's WRITE row omits the failed-rename cleanup) recorded at Reflect by owner decision.
+- [Read-model commit trim: evidence report](reports/2026-12-06-read-model-retention-trim.html): PR #455's pr-proof report, before anchored to the merge base `0c753457`, after to the pre-rebase commit `d8f07dec` that produced the figures, the steps to re-run the acceptance on an archive copy, and the limits. The [red-run record](reports/data/2026-12-06-read-model-retention-red-runs/README.md) holds each new test's failing run.
+- [Read-model commits out of the resident set: design draft](plans/2026-12-05-read-model-resident-commits-design-draft.md): split from the retention flow after three review rounds; carries the open findings.
 
 ### Proposals
 
@@ -293,6 +298,8 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Prime Hound and Graphify](proposals/PRIME_HOUND_GRAPHIFY_ANALYSIS.md): analysis of offering Graphify's capabilities as a Prime extension; not yet scheduled.
 - [Prime as a stateless engine over Core](proposals/PRIME_STATELESS_OVER_CORE.md): the design for Prime without its own state.
 - [Prime voice file](proposals/PRIME_VOICE_FILE.md): a durable, queryable identity index; a proposal with a shipped thin layer.
+- [Work queues on Core, through the SDKs](proposals/QUEUES_ON_CORE.md): item events with OCC claims, an open-set view, change-driven workers; Longhand's queue is read ~1,800 times per changed item today; proposal, 2026-12-05.
+- [Read-model commit retention](proposals/READ_MODEL_COMMIT_RETENTION.md): read-model commits are 39% of Longhand's resident payload memory, 74.8% of them before a reset; superseded team-queue snapshots another 43%; keep commits durable but not resident, trim before the last reset, retain snapshot generations by rule; proposal, 2026-12-05.
 - [Regional independence](proposals/REGIONAL_INDEPENDENCE.md): steps 1 and 2 of the proposal; steps 3 to 5 not planned.
 - [Self-service onboarding gap analysis](proposals/SELF_SERVICE_ONBOARDING.md): gaps in self-service onboarding, dated 2026-03-27.
 - [Skill and text storage in Core](proposals/SKILL_TEXT_STORAGE.md): content-addressed blobs, a hash manifest for the skill catalog, and payloads as bytes in memory; proposal, 2026-12-05.
@@ -321,6 +328,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Infrastructure costs status (2026-11-28)](reports/2026-11-28-infra-costs-status.html): Fly down $17.19/month to $127.68, gateway egress down to 2.25 GB/day, Core's 16 GB sizing.
 - [Infrastructure costs status (2026-12-04)](reports/2026-12-04-infra-costs-status.md): effect of the November measures, the Fly dashboard questions answered, Longhand's remaining read load, Core ready for 12 GB.
 - [Tenant-scoped entity versions (2026-12-05)](reports/2026-12-05-tenant-scoped-entity-versions.md): every site that keyed the concurrency counter by entity id alone, and why the version manifest needed no migration.
+- [Text storage measurements (2026-12-05)](reports/2026-12-05-text-storage-measurements.md): skills are 2.9% of Longhand's resident payload memory; read-model commits and team-queue events 83%; Parquet ZSTD 3.1× smaller than Snappy.
 - [Stand-up: retention, SDK work queues, Parquet ZSTD (2026-12-07)](reports/2026-12-07-sdk-queue-standup.html): before and after for #455 and #456, what a merge does, where each flow is blocked, and the owner's actions in order.
 
 ### Verification reports

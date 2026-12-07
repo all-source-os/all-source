@@ -1,0 +1,74 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-134nupi0ug7ck/s-hot49bd29s-1tk1s18-working`
+
+warning: `allsource-core` (lib) generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_migrate_storage-1alto7xn0qz85/s-hot4aqxqym-1hg67ts-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_erase-2v3p6mnhr1y4c/s-hot4aqxdas-1uamddg-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_repack_archive-04ev69axa2nhc/s-hot4aqxr08-112w1qh-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/shared_read_model-2tbv5hfgm4uv4/s-hot4aqzc65-0ktyimt-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_admin-0txge2pfbw47p/s-hot4aqxx5a-0fqp953-working`
+
+warning: `allsource-core` (bin "allsource-erase") generated 1 warning
+warning: `allsource-core` (bin "allsource-repack-archive") generated 1 warning
+warning: `allsource-core` (bin "allsource-migrate-storage") generated 1 warning
+warning: `allsource-core` (bin "allsource-admin") generated 1 warning
+warning: `allsource-core` (test "shared_read_model") generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_sentinel-03jmg6i1obxof/s-hot4aqxr09-0uagsyo-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-1szhbhp1pjdsp/s-hot4aqxbpx-0gwxden-working`
+
+warning: `allsource-core` (bin "allsource-sentinel") generated 1 warning
+warning: `allsource-core` (bin "allsource-core") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 45s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/shared_read_model.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/shared_read_model-b81f4e21d12dd091)
+
+running 13 tests
+test filtered_feed_positions_preserve_source_gaps ... ok
+test feed_is_tenant_scoped_bounded_and_ignores_projection_writes ... ok
+test model_cache_eviction_restores_durable_state ... ok
+test same_model_name_has_independent_tenant_write_revisions ... ok
+test checkpoint_and_projection_commit_atomically_and_reject_stale_writers ... ok
+test pages_bound_bytes_and_checkpoint_only_updates_preserve_content_revision ... ok
+test durable_journal_survives_restart_and_old_feed_cursor_refuses ... ok
+test restore_folds_from_the_newest_reset_past_an_undecodable_payload_below_it ... FAILED
+test restore_folds_from_the_newest_reset_past_a_rejected_change_below_it ... FAILED
+test restore_fails_closed_on_an_undecodable_payload_after_the_newest_reset ... ok
+test restore_folds_from_the_newest_reset_past_a_gap_below_it ... FAILED
+test read_model_restores_when_tenant_history_exceeds_strict_budget ... ok
+test evicting_one_tenant_preserves_other_tenants_feed_cursor ... ok
+
+failures:
+
+---- restore_folds_from_the_newest_reset_past_an_undecodable_payload_below_it stdout ----
+
+thread 'restore_folds_from_the_newest_reset_past_an_undecodable_payload_below_it' (36718039) panicked at apps/core/tests/shared_read_model.rs:424:6:
+called `Result::unwrap()` on an `Err` value: SerializationError(Error("missing field `expected_revision`", line: 0, column: 0))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- restore_folds_from_the_newest_reset_past_a_rejected_change_below_it stdout ----
+
+thread 'restore_folds_from_the_newest_reset_past_a_rejected_change_below_it' (36718038) panicked at apps/core/tests/shared_read_model.rs:435:6:
+called `Result::unwrap()` on an `Err` value: InvalidInput("read model key exceeds 512 bytes")
+
+---- restore_folds_from_the_newest_reset_past_a_gap_below_it stdout ----
+
+thread 'restore_folds_from_the_newest_reset_past_a_gap_below_it' (36718037) panicked at apps/core/tests/shared_read_model.rs:412:6:
+called `Result::unwrap()` on an `Err` value: StorageError("read model journal is incomplete")
+
+
+failures:
+    restore_folds_from_the_newest_reset_past_a_gap_below_it
+    restore_folds_from_the_newest_reset_past_a_rejected_change_below_it
+    restore_folds_from_the_newest_reset_past_an_undecodable_payload_below_it
+
+test result: FAILED. 10 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+error: test failed, to rerun pass `-p allsource-core --test shared_read_model`
+
+[exited with code 101]

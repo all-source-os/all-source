@@ -1,0 +1,29 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2jesx5dx5oy14/s-hotu103bme-0a2kukh-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 19s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-58658944cd27a365)
+
+running 1 test
+test store::read_model_trim::tests::three_ticks_on_an_active_tenant_complete_the_trim_without_busy_skips ... FAILED
+
+failures:
+
+---- store::read_model_trim::tests::three_ticks_on_an_active_tenant_complete_the_trim_without_busy_skips stdout ----
+
+thread 'store::read_model_trim::tests::three_ticks_on_an_active_tenant_complete_the_trim_without_busy_skips' (46036915) panicked at apps/core/src/store_read_model_trim_tests.rs:494:9:
+tick 0: PassReport { tenants: [("alice", Skipped("busy"))], skipped: {"busy": 1}, refused: {}, files_rewritten: 0, rows_removed: 0, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    store::read_model_trim::tests::three_ticks_on_an_active_tenant_complete_the_trim_without_busy_skips
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1961 filtered out; finished in 0.15s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

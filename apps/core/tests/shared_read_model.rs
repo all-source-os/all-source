@@ -2,6 +2,7 @@ use allsource_core::{
     domain::entities::Event,
     store::{
         EventStore, EventStoreConfig,
+        feed::{FeedCursor, MODEL_EVENT},
         read_model::{MAX_PAGE_BYTES, ModelCommit},
     },
 };
@@ -350,4 +351,135 @@ fn read_model_restores_when_tenant_history_exceeds_strict_budget() {
     assert_eq!(page.revision, 2);
     assert_eq!(page.rows["q/one"]["status"], "queued");
     assert_eq!(page.rows["q/two"]["status"], "done");
+}
+
+fn model_entity(tenant: &str, name: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut identity = Sha256::new();
+    identity.update(tenant.as_bytes());
+    identity.update([0]);
+    identity.update(name.as_bytes());
+    format!("read-model:{:x}", identity.finalize())
+}
+
+fn planted(expected_revision: u64, reset: bool, key: &str) -> Value {
+    serde_json::to_value(ModelCommit {
+        expected_revision,
+        checkpoint: FeedCursor::default(),
+        ready: true,
+        reset,
+        changes: BTreeMap::from([(key.to_owned(), Some(json!(key)))]),
+    })
+    .unwrap()
+}
+
+/// Writes `payloads` as model `board`'s journal, bypassing the commit API so
+/// the journal can hold what the API would refuse, then reads the model from a
+/// fresh store, which restores it from the archive.
+fn restore_planted(payloads: Vec<Value>) -> allsource_core::Result<Vec<String>> {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let store = EventStore::with_config(EventStoreConfig::with_persistence(dir.path()));
+        for payload in payloads {
+            store
+                .ingest(
+                    &Event::from_strings(
+                        MODEL_EVENT.into(),
+                        model_entity("alice", "board"),
+                        "alice".into(),
+                        payload,
+                        None,
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        store.checkpoint().unwrap();
+    }
+    let store = EventStore::with_config(EventStoreConfig::with_persistence(dir.path()));
+    let page = store.read_model_page("alice", "board", "", None, 100, None)?;
+    Ok(page.rows.into_keys().collect())
+}
+
+#[test]
+fn restore_folds_from_the_newest_reset_past_a_gap_below_it() {
+    let rows = restore_planted(vec![
+        planted(0, false, "old/a"),
+        planted(7, false, "old/b"),
+        planted(8, true, "new/c"),
+        planted(9, false, "new/d"),
+    ])
+    .unwrap();
+    assert_eq!(rows, vec!["new/c", "new/d"]);
+}
+
+#[test]
+fn restore_folds_from_the_newest_reset_past_an_undecodable_payload_below_it() {
+    let rows = restore_planted(vec![
+        planted(0, false, "old/a"),
+        json!({"not": "a commit"}),
+        planted(5, true, "new/c"),
+        planted(6, false, "new/d"),
+    ])
+    .unwrap();
+    assert_eq!(rows, vec!["new/c", "new/d"]);
+}
+
+#[test]
+fn restore_folds_from_the_newest_reset_past_a_rejected_change_below_it() {
+    let rows = restore_planted(vec![
+        planted(0, false, &"k".repeat(600)),
+        planted(1, true, "new/c"),
+        planted(2, false, "new/d"),
+    ])
+    .unwrap();
+    assert_eq!(rows, vec!["new/c", "new/d"]);
+}
+
+/// Two commits share the newest reset's version and the lower id is not the
+/// reset, a journal the trim refuses as `duplicate_version`. A fold from 0
+/// reads it in (version, id) order; restore must reach the same state.
+#[test]
+fn restore_from_the_newest_reset_matches_a_fold_from_zero_on_a_duplicate_version() {
+    use allsource_core::{
+        infrastructure::persistence::ParquetStorage, store::read_model::fold_journal,
+    };
+    let entity = model_entity("alice", "board");
+    let row = |id: u128, version: i64, payload: Value| {
+        Event::reconstruct_from_strings(
+            uuid::Uuid::from_u128(id),
+            MODEL_EVENT.into(),
+            entity.clone(),
+            "alice".into(),
+            payload,
+            chrono::Utc::now(),
+            None,
+            version,
+        )
+    };
+    let journal = vec![
+        row(1, 1, planted(0, false, "old/a")),
+        row(2, 2, planted(1, false, "old/b")),
+        row(3, 2, planted(2, true, "new/c")),
+        row(4, 3, planted(3, false, "new/d")),
+    ];
+    let from_zero = fold_journal(0, journal.iter().map(Event::payload)).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    ParquetStorage::new(dir.path())
+        .unwrap()
+        .write_atomic_parquet("alice", "snapshot.duplicate-version", &journal)
+        .unwrap();
+    let store = EventStore::with_config(EventStoreConfig::with_persistence(dir.path()));
+    let page = store
+        .read_model_page("alice", "board", "", None, 100, None)
+        .unwrap();
+    assert_eq!(page.revision, from_zero.revision);
+    assert_eq!(page.rows, from_zero.rows);
+}
+
+#[test]
+fn restore_fails_closed_on_an_undecodable_payload_after_the_newest_reset() {
+    let result = restore_planted(vec![planted(0, true, "new/c"), json!({"not": "a commit"})]);
+    assert!(result.is_err());
 }

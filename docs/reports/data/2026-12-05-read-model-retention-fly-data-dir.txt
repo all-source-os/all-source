@@ -1,0 +1,11 @@
+Read-only check of the allsource-core data directory, run 2026-12-05 with the owner's go-ahead.
+
+$ fly ssh console -a allsource-core -C "readlink -f /app/data"
+/app/data
+
+$ fly ssh console -a allsource-core -C "stat -c %F /app/data"
+directory
+
+/app/data is a real directory and its canonical path is itself, so erasure::rewrite_locked's canonical-parent
+check accepts production partition directories without canonicalizing the storage root first. US-010 needs no
+extra criterion.

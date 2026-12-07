@@ -1,0 +1,11 @@
+    Finished `release` profile [optimized] target(s) in 0.66s
+     Running unittests src/main.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/release/deps/allsource_inspect-2fd396d2b8fa3ec8)
+
+running 1 test
+index peak 208912384 B, pass peak 222887936 B, PassReport { tenants: [("default", Indexed { files_rewritten: 8, rows_removed: 19860, settled: true })], skipped: {}, refused: {}, files_rewritten: 8, rows_removed: 19860, unindexed_files: 0, unreachable_bytes: 0, stopped_not_leader: false }
+test read_models_check_trim::tests::the_trim_pass_stays_within_the_check_trim_peak_rss ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 3.00s
+
+
+[exited with code 0]

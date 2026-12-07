@@ -1,0 +1,80 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-183b59ej96xzf/s-hot5qcrzit-158eo13-working`
+
+warning: unused import: `io::Write`
+ --> apps/core/src/infrastructure/persistence/erasure_rewrite_locked_tests.rs:7:5
+  |
+7 |     io::Write as _,
+  |     ^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `allsource-core` (lib test) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.46s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-c1757c9183f7da31)
+
+running 8 tests
+test infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_can_keep_the_source_mode ... FAILED
+test infrastructure::persistence::erasure::rewrite_locked_tests::the_directory_guard_try_makes_one_attempt ... FAILED
+test infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_refuses_a_file_that_is_not_the_one_expected ... FAILED
+test infrastructure::persistence::erasure::rewrite_locked_tests::the_rename_guard_spans_the_rename ... FAILED
+test infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_runs_under_guards_its_caller_holds ... FAILED
+test infrastructure::persistence::erasure::rewrite_locked_tests::the_mutation_guard_try_does_not_wait ... FAILED
+test infrastructure::persistence::erasure::rewrite_locked_tests::nothing_removed_neither_renames_nor_calls_the_rename_guard ... FAILED
+test infrastructure::persistence::erasure::rewrite_locked_tests::offline_rewrite_still_writes_owner_only_files ... ok
+
+failures:
+
+---- infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_can_keep_the_source_mode stdout ----
+
+thread 'infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_can_keep_the_source_mode' (37794334) panicked at apps/core/src/infrastructure/persistence/archive_repack.rs:43:5:
+not implemented
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- infrastructure::persistence::erasure::rewrite_locked_tests::the_directory_guard_try_makes_one_attempt stdout ----
+
+thread 'infrastructure::persistence::erasure::rewrite_locked_tests::the_directory_guard_try_makes_one_attempt' (37794337) panicked at apps/core/src/infrastructure/persistence/archive_repack.rs:48:5:
+not implemented
+
+---- infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_refuses_a_file_that_is_not_the_one_expected stdout ----
+
+thread 'infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_refuses_a_file_that_is_not_the_one_expected' (37794335) panicked at apps/core/src/infrastructure/persistence/archive_repack.rs:43:5:
+not implemented
+
+---- infrastructure::persistence::erasure::rewrite_locked_tests::the_rename_guard_spans_the_rename stdout ----
+
+thread 'infrastructure::persistence::erasure::rewrite_locked_tests::the_rename_guard_spans_the_rename' (37794339) panicked at apps/core/src/infrastructure/persistence/archive_repack.rs:43:5:
+not implemented
+
+---- infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_runs_under_guards_its_caller_holds stdout ----
+
+thread 'infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_runs_under_guards_its_caller_holds' (37794336) panicked at apps/core/src/infrastructure/persistence/archive_repack.rs:43:5:
+not implemented
+
+---- infrastructure::persistence::erasure::rewrite_locked_tests::the_mutation_guard_try_does_not_wait stdout ----
+
+thread 'infrastructure::persistence::erasure::rewrite_locked_tests::the_mutation_guard_try_does_not_wait' (37794338) panicked at apps/core/src/infrastructure/persistence/archive_repack.rs:43:5:
+not implemented
+
+---- infrastructure::persistence::erasure::rewrite_locked_tests::nothing_removed_neither_renames_nor_calls_the_rename_guard stdout ----
+
+thread 'infrastructure::persistence::erasure::rewrite_locked_tests::nothing_removed_neither_renames_nor_calls_the_rename_guard' (37794332) panicked at apps/core/src/infrastructure/persistence/archive_repack.rs:43:5:
+not implemented
+
+
+failures:
+    infrastructure::persistence::erasure::rewrite_locked_tests::nothing_removed_neither_renames_nor_calls_the_rename_guard
+    infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_can_keep_the_source_mode
+    infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_refuses_a_file_that_is_not_the_one_expected
+    infrastructure::persistence::erasure::rewrite_locked_tests::rewrite_locked_runs_under_guards_its_caller_holds
+    infrastructure::persistence::erasure::rewrite_locked_tests::the_directory_guard_try_makes_one_attempt
+    infrastructure::persistence::erasure::rewrite_locked_tests::the_mutation_guard_try_does_not_wait
+    infrastructure::persistence::erasure::rewrite_locked_tests::the_rename_guard_spans_the_rename
+
+test result: FAILED. 1 passed; 7 failed; 0 ignored; 0 measured; 1924 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

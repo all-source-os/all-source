@@ -1,0 +1,45 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-183b59ej96xzf/s-hot5ep4lhu-0x27zqo-working`
+
+warning: `allsource-core` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 26.94s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/allsource_core-c1757c9183f7da31)
+
+running 5 tests
+test infrastructure::persistence::version_manifest::read_model_tests::a_manifest_without_a_model_entity_has_no_flag ... ok
+test infrastructure::persistence::version_manifest::read_model_tests::a_manifest_written_by_the_previous_release_derives_the_flag ... FAILED
+test infrastructure::persistence::version_manifest::read_model_tests::observing_a_model_entity_sets_the_flag ... FAILED
+test infrastructure::persistence::version_manifest::read_model_tests::the_flag_is_not_written_to_disk ... ok
+test infrastructure::persistence::version_manifest::read_model_tests::load_derives_the_flag_from_disk ... FAILED
+
+failures:
+
+---- infrastructure::persistence::version_manifest::read_model_tests::a_manifest_written_by_the_previous_release_derives_the_flag stdout ----
+
+thread 'infrastructure::persistence::version_manifest::read_model_tests::a_manifest_written_by_the_previous_release_derives_the_flag' (37671232) panicked at apps/core/src/infrastructure/persistence/version_manifest_read_model_tests.rs:9:5:
+assertion failed: manifest.holds_read_model
+
+---- infrastructure::persistence::version_manifest::read_model_tests::observing_a_model_entity_sets_the_flag stdout ----
+
+thread 'infrastructure::persistence::version_manifest::read_model_tests::observing_a_model_entity_sets_the_flag' (37671234) panicked at apps/core/src/infrastructure/persistence/version_manifest_read_model_tests.rs:34:5:
+assertion failed: manifest.holds_read_model
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- infrastructure::persistence::version_manifest::read_model_tests::load_derives_the_flag_from_disk stdout ----
+
+thread 'infrastructure::persistence::version_manifest::read_model_tests::load_derives_the_flag_from_disk' (37671233) panicked at apps/core/src/infrastructure/persistence/version_manifest_read_model_tests.rs:43:5:
+assertion failed: VersionManifest::load(directory.path()).unwrap().holds_read_model
+
+
+failures:
+    infrastructure::persistence::version_manifest::read_model_tests::a_manifest_written_by_the_previous_release_derives_the_flag
+    infrastructure::persistence::version_manifest::read_model_tests::load_derives_the_flag_from_disk
+    infrastructure::persistence::version_manifest::read_model_tests::observing_a_model_entity_sets_the_flag
+
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 1914 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p allsource-core --lib`
+
+[exited with code 101]

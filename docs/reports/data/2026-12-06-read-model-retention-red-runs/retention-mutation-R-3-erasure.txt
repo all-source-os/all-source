@@ -1,0 +1,50 @@
+   Compiling allsource-core v0.30.2 (~/Projects/chronos/all-source-wt-retention/apps/core)
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-2o4p966lgtcn4/s-hotffyxap2-08yv7cy-working`
+
+warning: `allsource-core` (lib) generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_migrate_storage-0oy4puyju26kx/s-hotfgoa5u7-0kss5kw-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_erase-0x7cywcl8ou6s/s-hotfgoa4zz-1r2pd7n-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_repack_archive-0f0lgywqlyupn/s-hotfgoa6yb-0nabf7w-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_admin-21rbxgqkwm2bc/s-hotfgoa6xo-16orpr6-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/read_model_trim-1rb93tkyfgpd9/s-hotfgoa57z-0uf0zim-working`
+
+warning: `allsource-core` (bin "allsource-migrate-storage") generated 1 warning
+warning: `allsource-core` (bin "allsource-erase") generated 1 warning
+warning: `allsource-core` (bin "allsource-repack-archive") generated 1 warning
+warning: `allsource-core` (bin "allsource-admin") generated 1 warning
+warning: `allsource-core` (test "read_model_trim") generated 1 warning
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_sentinel-2ym3hqbsdlj9z/s-hotfgoa5tm-0i7khwo-working`
+
+warning: hard linking files in the incremental compilation cache failed. copying files instead. consider moving the cache directory to a file system which supports hard linking in session dir `/Volumes/Extreme Pro/.bench-claude/retention-target/debug/incremental/allsource_core-3om12y958xe4b/s-hotfgoa6cb-0xpysek-working`
+
+warning: `allsource-core` (bin "allsource-sentinel") generated 1 warning
+warning: `allsource-core` (bin "allsource-core") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 18s
+warning: the following packages contain code that will be rejected by a future version of Rust: nix v0.31.2, proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/read_model_trim.rs (/Volumes/Extreme Pro/.bench-claude/retention-target/debug/deps/read_model_trim-1657ad5f63646610)
+
+running 1 test
+test offline_erasure_of_a_trimmed_tenant_and_a_recreated_model_index_afresh ... FAILED
+
+failures:
+
+---- offline_erasure_of_a_trimmed_tenant_and_a_recreated_model_index_afresh stdout ----
+
+thread 'offline_erasure_of_a_trimmed_tenant_and_a_recreated_model_index_afresh' (43956938) panicked at apps/core/tests/read_model_trim.rs:932:52:
+called `Result::unwrap()` on an `Err` value: StorageError("Local event erasure: unknown tenant storage copy")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    offline_erasure_of_a_trimmed_tenant_and_a_recreated_model_index_afresh
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p allsource-core --test read_model_trim`
+
+[exited with code 101]

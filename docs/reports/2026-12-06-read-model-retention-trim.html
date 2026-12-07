@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read-model commit trim</title>
+<style>
+  :root{color-scheme:light;--paper:#f5f4ef;--ink:#18342e;--muted:#586963;--line:#ced7ce;--panel:#fff;--green:#17694e;--green-bg:#e9f4ed;--amber:#785015;--amber-bg:#fff3d9;--red:#973e32;--red-bg:#fcebe7;--radius:12px;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:80px}
+  body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+  .wrap{max-width:900px;margin:0 auto;padding:0 28px}
+  a{color:var(--green);text-underline-offset:3px}
+  a:focus-visible,summary:focus-visible,button:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+  .skip{position:absolute;left:-9999px}.skip:focus{position:fixed;left:12px;top:12px;background:#fff;padding:10px;z-index:50}
+  header{padding:54px 0 10px}
+  h1{font-size:40px;line-height:1.15;margin:0 0 14px}
+  .eyebrow{font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+  section{padding:40px 0;border-bottom:1px solid var(--line)}
+  h2{font-size:25px;line-height:1.25;margin:0 0 14px}
+  h3{font-size:17px;margin:26px 0 8px}
+  code{font:12px/1.4 var(--mono);padding:2px 4px;background:#eef0eb;border-radius:3px;overflow-wrap:anywhere}
+  pre{margin:0;font:12px/1.65 var(--mono);background:#12241f;color:#dbeae3;padding:16px 18px;border-radius:9px;overflow-x:auto}
+  pre .del{color:#f0a89b;display:block}pre .add{color:#8fd3ad;display:block}
+  pre .ctx{color:#9ab3aa;display:block}pre .hdr{color:#7f9d93;display:block}
+  .tag{display:inline-block;font:600 11px var(--mono);letter-spacing:.05em;padding:3px 8px;border-radius:999px}
+  .tag.good{background:var(--green-bg);color:var(--green)}
+  .tag.bad{background:var(--red-bg);color:var(--red)}
+  .tag.warn{background:var(--amber-bg);color:var(--amber)}
+  .ba{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:stretch}
+  .ba>div{display:flex;flex-direction:column;gap:10px}
+  .ba h4{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;gap:9px;align-items:center;margin:0}
+  .copy{position:relative;margin:12px 0}
+  .copy button.cp{position:absolute;top:8px;right:8px;font:600 11px var(--mono);padding:5px 10px;border:1px solid #2f4a42;border-radius:6px;background:#1b332c;color:#cfe3da;cursor:pointer}
+  .copy button.cp.done{background:var(--green);border-color:var(--green);color:#fff}
+  figure{margin:0 0 22px}
+  figcaption{font-size:13px;line-height:1.6;color:var(--muted);padding-top:11px}
+  .capture-gap{border:1px dashed #aabbb0;border-radius:9px;min-height:180px;padding:26px;background:#eef1eb;display:flex;flex-direction:column;justify-content:center}
+  .step{display:grid;grid-template-columns:38px 1fr;gap:14px;padding:18px 0;border-top:1px solid var(--line)}
+  .step .n{font:700 15px var(--mono);color:var(--green)}
+  .pass{background:var(--green-bg);border-left:3px solid var(--green);padding:10px 14px;margin-top:10px;font-size:14px}
+  details{border:1px solid var(--line);background:var(--panel);border-radius:8px;margin-top:12px}
+  summary{cursor:pointer;padding:15px;font-weight:650;font-size:14px}
+  details>div{padding:0 18px 18px;font-size:14px}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+  footer{padding:28px 0 50px;color:var(--muted);font-size:12px}
+  @media(max-width:850px){.wrap{padding:0 18px}.ba{grid-template-columns:1fr}h1{font-size:31px}}
+  @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  @media print{.skip{display:none}body{background:#fff}details>div{display:block}figure,.step,table{break-inside:avoid}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap">
+  <p class="eyebrow">PR #455 · all-source-os/all-source · 2026-12-06</p>
+  <h1>On a copy of Longhand's archive, the trim removes 19,860 archived read-model commit rows and every model restores to the same state.</h1>
+  <p>For the owner deciding whether to turn on <code>ALLSOURCE_READ_MODEL_TRIM</code>. The trim removes each read model's
+    commits older than its newest archived reset, which no restore reads, and only after a continuity check from that
+    reset passes. Production is untouched by this PR: the flag is off by default, and turning it on is the owner's action
+    after merge (plan, Non-goals).</p>
+</header>
+
+<main id="main">
+
+<section class="wrap">
+  <p class="eyebrow">01 / Before and after</p>
+  <h2>Three quarters of Longhand's read-model journal sat before each model's last reset, where no restore reads it; after the trim none is left.</h2>
+  <div class="ba">
+    <div>
+      <h4><span class="tag bad">Before</span> <code>0c753457</code> (main)</h4>
+      <pre><span class="hdr">allsource-inspect read-models (archive copy)</span>
+<span class="ctx">commits                  28,836</span>
+<span class="ctx">journal_bytes       440,884,867</span>
+<span class="del">bytes_before_last_reset 329,801,446</span>
+<span class="ctx">state_bytes          50,037,275</span>
+<span class="hdr">restore under library default limits</span>
+<span class="del">read-model:8ab9f528  budget exceeded</span>
+<span class="del">read-model:a1745f5e  budget exceeded</span></pre>
+    </div>
+    <div>
+      <h4><span class="tag good">After</span> <code>d8f07dec</code> (run)</h4>
+      <pre><span class="hdr">allsource-inspect read-models (trimmed copy)</span>
+<span class="ctx">commits                   8,977</span>
+<span class="ctx">journal_bytes       111,083,421</span>
+<span class="add">bytes_before_last_reset           0</span>
+<span class="ctx">state_bytes          50,037,275</span>
+<span class="hdr">restore under library default limits</span>
+<span class="add">read-model:8ab9f528  restores</span>
+<span class="add">read-model:a1745f5e  restores</span></pre>
+    </div>
+  </div>
+  <p><code>state_bytes</code> is the folded models' size and does not move: the trim drops history, not state. Both
+    panels come from this commit's <code>allsource-inspect read-models</code>: "before" read an untrimmed clone of the
+    archive copy, as production wrote it; "after" read the same copy once this commit's pass had trimmed it. The pass
+    removed 19,860 archived rows, which is 19,859 commits plus one commit archived twice (US-005 in the plan); the
+    commit counts in the panels count each commit once, hence 28,836 − 8,977 = 19,859. Source:
+    <a href="data/2026-12-05-read-model-retention-trim-acceptance.json">the acceptance JSON</a>. Main
+    (<code>0c753457</code>, this PR's base) has no trim pass and no <code>read-models</code> subcommand, so its archive
+    keeps every commit; the "after" runs were made at <code>d8f07dec</code>, this PR's trim code before it was rebased
+    onto <code>0c753457</code>.</p>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">02 / What a person actually sees</p>
+  <h2>The acceptance tool restores every model through Core's own path and the digests match.</h2>
+
+  <figure>
+    <pre><span class="hdr">allsource-inspect read-models --trim-acceptance  (2026-12-06, release build)</span>
+<span class="ctx">read-model:3ee2d902  revision 604   -> 604    digest af7d3628… = af7d3628…  same_fold_state true</span>
+<span class="ctx">read-model:8ab9f528  revision 21915 -> 21915  digest 71635366… = 71635366…  same_fold_state true</span>
+<span class="ctx">read-model:a1745f5e  revision 6317  -> 6317   digest 64da72c4… = 64da72c4…  same_fold_state true</span>
+<span class="add">pass: files_rewritten 8, rows_removed 19860, refused {}, skipped {}</span>
+<span class="add">commit tree bytes 1,296,011,420 -> 327,098,202 (-968,913,218, all reachable candidates)</span></pre>
+    <figcaption><strong>Reformatted from JSON, not a screenshot.</strong> The tool prints pretty JSON
+      (<code>tooling/allsource-inspect/src/main.rs</code>); the lines above copy its values, with digests truncated. The
+      <a href="data/2026-12-05-read-model-retention-trim-acceptance.json">committed JSON</a> is assembled, not the
+      tool's direct output: it combines the <code>--trim-acceptance</code> run with the two
+      <code>read-models</code> runs (before and after) and adds a criteria and limits summary. All three runs were made
+      on 2026-12-06 on macOS with a release build of <code>tooling/allsource-inspect</code>, against a read-only copy of
+      Longhand's tenant archive (directory <code>default</code>); the pass ran on a scratch copy of it. The restore is
+      <code>EventStore::restore_read_model_entity</code> on a fresh read-only store under production's strict limits
+      (805,306,368 B, 60 s).</figcaption>
+  </figure>
+
+  <figure>
+    <div class="capture-gap">
+      <span class="tag warn">Not captured</span>
+      <h3 style="margin:12px 0 6px">The trim on a running Core, and its metrics on /metrics.</h3>
+      <p style="margin:0;font-size:14px;color:var(--muted)">This PR does not deploy and does not turn the flag on, so no
+        running Core has trimmed. Acceptance 4 is the owner's check after merge: the
+        <code>allsource_read_model_trim_refused_total</code> counter stays at zero (except models
+        <code>--check-trim</code> lists as <code>version_mismatch</code> or <code>duplicate_version</code>; it listed
+        none), and <code>allsource_resident_structure_bytes{structure="events"}</code> falls after the next restart.</p>
+    </div>
+  </figure>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">03 / Prove it yourself</p>
+  <h2>Re-run the acceptance on your own archive copy in three commands.</h2>
+  <p>Never point these at a live data directory. Set <code>ARCHIVE</code> to a copy that holds <code>storage/</code>
+    and <code>wal/</code>, and <code>SCRATCH</code> to an empty directory outside it; the tool refuses a scratch inside
+    the archive.</p>
+
+  <div class="step">
+    <span class="n">1</span>
+    <div>
+      <h3 style="margin-top:0">Build the inspection tool.</h3>
+      <div class="copy"><button class="cp" data-copy="cargo build --release --manifest-path tooling/allsource-inspect/Cargo.toml">Copy</button><pre>cargo build --release --manifest-path tooling/allsource-inspect/Cargo.toml</pre></div>
+      <p class="pass"><strong>Pass:</strong> the build ends with <code>Finished `release` profile</code>.</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <span class="n">2</span>
+    <div>
+      <h3 style="margin-top:0">Read how much journal precedes each model's last reset.</h3>
+      <div class="copy"><button class="cp" data-copy="tooling/allsource-inspect/target/release/allsource-inspect --data-dir &quot;$ARCHIVE&quot; read-models">Copy</button><pre>tooling/allsource-inspect/target/release/allsource-inspect --data-dir "$ARCHIVE" read-models</pre></div>
+      <p class="pass"><strong>Pass:</strong> the JSON prints <code>bytes_before_last_reset</code>; on Longhand's copy it
+        was 329,801,446.</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <span class="n">3</span>
+    <div>
+      <h3 style="margin-top:0">Trim a scratch copy and compare every model's restore.</h3>
+      <div class="copy"><button class="cp" data-copy="tooling/allsource-inspect/target/release/allsource-inspect read-models --trim-acceptance --storage &quot;$ARCHIVE/storage&quot; --tenant default --scratch &quot;$SCRATCH/storage&quot;">Copy</button><pre>tooling/allsource-inspect/target/release/allsource-inspect read-models --trim-acceptance --storage "$ARCHIVE/storage" --tenant default --scratch "$SCRATCH/storage"</pre></div>
+      <p class="pass"><strong>Pass:</strong> every model shows <code>"same_fold_state": true</code> and equal
+        <code>digest_before</code> and <code>digest_after</code>, and <code>"refused": {}</code>. Your archive is
+        unchanged; only <code>$SCRATCH</code> is written.</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <span class="n">4</span>
+    <div>
+      <h3 style="margin-top:0">Run the pass's integration tests.</h3>
+      <div class="copy"><button class="cp" data-copy="cargo test -p allsource-core --test read_model_trim">Copy</button><pre>cargo test -p allsource-core --test read_model_trim</pre></div>
+      <p class="pass"><strong>Pass:</strong> <code>test result: ok. 25 passed</code>. The promotion test needs
+        <code>--features replication</code> and then makes it 26.</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <span class="n">5</span>
+    <div>
+      <h3 style="margin-top:0">Run the memory ceiling the CI job runs.</h3>
+      <div class="copy"><button class="cp" data-copy="cargo test --manifest-path tooling/allsource-inspect/Cargo.toml --test trim_memory_ceiling">Copy</button><pre>cargo test --manifest-path tooling/allsource-inspect/Cargo.toml --test trim_memory_ceiling</pre></div>
+      <p class="pass"><strong>Pass:</strong> <code>the_trim_pass_holds_less_than_half_the_archive_text ... ok</code>,
+        after the child run <code>build_the_ceiling_archive ... ok</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">04 / Traps</p>
+  <h2>Five things that will look like a trim bug and are not.</h2>
+  <table>
+    <thead><tr><th>Symptom</th><th>Its tell</th><th>What it actually is</th></tr></thead>
+    <tbody>
+      <tr><td>A model fails to restore before any trim</td><td><code>Strict archive read budget exceeded</code> on an untrimmed archive</td><td>The library's default strict limit (128 MiB, 4 s). Production sets 805,306,368 B and 60 s in <code>apps/core/fly.toml</code>; the acceptance tool uses those.</td></tr>
+      <tr><td>The pass reports a tenant as <code>Skipped("unchanged")</code></td><td>The second pass on an untouched archive</td><td>The trim record's file digest is unchanged, every model is settled, and every file recorded as hard-linked is still hard-linked, so the tenant is skipped by design.</td></tr>
+      <tr><td>Peak memory near 1.3 GB in a local test</td><td>macOS, a test binary built on the system allocator</td><td>libmalloc keeping freed pages; live heap stayed under 8 MB (7,862,576 B at most). Not reproducible on this PR, whose <code>allsource-inspect</code> test binary links Core's allocator. On that allocator the pass peaked at 222.9 MB in the ceiling run and 238.9 MB in the per-phase run.</td></tr>
+      <tr><td>The promotion test is missing</td><td><code>read_model_trim</code> runs 25, not 26</td><td><code>/internal/promote</code> exists only with <code>replication</code>; run with <code>--features replication</code>. Production builds it.</td></tr>
+      <tr><td><code>--trim-acceptance</code> refuses to start</td><td>"--scratch … and --storage … overlap"</td><td>The scratch is inside the archive or contains it; the tool refuses before writing anything.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">05 / What this proves that the tests cannot</p>
+  <h2>The tests use synthetic journals; this run used a production-shaped archive and Core's own restore.</h2>
+  <p>Every design ISA row has a test except four dropped rows (three by the owner, and the dotted-tenant row because tenant
+    ids refuse <code>.</code>), one row closed by structure, and one covered by an existing compaction test; the plan records
+    each. Every new test failed before its code or against a deliberate break of what it guards; the captured runs are
+    committed in <a href="data/2026-12-06-read-model-retention-red-runs/README.md">the red-run record</a>. But those
+    journals are built in the test: a few commits, a handful of files. No gate runs
+    the pass over 28,836 real commits across 32 files written by production, with real resets, a one-row-group layout and a
+    149 MB declared-decoded file. This run did, and it restored each model through
+    <code>restore_read_model_entity</code>, the same code a cache miss runs, before and after.</p>
+  <p>It also settles two things no test asserts. Peak memory on that archive under the server's allocator was 208.9 MB after
+    the index and 222.9 MB for the pass in the ceiling run, under the owner's ceilings of 261,140,480 and 278,609,920 B
+    (<a href="data/2026-12-06-read-model-trim-rss-ceiling.txt">log</a>). A separate per-phase run on the same allocator,
+    which indexes twice before the pass, peaked at 238.9 MB
+    (<a href="data/2026-12-06-read-model-trim-rss-phases-mimalloc.txt">log</a>). And two of Longhand's three models, which today
+    restore only under production's raised strict budget, restore under the library defaults once trimmed.</p>
+
+  <details>
+    <summary>Superseded and secondary evidence</summary>
+    <div>
+      <p>The first peak-memory gate failed on the macOS system allocator before it was traced to allocator retention: the
+        per-phase run there peaked at 1,300,348,928 B resident with under 8 MB live. The per-phase logs on both allocators are
+        <a href="data/2026-12-06-read-model-trim-rss-phases-libmalloc.txt">libmalloc</a> and
+        <a href="data/2026-12-06-read-model-trim-rss-phases-mimalloc.txt">mimalloc</a>. US-005's read-only prototype
+        (<code>--check-trim</code>) is <a href="data/2026-12-05-read-model-retention-check-trim.json">here</a>. The two code
+        reviews are <code>docs/plans/2026-12-06-read-model-retention-code-review.md</code> and
+        <code>…-code-review-r2.md</code>.</p>
+    </div>
+  </details>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">06 / Limits</p>
+  <h2>What I have NOT checked.</h2>
+  <ul>
+    <li>The trim on a running Core. Nothing here deployed; the flag is off; Acceptance 4 (the refused counter stays at zero
+      except <code>version_mismatch</code> or <code>duplicate_version</code> models, and resident events fall after a
+      restart) is the owner's check after merge. The metrics ship as <code>allsource_read_model_trim_*</code>, a named
+      deviation from the design's <code>read_model_trim_*</code> recorded in the plan.</li>
+    <li>Linux. Every measurement and test ran on macOS: <code>ru_maxrss</code> units, <code>flock</code>,
+      <code>fs4::available_space</code> and the allocator figures may differ on Fly.</li>
+    <li>One tenant. The acceptance ran on Longhand's copy only, one storage tenant directory.</li>
+    <li>Resident memory after hydration. The tree-byte figures come from the archive rows a hydration decodes, not from a
+      hydrated store's ledger.</li>
+    <li>Three design rows were dropped by the owner (restore or hydration listing files before a rename and opening them
+      after); they need a hook inside those readers. The dotted-tenant row was dropped because tenant ids refuse
+      <code>.</code>. The strict-slot row is closed by structure, and its test's failure was shown with a lock held in the
+      test's own hook, not by breaking product code.</li>
+    <li>The three-ticks test was shown to fail by running the trim beside the sweep; whether that break races is
+      timing-dependent, and it failed on the run made.</li>
+    <li><code>a_compaction_triggered_during_a_rewrite_waits_for_the_rewrite_unit</code> gives the compaction thread a
+      200 ms window to reach its lock; on a slow runner it can pass with a broken guard (it cannot fail with a correct
+      one).</li>
+    <li>The index's 116 MB live-heap peak on the archive copy is above the design's tens-of-MB estimate; what it holds is
+      not measured.</li>
+    <li>Feed reads under concurrent load during a pass: the remap is tested, its latency under load is not measured.</li>
+    <li>The archive-copy runs were made at <code>d8f07dec</code>. Since then the branch was rebased onto main's
+      <code>0c753457</code> (entity versions scoped to tenant), formatted, and the promotion test was made synchronous.
+      After the rebase the trim's lib tests (38), <code>read_model_trim</code> (25),
+      <code>tenant_scoped_entity_versions</code> (6), <code>optimistic_concurrency_tests</code> (25) and
+      <code>read_model_fold_property</code> (2) passed; the archive-copy acceptance was not re-run.</li>
+    <li>The new CI job <code>allsource-inspect-quality</code> had not run on GitHub when this report was written.</li>
+  </ul>
+</section>
+
+</main>
+
+<footer class="wrap">Written for PR #455. Committed in the branch; not a hosted page.</footer>
+
+<script>
+  document.querySelectorAll("button.cp").forEach((b) => {
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+      } catch {
+        // Clipboard permission can be refused; select the text so it stays copyable by hand.
+        const r = document.createRange();
+        r.selectNodeContents(b.parentElement.querySelector("pre"));
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+        return;
+      }
+      const was = b.textContent;
+      b.textContent = "Copied";
+      b.classList.add("done");
+      setTimeout(() => { b.textContent = was; b.classList.remove("done"); }, 1400);
+    });
+  });
+</script>
+</body>
+</html>
