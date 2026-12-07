@@ -157,7 +157,9 @@ part is small, step 1 ships alone and step 2 is not bet.
 
 `read_model_journal` keeps the highest reset version seen and drops commits below it once seen, from the
 archive and the resident set; `restore_read_model` starts its fold there, seeding `revision` from that reset's
-`expected_revision`, and checks continuity from there. A journal with no reset starts at
+`expected_revision`, and checks continuity from there. The fold starts at the newest reset row in journal order
+(version, then id): rows ahead of it share its version, a fold from 0 would apply them before the reset clears
+them, so they are skipped, but one whose head does not decode refuses the restore. A journal with no reset starts at
 `expected_revision == 0` as today. Reset detection uses one new function, `commit_head(payload) ->
 {expected_revision, reset}`, whose struct keeps `#[serde(default)]` on `reset` as `ModelCommit` does
 (`store_read_model.rs:110-118`), and which the trim's index also uses, so both agree on which row is the newest
@@ -224,13 +226,15 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
    - `maintenance_listing()`: one budget per tenant for the file listing; `max_files` 100,000 and
      `max_entries` 200,000 (one tenant has reached 20,359 files, `version_manifest.rs:6-8`); `max_file_bytes`
      unbounded, since the index records files over 256 MiB as unindexed rather than failing the listing; the
-     byte and row fields unbounded.
+     byte and row fields unbounded; `timeout` the pass deadline minus now, so a listing that starts late in
+     the pass ends at the pass deadline.
    - `maintenance_file()`: a fresh budget per file, created before the reader's `build()`, which in parquet
      59.3 evaluates the `RowFilter` over every selected row group before returning
      (`parquet-59.3.0/src/arrow/arrow_reader/mod.rs:1221-1276`). It is charged up front with the predicate
      column chunks' uncompressed sizes from row-group metadata, as `resolve` charges `decoded_metadata`
      (`storage.rs:1456-1462`), and checked by the predicate on each `evaluate` call; `timeout` is the pass
-     deadline minus now; `max_uncompressed_bytes` 256 MiB.
+     deadline minus now; `max_uncompressed_bytes` 256 MiB; `max_file_bytes` 256 MiB, a file over it recorded
+     `unindexed` with reason `index_size`.
    - `maintenance_batch()`: a fresh budget per 256-row output batch for the kept rows' payload text (≤ 60 MiB
      at the 240 KiB commit limit), `max_uncompressed_bytes` 64 MiB, `timeout` the pass deadline minus now.
 
@@ -299,10 +303,11 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
    holding a guard. The single `try_lock` can also report `busy` for the
    moment a spawned child shares a just-released `flock` (the case the existing guard's 2 s retry covers,
    `archive_repack.rs:40-56`); that costs one file one pass, never safety. Under the guards the unit calls a new
-   `erasure::rewrite_locked(path, limit, deadline, expected, on_rename, transform)`, which assumes both guards
-   are held by its caller, compares `expected` with the file's fingerprint and refuses on a difference, and
-   otherwise does what `rewrite` does today, except that before the rename it sets the temporary's permission
-   mode to the source's. `rewrite` opens the temporary with mode 0600 (`erasure.rs:229-236`) while flush and
+   `erasure::rewrite_locked(path, limit, deadline, options, on_rename, transform)`, with `options` a
+   `RewriteOptions { expected, keep_mode }`, which assumes both guards are held by its caller, compares
+   `expected` with the file's fingerprint and refuses on a difference, and otherwise does what `rewrite` does
+   today, except that with `keep_mode` (which the trim sets) it sets the temporary's permission mode to the
+   source's before the rename. `rewrite` opens the temporary with mode 0600 (`erasure.rs:229-236`) while flush and
    compaction create files with `File::create` (`archive_output.rs:96`), so without this a trimmed file would
    become unreadable to an operator or tool running as another user. `rewrite` becomes "take both guards, call
    `rewrite_locked` with no expectation" and keeps its 0600 behaviour for offline erasure. `on_rename` is called around the rename (step 7). Before calling it, the unit checks, and a
@@ -327,8 +332,10 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
      example `fs4::available_space`), since the temporary is a full second copy until the
      rename.
 
-   Each counts `read_model_trim_skipped_total{reason}`. A new `trim_parquet_file(root, path, tenant, ids,
-   floors, expected, deadline)` in `persistence` checks the canonical root and archive layout itself and
+   Each counts `read_model_trim_skipped_total{reason}`. A new `trim_parquet_file(mutation, root, path, tenant,
+   request, limits, deadline, on_rename)` in `persistence`, where `mutation` is the held `MutationGuard` (only
+   its two constructors build one, so the parameter proves the guard is held) and `request` carries `ids`,
+   `floors` and `expected`, checks the canonical root and archive layout itself and
    compares the tenant path component with the tenant id as storage writes it, without `ErasureScope`. Its
    transform reads one source row group at a time in 64-row batches, drops a row only when its `event_id` is in
    `ids`, its `event_type` is `MODEL_EVENT`, its `entity_id` is in `floors` and its version is below that
@@ -552,6 +559,8 @@ history stops certifying what it can no longer show.
 | Files over 256 MiB left unindexed, with a gauge | Core volume, `/metrics` | yes | operators: such a tenant keeps those files' candidates |
 | Archive generation counter per tenant | Core memory | yes | feed reads |
 | New `read_model_trim_*` metric series | `/metrics` | yes | metrics consumers |
+| Log lines: a warning per failed tenant, refused model and failed rewrite; an info line per pass that rewrote or refused | logs | yes | log consumers |
+| `storage.read()` taken briefly at pass start to read the storage directory; a process-local mutex in `main.rs` holding the pass state across ticks | Core process | yes | none: no lock is held while waiting on another |
 | Trim skipped on cold-tier deployments | operations | yes | none: nothing is dropped |
 | Certified history refusals and `partial` coverage | API responses | yes, by redeploy | clients reading model history or trimmed ids; none found |
 | Fewer commits in event-level reads, lower `version` from entity state of a `read-model:` id, lower `event_counters`, smaller archive size for `admit_hydration` | API responses, Core memory | no, once trimmed | tenant-wide readers: counts fall; hydration admits more |
