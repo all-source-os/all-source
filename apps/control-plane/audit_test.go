@@ -500,6 +500,56 @@ func TestAsyncAuditLogger_Disabled(t *testing.T) {
 	}
 }
 
+type closeRecordingWriter struct {
+	mu     sync.Mutex
+	lines  []byte
+	closed bool
+}
+
+func (w *closeRecordingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.lines = append(w.lines, p...)
+	return len(p), nil
+}
+
+func (w *closeRecordingWriter) Close() error {
+	w.closed = true
+	return nil
+}
+
+func TestAsyncStreamAuditLogger_WritesJSONLinesAndLeavesTheStreamOpen(t *testing.T) {
+	out := &closeRecordingWriter{}
+	logger := NewAsyncStreamAuditLogger(out)
+
+	if err := logger.Log(AuditEvent{EventType: "api_request", Path: "/api/v1/tenants"}); err != nil {
+		t.Fatalf("Log: %v", err)
+	}
+	if err := logger.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	out.mu.Lock()
+	defer out.mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(out.lines)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 audit line, got %d: %q", len(lines), out.lines)
+	}
+	var event AuditEvent
+	if err := json.Unmarshal([]byte(lines[0]), &event); err != nil {
+		t.Fatalf("audit line is not JSON: %v", err)
+	}
+	if event.Path != "/api/v1/tenants" {
+		t.Errorf("path = %q", event.Path)
+	}
+	if out.closed {
+		t.Error("Close closed a stream the logger does not own")
+	}
+	if err := logger.Log(AuditEvent{EventType: "after_close"}); err != nil {
+		t.Errorf("Log after Close should be a no-op, got %v", err)
+	}
+}
+
 // Benchmark sync vs async audit logging
 
 func BenchmarkAuditLogger_Sync(b *testing.B) {

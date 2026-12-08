@@ -362,6 +362,7 @@ async fn main() -> Result<()> {
                             r.files_compacted as u64,
                             r.bytes_before,
                             r.bytes_after,
+                            r.duration_ms,
                         );
                         if r.files_compacted > 0 {
                             tracing::info!(

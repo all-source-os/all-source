@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"sync"
@@ -102,7 +103,9 @@ func NewAuditMetrics() *AuditMetrics {
 
 // AuditLogger handles audit logging with async support
 type AuditLogger struct {
-	file    *os.File
+	out io.Writer
+	// closer is nil when out is a stream the logger does not own, such as stdout.
+	closer  io.Closer
 	mu      sync.Mutex
 	enabled bool
 	// Async support
@@ -129,7 +132,8 @@ func NewAuditLogger(filePath string) (*AuditLogger, error) {
 	}
 
 	return &AuditLogger{
-		file:    file,
+		out:     file,
+		closer:  file,
 		enabled: true,
 	}, nil
 }
@@ -146,8 +150,20 @@ func NewAsyncAuditLogger(filePath string) (*AuditLogger, error) {
 		return nil, fmt.Errorf("failed to open audit log file: %w", err)
 	}
 
+	return newAsyncAuditLogger(file, file), nil
+}
+
+// NewAsyncStreamAuditLogger writes audit events as JSON lines to out, which it
+// never closes. Production passes os.Stdout: a machine's root filesystem is
+// not durable and fills when the log is appended to it.
+func NewAsyncStreamAuditLogger(out io.Writer) *AuditLogger {
+	return newAsyncAuditLogger(out, nil)
+}
+
+func newAsyncAuditLogger(out io.Writer, closer io.Closer) *AuditLogger {
 	logger := &AuditLogger{
-		file:         file,
+		out:          out,
+		closer:       closer,
 		enabled:      true,
 		asyncEnabled: true,
 		auditChan:    make(chan AuditEvent, AuditChannelCapacity),
@@ -159,7 +175,7 @@ func NewAsyncAuditLogger(filePath string) (*AuditLogger, error) {
 	logger.wg.Add(1)
 	go logger.processAuditEvents()
 
-	return logger, nil
+	return logger
 }
 
 // processAuditEvents is the background goroutine that consumes from the audit channel
@@ -206,7 +222,7 @@ func (a *AuditLogger) writeEvent(event AuditEvent) {
 		return
 	}
 
-	if _, err := a.file.Write(append(data, '\n')); err != nil {
+	if _, err := a.out.Write(append(data, '\n')); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to write audit event: %v\n", err)
 		return
 	}
@@ -242,7 +258,7 @@ func (a *AuditLogger) logSync(event AuditEvent) error {
 		return fmt.Errorf("failed to marshal audit event: %w", err)
 	}
 
-	if _, err := a.file.Write(append(data, '\n')); err != nil {
+	if _, err := a.out.Write(append(data, '\n')); err != nil {
 		return fmt.Errorf("failed to write audit event: %w", err)
 	}
 
@@ -302,10 +318,11 @@ func (a *AuditLogger) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if a.file != nil {
-		err := a.file.Close()
-		a.file = nil
-		a.enabled = false
+	a.enabled = false
+	a.out = nil
+	if a.closer != nil {
+		err := a.closer.Close()
+		a.closer = nil
 		return err
 	}
 	return nil

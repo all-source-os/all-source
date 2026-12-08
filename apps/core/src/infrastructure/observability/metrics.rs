@@ -1228,7 +1228,11 @@ impl MetricsRegistry {
         files_compacted: u64,
         bytes_before: u64,
         bytes_after: u64,
+        duration_ms: u64,
     ) {
+        self.compactions_total.inc();
+        self.compaction_duration_seconds
+            .observe(duration_ms as f64 / 1000.0);
         self.compaction_files_merged.inc_by(files_compacted);
         self.compaction_bytes_saved
             .inc_by(bytes_before.saturating_sub(bytes_after));
@@ -1488,38 +1492,34 @@ mod tests {
     }
 
     #[test]
-    fn test_compaction_metrics() {
+    fn a_recorded_sweep_moves_every_compaction_metric() {
         let metrics = MetricsRegistry::new();
 
-        // Start compaction
-        metrics.compactions_total.inc();
+        metrics.record_compaction_sweep(92, 18_517_874, 18_222_899, 5_200);
+
         assert_eq!(metrics.compactions_total.get(), 1);
-
-        // Record duration
-        metrics.compaction_duration_seconds.observe(5.2);
-
-        // Files merged
-        metrics.compaction_files_merged.inc_by(5);
-
-        // Bytes saved
-        metrics.compaction_bytes_saved.inc_by(1024 * 1024);
+        assert_eq!(metrics.compaction_duration_seconds.get_sample_count(), 1);
+        assert!((metrics.compaction_duration_seconds.get_sample_sum() - 5.2).abs() < 1e-9);
+        assert_eq!(metrics.compaction_files_merged.get(), 92);
+        assert_eq!(metrics.compaction_bytes_saved.get(), 294_975);
     }
 
     #[test]
-    fn a_recorded_sweep_moves_both_compaction_counters() {
+    fn a_sweep_that_merged_nothing_still_counts_as_a_sweep() {
         let metrics = MetricsRegistry::new();
 
-        metrics.record_compaction_sweep(92, 18_517_874, 18_222_899);
+        metrics.record_compaction_sweep(0, 0, 0, 3);
 
-        assert_eq!(metrics.compaction_files_merged.get(), 92);
-        assert_eq!(metrics.compaction_bytes_saved.get(), 294_975);
+        assert_eq!(metrics.compactions_total.get(), 1);
+        assert_eq!(metrics.compaction_duration_seconds.get_sample_count(), 1);
+        assert_eq!(metrics.compaction_files_merged.get(), 0);
     }
 
     #[test]
     fn a_sweep_that_grew_the_archive_saves_no_bytes_rather_than_underflowing() {
         let metrics = MetricsRegistry::new();
 
-        metrics.record_compaction_sweep(3, 1_000, 1_500);
+        metrics.record_compaction_sweep(3, 1_000, 1_500, 10);
 
         assert_eq!(metrics.compaction_files_merged.get(), 3);
         assert_eq!(metrics.compaction_bytes_saved.get(), 0);
@@ -1529,9 +1529,17 @@ mod tests {
     fn compaction_counters_are_exported_under_their_documented_names() {
         let metrics = MetricsRegistry::new();
 
-        metrics.record_compaction_sweep(7, 500, 100);
+        metrics.record_compaction_sweep(7, 500, 100, 250);
         let exported = metrics.encode().expect("encode metrics");
 
+        assert!(
+            exported.contains("allsource_compactions_total 1"),
+            "compactions_total missing from /metrics output:\n{exported}"
+        );
+        assert!(
+            exported.contains("allsource_compaction_duration_seconds_count 1"),
+            "compaction_duration_seconds missing from /metrics output:\n{exported}"
+        );
         assert!(
             exported.contains("allsource_compaction_files_merged 7"),
             "files_merged missing from /metrics output:\n{exported}"
