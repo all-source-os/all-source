@@ -1,0 +1,62 @@
+{
+  "story": "Think step of the read-model resident-commits flow: how many resident bytes are read-model commits in production today",
+  "measured": "2026-12-08 20:40Z, Fly managed Prometheus for the allsource org (api.fly.io/prometheus/allsource), short-lived read-only org token; machine 85777d6c1d17d8, restarted 20:23Z on the 12 GB size",
+  "queries": [
+    "allsource_resident_structure_bytes{app=\"allsource-core\"}",
+    "{app=\"allsource-core\",__name__=~\"allsource_resident_structure_entries|allsource_process_resident_bytes|allsource_hydration_refusals_total\"}",
+    "query_range {app=\"allsource-core\",structure=\"events\",__name__=~\"allsource_resident_structure_(bytes|entries)\"} 2026-12-06T21:00Z..2026-12-08T20:34Z step 30m",
+    "sum by (event_type) (increase({app=\"allsource-core\",__name__=~\"allsource_events_ingested_by_type.*\",event_type=~\".*read_model.*\"}[7d]))"
+  ],
+  "now": {
+    "events_structure_bytes": 3925773641,
+    "events_structure_entries": 284786,
+    "process_resident_bytes": 6432092160,
+    "read_models_cached": 32,
+    "hydration_refusals_total": 0
+  },
+  "events_structure_around_restarts": [
+    {"at": "2026-12-08T12:00Z", "event": "before the 12:12Z deploy", "entries": 306319, "bytes": 5368843195},
+    {"at": "2026-12-08T13:30Z", "event": "after the deploy, before ALLSOURCE_READ_MODEL_TRIM=1 (13:46Z) and the first trim pass (13:55:58Z)", "entries": 303412, "bytes": 5284540920},
+    {"at": "2026-12-08T14:00Z", "event": "after the trim restart and the first pass", "entries": 303449, "bytes": 5708387126},
+    {"at": "2026-12-08T20:00Z", "event": "last sample before the 20:23Z downsize restart", "entries": 304609, "bytes": 5708963643},
+    {"at": "2026-12-08T20:30Z", "event": "after the 20:23Z restart", "entries": 284776, "bytes": 3925640945}
+  ],
+  "restart_comparison": {
+    "why": "Core rehydrates tenants lazily, so a post-restart drop alone proves nothing. Each of the day's three restarts is compared at the same stage: the pre-restart level, the intermediate plateau, and the settled level.",
+    "query": "query_range {app=\"allsource-core\",__name__=~\"allsource_resident_structure_entries|allsource_core_ledger_owner_bytes\",structure=~\"events|\",owner=~\"events.resident|\"} 2026-12-08T11:00Z..20:46Z step 5m",
+    "restarts": [
+      {"restart": "12:12Z deploy, before the trim pass", "before": {"at": "12:10Z", "entries": 306324, "ledger": 7250412168}, "plateau": {"at": "12:20Z-12:25Z", "entries": 285070, "ledger": 7233800178}, "settled": {"at": "12:30Z", "entries": 303345, "ledger": 7256405166}},
+      {"restart": "13:46Z ALLSOURCE_READ_MODEL_TRIM=1, hydrated before the 13:55:58Z pass", "before": {"at": "13:45Z", "entries": 303416, "ledger": 7256610716}, "plateau": {"at": "13:55Z", "entries": 285169, "ledger": 7234554856}, "settled": {"at": "14:00Z", "entries": 303449, "ledger": 7257165204}},
+      {"restart": "20:23Z downsize, first hydration after the trim pass", "before": {"at": "20:20Z", "entries": 304673, "ledger": 7264460420}, "settled": {"at": "20:30Z-20:45Z, flat but for ingest", "entries": 284789, "ledger": 5279993048}}
+    ],
+    "reading": "Both restarts before the pass climbed from a plateau near 285.1k to the pre-restart count within 18 minutes; the last stage adds about 18.3k entries and 22.6 MB, small events of other tenants. After the pass the store sits at 284.8k and 5.28 GB 7-22 minutes after the restart. 304,673 - 19,860 trimmed + net ingest lands on the observed count within 27. Longhand's tenant cannot be the unhydrated part: before the trim it held at least 28,836 commits alone, so its absence would put the count at or below 275.8k.",
+    "caveat": "The settled level after 20:23Z is 22 minutes old. If a tenant hydrates later the count rises; re-read entries and the ledger after a full day before treating 1.98 GB as final."
+  },
+  "findings": {
+    "trim_takes_effect_at_restart": "The trim pass rewrites archive files and does not release events already resident. The process hydrated before the 13:55Z pass kept every trimmed commit until the 20:23Z restart: entries fell by 19,833 there (19,860 rows trimmed, 27 net new events in between) and the events estimate by 1,783,322,698 B.",
+    "rehydration_complete": "304,609 - 19,860 = 284,749 against 284,776 observed 17 minutes after the restart, so the post-restart set is the whole pre-restart set minus the trimmed rows.",
+    "gauge_cost_per_trimmed_commit": "1,783,322,698 B / 19,833 = 89,917 B in the events estimate, against 48,787 B of parsed tree per trimmed commit in the archive measurement (968,913,218 / 19,860, 2026-12-05-read-model-retention-trim-acceptance.json). The gauge also counts Event struct capacity and is extrapolated from a 4,096-event sample (store_resident.rs EVENT_SAMPLE), so the two bases differ by 1.84x.",
+    "commits_ingested_7d": 3664,
+    "resident_commits_now": "Not exposed by any metric: the events gauge has no per-type split. Bounded from the archive copy: 8,977 commits since each model's newest reset, 327,098,202 B of parsed tree (2026-12-06 copy), plus commits since then at about 3,664 a week.",
+    "ledger_events_resident": {
+      "query": "allsource_core_ledger_owner_bytes{app=\"allsource-core\",owner=\"events.resident\"}, range 2026-12-08T11:20Z..20:40Z step 30m",
+      "before_restart_20_00Z": 7263857201,
+      "after_restart_20_30Z": 5279967419,
+      "dropped": 1983889782,
+      "per_trimmed_commit": 100030,
+      "basis": "Event::resident_bytes summed on every push into events (not sampled), so this is the ledger's exact charge for the 19,833 commits the restart did not reload"
+    },
+    "resident_commit_bytes_now_estimate": {
+      "low": 790000000,
+      "high": 1050000000,
+      "basis": "about 10,500 resident commits (8,977 since each model's newest reset in the 2026-12-06 copy plus about 1,500 since). high = 100,030 B each, the ledger's measured charge per trimmed commit; low = the same scaled by the archive's post-trim to pre-trim tree ratio (36,438 / 48,787 = 0.75). Share of the ledger's events.resident (5.28 GB): 15% to 20%."
+    },
+    "growth_between_restarts": "Trim never shrinks the resident set while the process runs, so every commit stays resident until the next restart: about 3,664 a week, 0.27 to 0.37 GB a week at the two per-commit charges above."
+  },
+  "event_search_in_production": "apps/core/fly.toml sets no search flag; not checked on the running machine",
+  "limits": [
+    "No per-type resident split exists in production; the commit share is bounded from the archive copy and the restart delta, not read from a gauge.",
+    "The events gauge is a sampled estimate; steps of 0.4 GB with a few hundred new entries (2026-12-07T07:30Z, 2026-12-08T14:00Z) are a large commit landing on a sampled index and extrapolated, not a 0.4 GB allocation.",
+    "Process RSS after the restart (6.43 GB) is 17 minutes old and has not seen a day's load."
+  ]
+}
