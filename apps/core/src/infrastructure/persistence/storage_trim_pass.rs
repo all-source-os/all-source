@@ -85,6 +85,9 @@ pub struct PassReport {
     pub skipped: BTreeMap<&'static str, u64>,
     /// `read_model_trim_refused_total` increments, by reason.
     pub refused: BTreeMap<&'static str, u64>,
+    /// `read_model_trim_errors_total` increments, by stage (`tenant`,
+    /// `rewrite`).
+    pub errors: BTreeMap<&'static str, u64>,
     pub files_rewritten: u64,
     pub rows_removed: u64,
     /// Across every tenant the pass state knows, visited this pass or not.
@@ -96,6 +99,10 @@ pub struct PassReport {
 impl PassReport {
     fn skip(&mut self, reason: &'static str) {
         *self.skipped.entry(reason).or_default() += 1;
+    }
+
+    fn error(&mut self, stage: &'static str) {
+        *self.errors.entry(stage).or_default() += 1;
     }
 }
 
@@ -142,6 +149,7 @@ where
             Err(_) if Instant::now() >= options.deadline => TenantResult::Skipped("deadline"),
             Err(error) => {
                 tracing::warn!(tenant_id = %tenant, "read-model trim failed: {error}");
+                report.error("tenant");
                 resume_at = resume_at.or(Some(tenant));
                 continue;
             }
@@ -403,6 +411,7 @@ impl Tenant<'_, '_> {
                             file = %file.display(),
                             "read-model trim rewrite failed: {error}"
                         );
+                        self.report.error("rewrite");
                         false
                     }
                 }
@@ -419,6 +428,10 @@ impl Tenant<'_, '_> {
                 entry.complete = done;
             }
         }
+        // Counted before the record write: the renames have happened even when
+        // that write fails.
+        self.report.files_rewritten += files_rewritten;
+        self.report.rows_removed += rows_removed;
         if !work.is_empty() {
             let prints: Vec<(PathBuf, Fingerprint)> = index
                 .files
@@ -439,8 +452,6 @@ impl Tenant<'_, '_> {
         self.state
             .gauges
             .insert(self.tenant.to_owned(), TenantGauges::of(&current));
-        self.report.files_rewritten += files_rewritten;
-        self.report.rows_removed += rows_removed;
         if out_of_time {
             return Ok(TenantResult::Skipped("deadline"));
         }

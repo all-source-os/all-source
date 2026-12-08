@@ -130,6 +130,7 @@ impl ReadCostMetrics {
 pub struct ReadModelTrimMetrics {
     pub skipped_total: IntCounterVec,
     pub refused_total: IntCounterVec,
+    pub errors_total: IntCounterVec,
     pub files_rewritten_total: IntCounter,
     pub rows_removed_total: IntCounter,
     pub unindexed_files: IntGauge,
@@ -153,6 +154,14 @@ impl ReadModelTrimMetrics {
                     "Read models the trim refused, counted once per change of the model or its tenant's files",
                 ),
                 &["reason"],
+            )
+            .unwrap(),
+            errors_total: IntCounterVec::new(
+                Opts::new(
+                    "allsource_read_model_trim_errors_total",
+                    "Read-model trim failures, by stage: a whole pass, one tenant, or one file's rewrite",
+                ),
+                &["stage"],
             )
             .unwrap(),
             files_rewritten_total: IntCounter::with_opts(Opts::new(
@@ -181,6 +190,9 @@ impl ReadModelTrimMetrics {
             .unwrap();
         registry
             .register(Box::new(metrics.refused_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.errors_total.clone()))
             .unwrap();
         registry
             .register(Box::new(metrics.files_rewritten_total.clone()))
@@ -1176,6 +1188,7 @@ impl MetricsRegistry {
         &self,
         skipped: &std::collections::BTreeMap<&str, u64>,
         refused: &std::collections::BTreeMap<&str, u64>,
+        errors: &std::collections::BTreeMap<&str, u64>,
         files_rewritten: u64,
         rows_removed: u64,
         unindexed_files: u64,
@@ -1192,6 +1205,12 @@ impl MetricsRegistry {
             metrics
                 .refused_total
                 .with_label_values(&[reason])
+                .inc_by(*count);
+        }
+        for (stage, count) in errors {
+            metrics
+                .errors_total
+                .with_label_values(&[stage])
                 .inc_by(*count);
         }
         metrics.files_rewritten_total.inc_by(files_rewritten);
