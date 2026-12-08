@@ -115,17 +115,21 @@ min_machines_running = 1
   path = "/metrics"
 
 [[vm]]
-  # shared-cpu-8x to unlock 16 GiB. On 8 GiB, Core refused to hydrate the
-  # largest tenant on 2026-10-24 (needed 2,474,258,624 B, 1,969,930,240 B
-  # available).
+  # Shared CPUs allow at most 2 GiB each, so 12 GiB needs shared-cpu-6x. On
+  # 8 GiB, Core refused to hydrate the largest tenant on 2026-10-24 (needed
+  # 2,474,258,624 B, 1,969,930,240 B available). 12 GiB rests on a resident
+  # peak of 9,627,951,104 B over the 7 days to 2026-12-08
+  # (docs/reports/2026-12-04-infra-costs-status.md); it would not hold the
+  # 12.64 GiB peak of 2026-11-08, which hydration refusal now turns into a
+  # refused load.
   cpu_kind = "shared"
-  cpus = 8
+  cpus = 6
   # 2 GiB estimated cache target and one strict archive worker.
   # Constrained Linux evidence supports 600,000 rows for the measured
   # synthetic shape, not arbitrary concurrent load. See
   # docs/evidence/2026-09-27-isolated-archive-capacity/. Do not downsize or
   # widen row/worker limits without new headroom evidence.
-  memory_mb = 16384
+  memory_mb = 12288
 
 [mounts]
   source = "allsource_data"
