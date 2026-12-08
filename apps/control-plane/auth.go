@@ -478,7 +478,7 @@ func AuthMiddleware(authClient *AuthClient) gin.HandlerFunc {
 								authClient.legacy.announce(c)
 								break
 							}
-							keys.record(claims.TenantID, reason, lookupErr)
+							keys.recordRefusal(claims.TenantID, reason, lookupErr)
 							c.AbortWithStatusJSON(http.StatusUnauthorized, authClient.legacy.refusal())
 							return
 						}

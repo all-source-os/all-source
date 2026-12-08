@@ -152,6 +152,16 @@ func (k *keyAuthority) record(tenant, reason string, err error) {
 }
 
 func (k *keyAuthority) recordAs(mode keyAuthorityMode, tenant, reason string, err error) {
+	k.recordDenial(mode, tenant, reason, err, mode == keyAuthorityEnforce || reason == denialRevoked)
+}
+
+// recordRefusal is for a request refused whatever the mode, such as a legacy
+// key after the sunset, so the log never says "would refuse" for it.
+func (k *keyAuthority) recordRefusal(tenant, reason string, err error) {
+	k.recordDenial(k.mode, tenant, reason, err, true)
+}
+
+func (k *keyAuthority) recordDenial(mode keyAuthorityMode, tenant, reason string, err error, refused bool) {
 	keyAuthorityDenials.WithLabelValues(string(mode), reason, tenantLabel(tenant)).Inc()
 	logKey := string(mode) + "\x00" + tenant + "\x00" + reason
 	now := k.now()
@@ -164,7 +174,7 @@ func (k *keyAuthority) recordAs(mode keyAuthorityMode, tenant, reason string, er
 	k.lastLogged[logKey] = now
 	k.mu.Unlock()
 	verb := "would refuse"
-	if mode == keyAuthorityEnforce || reason == denialRevoked {
+	if refused {
 		verb = "refused"
 	}
 	detail := ""

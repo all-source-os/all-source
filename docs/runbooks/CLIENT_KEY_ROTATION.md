@@ -155,7 +155,51 @@ Procedure:
    at most once a minute as `legacy API key served: tenant=...`. Move each of
    those tenants to a client key or a dashboard key before the instant.
 3. At the instant those keys get the 401 above. A customer who reports it needs a
-   registered client key (this runbook) or a dashboard key.
+   registered client key (this runbook), a dashboard key, or, when neither is
+   reachable, a [replacement managed key](#replace-a-sunset-onboarding-key).
 4. On sunset day, retire the legacy canary from `CONSUMER_CANARY_CREDENTIALS` as
    rule 3 of the [consumer access gate](CONSUMER_ACCESS_GATE.md) requires,
    recording the migrated tenants in that change.
+
+## Replace a sunset onboarding key
+
+Use this when a tenant's legacy onboarding key gets `legacy_key_sunset` and
+neither other path is reachable: nobody can sign in to the dashboard as the
+tenant's owner (the onboarding email is a placeholder, not an inbox), and the
+client cannot sign ES256 assertions yet. The tenant and its data stay as they
+are; only the credential changes.
+
+1. Confirm the cause. The gateway logs
+   `API key authority refused: mode=... tenant=<tenant> reason=unregistered`
+   and the client sees `401` with reason `legacy_key_sunset`.
+2. Issue a managed key on the same tenant:
+
+   ```bash
+   curl -sS -X POST "https://api.all-source.xyz/api/v1/admin/tenants/$TENANT/api-keys" \
+     -H "Authorization: Bearer $OPERATOR_SESSION" -H 'Content-Type: application/json' \
+     -d '{"name":"<service name>","reason":"legacy key sunset: <ticket or customer reference>"}'
+   ```
+
+   The answer is `201` with `key_id` and `api_key`. **`api_key` is shown only
+   in this response**; put it straight into the client's secret store. The key
+   has role `developer`, scopes `events:read events:write queries:execute projections:read`,
+   and expires after 365 days. Core records it as `apikey.created` on
+   `apikey:<tenant>`, with `created_by` (the operator) and `issue_reason`.
+   An unknown tenant answers `404`; if Core does not acknowledge the record the
+   answer is `503` and no key is returned.
+3. Set the client's key to `api_key` and restart it. The first request should
+   succeed under `enforce` and after the sunset; nothing needs to wait for a
+   cache.
+4. The old legacy key stays refused. Issuing a key does not register it.
+
+Revoke a key issued here on its own, by its `key_id`:
+
+```bash
+curl -sS -X DELETE "https://api.all-source.xyz/api/v1/admin/tenants/$TENANT/api-keys/$KEY_ID" \
+  -H "Authorization: Bearer $OPERATOR_SESSION"
+```
+
+A second call answers `200` with `already_revoked: true`; an id the tenant never
+had answers `404`. Legacy keys cannot be revoked one at a time this way: they
+all carry the tenant id as their subject. The issued key is a bridge, and the
+client should still move to a registered client key.

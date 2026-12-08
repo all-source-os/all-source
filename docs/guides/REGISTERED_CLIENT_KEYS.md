@@ -26,6 +26,13 @@ Operator procedure (register, rotate, revoke, sunset):
 After `ALLSOURCE_LEGACY_KEY_SUNSET`, only the third kind stops working: such a
 key gets `401` with reason `legacy_key_sunset`. Dashboard keys are not affected.
 
+A tenant whose owner cannot sign in to the dashboard (for example, one onboarded
+with a placeholder email) and whose service cannot sign assertions yet gets a
+replacement from an operator: `POST /api/v1/admin/tenants/:id/api-keys` issues a
+registered managed key for the same tenant and returns the secret once
+([runbook](../runbooks/CLIENT_KEY_ROTATION.md#replace-a-sunset-onboarding-key)).
+The tenant keeps its data; only the credential changes.
+
 ## 1. Generate a keypair
 
 On the machine that will hold the key:
@@ -226,7 +233,7 @@ Every refusal has the body `{"error", "reason", "message"}`.
 | `asserted_revoked` | 401 | the kid was revoked | rotate to a new key |
 | `asserted_unavailable` | 503 | the gateway cannot read registrations and has no recent good read | retry after the `Retry-After` (5 s) |
 | `scope` | 403 | the registration's scopes do not cover the route | register a key with the needed scopes |
-| `legacy_key_sunset` | 401 | a managed onboarding key with no registration record, used after `ALLSOURCE_LEGACY_KEY_SUNSET` | move to a registered client key or a dashboard key |
+| `legacy_key_sunset` | 401 | a managed onboarding key with no registration record, used after `ALLSOURCE_LEGACY_KEY_SUNSET` | move to a registered client key or a dashboard key; without dashboard access, ask an operator for a replacement managed key |
 
 The Query Service nests `reason` and `message` under `error` for
 `legacy_key_sunset`. More detail: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#client-assertion-and-legacy-key-refusals).

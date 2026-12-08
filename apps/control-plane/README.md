@@ -274,6 +274,15 @@ DELETE /api/v1/admin/tenants/:id/client-keys/:kid   Revoke a client key
 
 The admin middleware refuses every API credential, and tenants cannot register their own keys. The POST body is `{client_id, jwk, scopes}`: `jwk` is the public half only (a JWK with `d` is refused), and the response returns the `kid`, the RFC 7638 thumbprint the client puts in its token header. A registered client then authenticates with `Authorization: Bearer <ES256 JWT>` (`iss` = client id, `sub` = tenant, `aud`, `iat`, `exp` at most 60s after `iat`, `jti`); role and scopes come from the registration, not the token. Procedure: [`docs/runbooks/CLIENT_KEY_ROTATION.md`](../../docs/runbooks/CLIENT_KEY_ROTATION.md).
 
+Managed keys (operator session with the Admin role only):
+
+```
+POST   /api/v1/admin/tenants/:id/api-keys           Issue a managed key for an existing tenant
+DELETE /api/v1/admin/tenants/:id/api-keys/:key_id   Revoke a managed key
+```
+
+The POST body is `{name, reason}`. The response carries `key_id` and `api_key`; the secret is returned only once. Use it to replace a sunset onboarding key when nobody can sign in to the dashboard as the tenant's owner: [runbook](../../docs/runbooks/CLIENT_KEY_ROTATION.md#replace-a-sunset-onboarding-key).
+
 ### Client Keys (Platform Operators Only)
 ```
 POST   /api/v1/admin/tenants/:id/client-keys        Register a public P-256 JWK

@@ -65,6 +65,23 @@ func (claims *Claims) UnmarshalJSON(data []byte) error {
 }
 
 func (a *AuthClient) IssueManagedAPIKey(ctx context.Context, tenant, name string, role entities.Role) (string, error) {
+	issued, err := a.issueManagedAPIKey(ctx, tenant, name, role, map[string]any{"created_by": "onboarding"})
+	if err != nil {
+		return "", err
+	}
+	return issued.secret, nil
+}
+
+type issuedManagedKey struct {
+	secret  string
+	id      string
+	scopes  []string
+	expires time.Time
+}
+
+// issueManagedAPIKey returns the secret only after Core acknowledges its
+// apikey.created record, so a returned key always passes the key authority.
+func (a *AuthClient) issueManagedAPIKey(ctx context.Context, tenant, name string, role entities.Role, provenance map[string]any) (*issuedManagedKey, error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	expires := now.Add(365 * 24 * time.Hour)
 	id := uuid.NewString()
@@ -73,45 +90,49 @@ func (a *AuthClient) IssueManagedAPIKey(ctx context.Context, tenant, name string
 		StandardClaims: jwt.StandardClaims{IssuedAt: now.Unix(), ExpiresAt: expires.Unix(), Issuer: "allsource"}}
 	secret, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(a.jwtSecret))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	base := a.coreURL
 	if a.lifecycleCoreURL != nil {
 		base = a.lifecycleCoreURL(tenant)
 	}
 	if base == "" {
-		return "", errors.New("API key authority unavailable")
+		return nil, errors.New("API key authority unavailable")
+	}
+	key := map[string]any{"id": id, "tenant_id": tenant, "name": name, "active": true,
+		"scopes": scopes, "expires_at": expires.Format(time.RFC3339), "created_at": now.Format(time.RFC3339)}
+	for field, value := range provenance {
+		key[field] = value
 	}
 	body, err := json.Marshal(map[string]any{"tenant_id": tenant, "entity_id": "apikey:" + tenant, "event_type": "apikey.created",
-		"payload": map[string]any{"key": map[string]any{"id": id, "tenant_id": tenant, "name": name, "active": true,
-			"scopes": scopes, "expires_at": expires.Format(time.RFC3339), "created_at": now.Format(time.RFC3339), "created_by": "onboarding"}}})
+		"payload": map[string]any{"key": key}})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+ingestEventsPath, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	bearer, err := a.SignDelegationJWT("control-plane", tenant, entities.RoleAdmin)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
 	response, err := a.http.Do(req)
 	if err != nil {
-		return "", errors.New("API key registration failed")
+		return nil, errors.New("API key registration failed")
 	}
 	defer closeResponseBody(response)
 	var ack struct {
 		ID string `json:"event_id"`
 	}
 	if (response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated) || json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&ack) != nil || ack.ID == "" {
-		return "", errors.New("API key registration failed")
+		return nil, errors.New("API key registration failed")
 	}
-	return secret, nil
+	return &issuedManagedKey{secret: secret, id: id, scopes: scopes, expires: expires}, nil
 }
 
 type managedKeyRecord struct {

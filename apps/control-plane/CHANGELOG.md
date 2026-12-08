@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Legacy key sunset signal**: while `ALLSOURCE_LEGACY_KEY_SUNSET` is in the future, a response served with an unregistered managed onboarding key carries `Deprecation: @1794009600` (RFC 9745, 2026-11-07) and `Sunset: <HTTP-date of the sunset>` (RFC 8594). Refusals, registered client keys and dashboard `ask_` keys carry neither.
+- **Operator-issued managed keys**: `POST /api/v1/admin/tenants/:id/api-keys` issues a registered managed key for an existing tenant and returns the secret once (`Cache-Control: no-store`); `DELETE /api/v1/admin/tenants/:id/api-keys/:key_id` revokes it. The `apikey.created` record carries `created_by` (the operator) and `issue_reason`. This is the replacement for a sunset onboarding key when nobody can sign in to the dashboard as the tenant's owner.
+
+### Fixed
+- A legacy key refused after `ALLSOURCE_LEGACY_KEY_SUNSET` is logged as `API key authority refused` in every mode; under `shadow` it read `would refuse` although the request was refused.
 
 ### Documentation
 - README lists `ALLSOURCE_LEGACY_KEY_SUNSET`, `ALLSOURCE_ASSERTION_AUDIENCE` and the operator-only client-key routes under `/api/v1/admin/tenants/:id/client-keys`.

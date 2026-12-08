@@ -824,6 +824,10 @@ func (cp *ControlPlane) setupRoutes() {
 	// prevention half is the DEMO_ENABLED gate on DemoStartHandler.
 	admin.POST("/tenants/reap-demo", cp.container.RecoveryHandler.ReapDemo)
 	registerClientKeyRoutes(admin, cp.authClient)
+	registerManagedKeyRoutes(admin, cp.authClient, func(id string) error {
+		_, err := cp.container.GetTenantUC.Execute(id)
+		return err
+	})
 
 	// Fleet health (read) — the cross-tenant rollup + per-tenant assessment.
 	// The health model lives once here; the admin UI (P2) and Elixir MCP (P3)
