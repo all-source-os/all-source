@@ -346,7 +346,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Tenant-scoped entity versions (2026-12-05)](reports/2026-12-05-tenant-scoped-entity-versions.md): every site that keyed the concurrency counter by entity id alone, and why the version manifest needed no migration.
 - [Text storage measurements (2026-12-05)](reports/2026-12-05-text-storage-measurements.md): skills are 2.9% of Longhand's resident payload memory; read-model commits and team-queue events 83%; Parquet ZSTD 3.1× smaller than Snappy.
 - [SDK work queues: what shipped (2026-12-06)](reports/2026-12-06-sdk-work-queues.md): queues in all four SDKs on Core views; end to end 10/10 on the shipped commit; review r1's four blocking defects and how each fix was proven.
-- [Stand-up: retention, SDK work queues, Parquet ZSTD (2026-12-07)](reports/2026-12-07-sdk-queue-standup.html): before and after for #455 and #456, what a merge does, where each flow is blocked, and the owner's actions in order.
+- [Stand-up: retention, SDK work queues, Parquet ZSTD (2026-12-07)](reports/2026-12-07-sdk-queue-standup.html): before and after for #455 and #456, what a merge does, where each flow is blocked, and the owner's actions in order. The 2026-12-08 update records the merges, the Core and Query Service deploys, the first production trim pass, the post-trim read-model check and the production queue run.
 
 ### Verification reports
 

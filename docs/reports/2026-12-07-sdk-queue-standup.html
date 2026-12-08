@@ -154,6 +154,21 @@
   <button class="toggle" id="theme" type="button" aria-label="Toggle colour theme">◐ Theme</button>
 </header>
 
+<div class="card wide">
+  <h2>Update 2026-12-08: merged, deployed, checked in production</h2>
+  <p class="sub">The cards below are the 2026-12-07 picture. Since then:</p>
+  <ul class="asks">
+    <li><b>Merged.</b> #455 as <code>5b40ea3b</code> and #456 as <code>d604d8ca</code>, both by rebase.</li>
+    <li><b>Core deployed</b> at <code>f12a4b48</code> (adds <code>apk upgrade</code> to the Alpine runtime stages; the container scan had found 7 fixed HIGH CVEs in busybox and openssl). Volume snapshot <code>vs_6M90bpMKMyJ0h4e4jKM46</code> first. Old process exited 12:11:59Z, ready 12:12:05.5Z from its system checkpoint. <code>ALLSOURCE_VIEWS=1</code> applied with the deploy.</li>
+    <li><b>Trim on.</b> <code>ALLSOURCE_READ_MODEL_TRIM=1</code> set at 13:46Z (restart ready in about 5 s). First pass 13:55:58Z: <code>files_rewritten=8 rows_removed=19860 refused={} errors={}</code>, 15 tenants skipped with no model.</li>
+    <li><b>Read models after the trim.</b> Longhand's tenant (<code>onboard-control-plane-at-technical-leaders-com</code>) copied read-only and checked with <code>allsource-inspect read-models --trim-acceptance</code>: all three models restore under production's limits; <code>3ee2d902</code> (revision 604) and <code>8ab9f528</code> (revision 21,915) give the same digests as the pre-trim acceptance of 2026-12-06; <code>a1745f5e</code> is at revision 7,599 (6,317 then) with an unchanged digest; a second pass finds 0 rows to remove.</li>
+    <li><b>Query Service deployed</b> at <code>6110e32f</code>, bluegreen. Two gaps blocked queues in production and are fixed on main: view folding was never enabled (<code>98d528bc</code> sets <code>VIEWS_FOLD_ENABLED</code>), and the folder signed with <code>CORE_API_KEY</code>, a <code>default</code>-tenant key Core answers with <code>403 admin_required</code> (<code>6110e32f</code> gives folding its own <code>VIEWS_CORE_API_KEY</code>, a <code>system</code>-tenant admin key now set on <code>allsource-query</code>).</li>
+    <li><b>Queues end to end in production.</b> The TypeScript suite through <code>api.all-source.xyz</code> on throwaway trial tenant <code>onboard-queue-e2e-20261208-delete-me-at-example-com</code>: 9 of 10 pass. 50 items over 4 workers drained in 7.9 s with 130 claim 409s, fold lag 810 ms, idle worker 3 requests in 60 s. The prune case fails by design here: it assumes <code>ALLSOURCE_VIEW_PRUNE_TOMBSTONES=50</code> and production keeps the default 20,000.</li>
+    <li><b>Still yours:</b> SDK tags, chief-of-staff-v3 #36. The zstd flow is going onto a draft PR (design revision 6, blocking review findings open).</li>
+    <li><b>Not checked:</b> <code>allsource_resident_structure_bytes{structure="events"}</code> after the restart; pruning in production at its real threshold.</li>
+  </ul>
+</div>
+
 <div class="grid kpis">
   <div class="card">
     <div class="kpi-label">#455 Read-model commit retention</div>
