@@ -23,7 +23,7 @@ The control plane sits between operators and Core. It issues and validates JWTs,
 
 - **JWT authentication** - HS256 tokens signed with `JWT_SECRET`, which must match Core and the Query Service
 - **Role-based access control** - 4 roles, 7 permissions (see [Permission System](#permission-system))
-- **Audit logging** - JSON lines appended to `AUDIT_LOG_PATH`
+- **Audit logging** - JSON lines to stdout, or appended to `AUDIT_LOG_PATH` when it is set
 - **OpenTelemetry tracing** - OTLP HTTP export, enabled by `OTEL_ENDPOINT`
 - **Policy enforcement** - 5 default policies plus policies created through `/api/v1/policies`
 - **Permission-based routes** - each route declares the permission it requires
@@ -79,7 +79,7 @@ The control plane sits between operators and Core. It issues and validates JWTs,
 - **Structured Logging** - JSON format for easy parsing
 - **Event Types** - API requests, auth events, tenant events, operations
 - **Rich Metadata** - User ID, tenant ID, IP address, user agent, duration
-- **File-Based Storage** - Appends to the file at `AUDIT_LOG_PATH` (default `audit.log`)
+- **Stdout by default** - Writes to stdout; appends to the file at `AUDIT_LOG_PATH` only when it is set. Put that file on a volume: a Fly machine's root filesystem is reset on deploy and fills when a log grows on it
 
 ### 📊 Distributed Tracing
 - **OpenTelemetry SDK** - Industry-standard tracing
@@ -312,7 +312,6 @@ go mod download
 
 # Set environment variables
 export JWT_SECRET="your-jwt-secret-key"  # Must match Core and the Query Service
-export AUDIT_LOG_PATH="audit.log"
 export OTEL_ENDPOINT="localhost:4318"    # Optional, OTLP HTTP endpoint
 export GIN_MODE="release"                # Production
 ```
@@ -353,7 +352,7 @@ docker build -t allsource-control-plane apps/control-plane
 | `CORE_API_KEY` | `` | API key the typed Core client sends |
 | `QUERY_SERVICE_URL` | `http://allsource-query.internal:3902` | Query Service base URL (metrics passthrough and delegation) |
 | `QUERY_HEALTH_URL` | `<QUERY_SERVICE_URL>/health` | Query Service health URL used by fleet recovery |
-| `AUDIT_LOG_PATH` | `audit.log` | Audit log file, appended as JSON lines |
+| `AUDIT_LOG_PATH` | unset | Audit log file, appended as JSON lines. Unset writes them to stdout |
 | `OTEL_ENDPOINT` | `` | OTLP HTTP endpoint (for example `localhost:4318`). Empty disables tracing |
 | `ENVIRONMENT` | `development` | Value of the tracing `environment` attribute |
 | `GIN_MODE` | `debug` | `release` switches Gin to release mode. The Dockerfile sets `release` |

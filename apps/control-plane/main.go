@@ -210,13 +210,15 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 	log.Printf("Service JWT set for Core auth (token length: %d, core URL: %s)", len(serviceToken), coreURL) //nolint:gosec // G706
 
 	// Initialize audit logger
-	auditLogPath := os.Getenv("AUDIT_LOG_PATH")
-	if auditLogPath == "" {
-		auditLogPath = "audit.log"
-	}
-	auditLogger, err := NewAsyncAuditLogger(auditLogPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize audit logger: %w", err)
+	var auditLogger *AuditLogger
+	if auditLogPath := os.Getenv("AUDIT_LOG_PATH"); auditLogPath != "" {
+		fileLogger, err := NewAsyncAuditLogger(auditLogPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize audit logger: %w", err)
+		}
+		auditLogger = fileLogger
+	} else {
+		auditLogger = NewAsyncStreamAuditLogger(os.Stdout)
 	}
 
 	// Initialize policy engine

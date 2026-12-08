@@ -1425,6 +1425,12 @@ pub async fn trigger_compaction(
     tracing::info!("📦 Manual compaction triggered via API");
 
     let result = compaction_manager.compact_now()?;
+    store.metrics().record_compaction_sweep(
+        result.files_compacted as u64,
+        result.bytes_before,
+        result.bytes_after,
+        result.duration_ms,
+    );
 
     Ok(Json(result))
 }
