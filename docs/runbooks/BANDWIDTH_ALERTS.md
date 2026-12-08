@@ -23,6 +23,23 @@ after applying counter-reset-aware `rate`/`increase`; unrelated apps are exclude
 Alerting does not cap usage or stop requests. Automatic rejection needs an
 explicit per-tenant byte budget and an override for approved bulk workloads.
 
+## Core memory alerts
+
+The same worker evaluates [memory.yml](../../tooling/monitor-stack/rules/memory.yml),
+tested by [memory.test.yml](../../tooling/monitor-stack/tests/memory.test.yml).
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `CoreMemoryHigh` | Core uses more than 85% of its machine memory for 10 minutes | critical |
+| `CoreMemoryGrowing` | The 1-day trend reaches machine size within 3 days, for 1 hour | warning |
+| `CoreHydrationRefused` | `allsource_hydration_refusals_total` rose in the last 15 minutes | critical |
+
+`CoreHydrationRefused` covers the 12 GiB machine set on 2026-12-08: it holds
+the 7-day resident peak but not the 12.64 GiB peak of 2026-11-08, and Core
+refuses a tenant load rather than running out of memory. Rollback is
+`cpus = 8` and `memory_mb = 16384` in `apps/core/fly.toml`; evidence is in
+[the 2026-12-08 cost report](../reports/2026-12-08-infra-costs-status.md).
+
 ## Production evaluator and delivery
 
 Fly's [metrics documentation](https://fly.io/docs/monitoring/metrics/) requires an
@@ -39,7 +56,9 @@ Either child exiting restarts the stack through Fly's `always` restart policy.
 One shared-CPU 256 MiB machine runs in IAD. A 1 GB encrypted volume retains
 Prometheus history and Alertmanager notification state. There are no public IPs
 or public services; both HTTP listeners bind to loopback. Fly federation scrapes
-only the control-plane edge-output counter every 15 seconds. Rule evaluation is
+the series named in `match[]` of
+[prometheus.yml](../../tooling/monitor-stack/prometheus.yml) every 15 seconds,
+and nothing else. A rule over a series missing there never fires. Rule evaluation is
 every minute for bandwidth rules and every 15 seconds for health rules.
 
 The deployed copy of the bandwidth rules is checked against the canonical
@@ -84,6 +103,17 @@ transport. Alerts do not enforce a transfer cap.
   recovery does not establish that real bandwidth usage recovered.
 - Six Rust tests, Clippy with warnings denied, Prometheus rule tests, and
   offline validation of the deployed image's evaluator/router configs passed.
+
+## Deploying rule or scrape changes
+
+Rules and `prometheus.yml` are baked into the image, so a change takes effect
+only after a deploy. The Docker build context is the monitor directory:
+
+```sh
+fly deploy tooling/monitor-stack --config tooling/monitor-stack/fly.toml --remote-only
+```
+
+Then confirm the new rules are loaded with the `/api/v1/rules` check below.
 
 ## Operator checks and delivery verification
 

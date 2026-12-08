@@ -61,3 +61,36 @@ tests:
             exp_annotations:
               summary: Core memory is on track to reach its machine size within 3 days
               action: Memory rises between restarts. Compare the slope with the last restart in Fly machine events and the cache and checkpoint settings in apps/core/fly.toml before the limit is reached.
+  - name: a flat hydration refusal counter stays quiet
+    interval: 1m
+    input_series:
+      - series: 'allsource_hydration_refusals_total{app="allsource-core", host="a635", instance="85777d6c1d17d8", region="iad"}'
+        values: '3x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CoreHydrationRefused
+        exp_alerts: []
+  - name: one refused hydration pages, then clears once out of the window
+    interval: 1m
+    input_series:
+      - series: 'allsource_hydration_refusals_total{app="allsource-core", host="a635", instance="85777d6c1d17d8", region="iad"}'
+        values: '0x20 1x40'
+      - series: 'allsource_hydration_refusals_total{app="allsource-query", host="b120", instance="11aa22bb33cc44", region="iad"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CoreHydrationRefused
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CoreHydrationRefused
+        exp_alerts:
+          - exp_labels:
+              app: allsource-core
+              severity: critical
+              service: allsource-core
+            exp_annotations:
+              summary: Core refused to load a tenant because free memory could not hold its archive
+              action: Core's "refusing to hydrate tenant" warning names the tenant, needed_bytes and available_bytes. To roll back the 12 GiB downsize, set cpus = 8 and memory_mb = 16384 in apps/core/fly.toml and deploy Core. Sizing evidence is in docs/reports/2026-12-08-infra-costs-status.md.
+      - eval_time: 45m
+        alertname: CoreHydrationRefused
+        exp_alerts: []
