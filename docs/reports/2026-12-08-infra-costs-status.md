@@ -15,8 +15,10 @@ extra RAM $6.00/GB, shared vCPU $0.69 (derived), volume $0.15/GB, NA egress $0.0
 - **The basis was the resident peak.** 9,627,951,104 B (8.97 GiB) over the 7 days to the
   downsize, under the ~10 GiB bar the 11-28 and 12-04 reports set; no hydration refusal
   in 7 days; minimum available memory 6.42 GB of 16.77 GB.
-- **The day's other releases moved no dollars.** Read-model commit retention removed
-  19,860 archived rows (about 330 MB) from a volume billed by size; SDK work queues
+- **The day's other releases moved no dollars, but the trim freed memory.** Read-model
+  commit retention removed 19,860 archived rows (about 330 MB) from a volume billed by
+  size; from the first restart after its pass, Core's resident event ledger is 1.98 GB
+  smaller (7.26 → 5.28 GB), headroom on the 12 GB machine. SDK work queues
   save Core read work only once Longhand moves onto them; the Alpine package upgrade
   is a security fix.
 - **Egress stays negligible**: $0.56 for 7 days, $2.39 projected per 30 days.
@@ -40,7 +42,7 @@ same single 512 MB machine.
 |---|---|---|---|
 | Core image `f12a4b48` (#455, #456, `apk upgrade` in the Alpine runtime) | 12:12Z | Restart from checkpoint, ready 6.5 s after exit | $0 |
 | `ALLSOURCE_VIEWS=1` on Core | with the deploy | View routes answer | $0 |
-| Read-model trim on (`ALLSOURCE_READ_MODEL_TRIM=1`) | 13:46Z | First pass 13:55:58Z: 8 files rewritten, 19,860 rows removed, 0 refused, 0 errors. Longhand's three read models restore with unchanged digests | $0: the volume is billed at 10 GB whatever it holds |
+| Read-model trim on (`ALLSOURCE_READ_MODEL_TRIM=1`) | 13:46Z | First pass 13:55:58Z: 8 files rewritten, 19,860 rows removed, 0 refused, 0 errors. Longhand's three read models restore with unchanged digests. From the next restart (20:23Z), Core's resident event ledger is 1.98 GB smaller (below) | $0 on disk (the volume is billed at 10 GB); the memory it frees is headroom on the 12 GB machine |
 | Query Service `6110e32f` with view folding and its own `system` key | 19:35Z | Production queue run through the gateway: 9 of 10 cases, 50 jobs over 4 workers in 7.9 s | $0 now; Longhand's queues still poll Core directly |
 | Core downsize to 12 GB (`502c59eb`) | 20:23Z | Old process exited 20:23:53Z, ready 20:23:58.8Z (4.9 s); health passing | −$25.38/month |
 
@@ -52,9 +54,19 @@ Core memory around the trim, from `allsource_process_resident_bytes` and
 | 7 days before the 12:12Z deploy | 9.63 GB | 5.73 GB peak |
 | 6 h after the 13:46Z trim restart | 9.00 GB | 5.71 GB at 20:00Z |
 | Same 6 h on 12-07 | 9.53 GB | 5.37 GB |
+| 7–22 min after the 20:23Z downsize restart | 6.43 GB (RSS at 17 min) | 3.93 GB |
 
-The trim has no visible effect on memory in 6 hours of data. Event structures are where
-they were before it.
+The trim pass rewrites archive files and releases nothing already resident: the
+process hydrated at 13:46Z, before the 13:55:58Z pass, kept every trimmed commit until
+the 20:23Z restart. That restart was the first hydration after the pass. Core's own
+ledger (`allsource_core_ledger_owner_bytes{owner="events.resident"}`, summed on every
+insert, not sampled) went from 7.26 GB before it to 5.28 GB after (−1.98 GB), and
+resident event entries from 304,673 to 284,789: the 19,860 trimmed rows, less net
+ingest. The two earlier restarts that day (12:12Z, 13:46Z) each settled back at about
+303.4k entries and 7.26 GB within 18 minutes, so the drop is the trim, not lazy
+rehydration. Comparison and limits:
+`docs/reports/data/2026-12-08-resident-commits-prod-measurement.json` (resident-commits
+flow). The settled level was 22 minutes old when read; re-read it after a full day.
 
 ## Gateway egress
 
