@@ -1,10 +1,7 @@
 use super::*;
 use allsource_core::{
     domain::entities::Event,
-    store::{
-        EventStore, EventStoreConfig,
-        read_model::ModelCommit,
-    },
+    store::{EventStore, EventStoreConfig, read_model::ModelCommit},
 };
 use serde_json::json;
 
@@ -96,7 +93,10 @@ fn a_model_with_a_reset_reports_its_candidates_and_equal_folds() {
         .iter()
         .filter(|file| file.candidate_rows > 0)
         .collect();
-    assert_eq!(holding.iter().map(|file| file.candidate_rows).sum::<u64>(), 2);
+    assert_eq!(
+        holding.iter().map(|file| file.candidate_rows).sum::<u64>(),
+        2
+    );
     assert!(holding.iter().all(|file| file.unreachable.is_none()));
     assert!(report.steady_state_index.is_none());
 }
@@ -110,17 +110,26 @@ fn an_unreadable_file_is_reported_unindexed() {
     let report = run(root.path(), None);
     assert_eq!(report.index.unindexed.len(), 1);
     assert_eq!(report.index.unindexed[0].reason, "unreadable");
-    assert_eq!(report.index.unindexed[0].file, garbage.display().to_string());
+    assert_eq!(
+        report.index.unindexed[0].file,
+        garbage.display().to_string()
+    );
 }
 
 #[test]
 fn the_rewrite_runs_on_the_scratch_copy_only() {
     let root = tempfile::tempdir().unwrap();
     let files = archive(root.path());
-    let before: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    let before: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
     let scratch = tempfile::tempdir().unwrap();
     let report = run(root.path(), Some(scratch.path()));
-    let after: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    let after: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
     assert_eq!(before, after);
     let steady = report.steady_state_index.as_ref().unwrap();
     assert_eq!(steady.commits, 2);
@@ -132,17 +141,27 @@ fn the_rewrite_runs_on_the_scratch_copy_only() {
             .all(|file| file.rewrite_ms.is_some())
     );
     assert!(report.rewrite_peak_rss_bytes.is_some());
-    assert!(report.feed_scan_ms.is_some(), "{:?}", report.feed_scan_error);
+    assert!(
+        report.feed_scan_ms.is_some(),
+        "{:?}",
+        report.feed_scan_error
+    );
 }
 
 #[test]
 fn a_scratch_overlapping_the_storage_is_refused_before_anything_is_written() {
     let root = tempfile::tempdir().unwrap();
     let files = archive(root.path());
-    let before: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    let before: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
     let mut listing_before = Vec::new();
     collect(root.path(), &mut listing_before);
-    for scratch in [root.path().join("scratch"), root.path().join(TENANT).join("scratch")] {
+    for scratch in [
+        root.path().join("scratch"),
+        root.path().join(TENANT).join("scratch"),
+    ] {
         let refused = check_trim(&Options {
             storage: root.path(),
             tenant: TENANT,
@@ -163,7 +182,10 @@ fn a_scratch_overlapping_the_storage_is_refused_before_anything_is_written() {
         .is_err()
     );
     assert!(!outer.path().join(TENANT).exists());
-    let after: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    let after: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
     assert_eq!(before, after);
     let mut listing_after = Vec::new();
     collect(root.path(), &mut listing_after);
@@ -186,7 +208,11 @@ fn current_rss_bytes() -> u64 {
                 size,
             )
         };
-        if written == size { info.pti_resident_size } else { 0 }
+        if written == size {
+            info.pti_resident_size
+        } else {
+            0
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -296,8 +322,8 @@ fn the_trim_pass_memory_by_phase() {
             let position = renamed.get();
             renamed.set(position + 1);
             if let Some(file) = rewrite_order.get(position) {
-                let report = describe_file(file, std::fs::metadata(file).map_or(0, |m| m.len()))
-                    .unwrap();
+                let report =
+                    describe_file(file, std::fs::metadata(file).map_or(0, |m| m.len())).unwrap();
                 eprintln!(
                     "file {position}: {} on disk {} B, declared decoded {} B",
                     file.file_name().unwrap().to_string_lossy(),

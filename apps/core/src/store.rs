@@ -272,6 +272,10 @@ pub struct EventStore {
     /// the env.
     checkpoint_interval_secs: Option<u64>,
 
+    resident_commits: parking_lot::Mutex<resident_commits::ResidentCommits>,
+    #[cfg(test)]
+    test_hooks: parking_lot::Mutex<resident_commits::StoreHooks>,
+
     /// Read-only (replica) mode. Set when a second process attaches to a
     /// data-dir already owned by a live writer (see Prime's data-dir lock).
     /// A read-only store replays the WAL + Parquet into memory at boot so it
@@ -585,6 +589,9 @@ impl EventStore {
                 Arc::new(loader)
             },
             checkpoint_interval_secs: config.checkpoint_interval_secs,
+            resident_commits: parking_lot::Mutex::default(),
+            #[cfg(test)]
+            test_hooks: parking_lot::Mutex::default(),
             read_only: config.read_only,
             durability_gate: RwLock::new(()),
             refresh_state: parking_lot::Mutex::new(refresh::RefreshState::default()),
@@ -629,20 +636,26 @@ impl EventStore {
             match recovered {
                 Ok(recovered_events) if !recovered_events.is_empty() => {
                     let mut wal_new = 0usize;
+                    let mut resident_new = 0usize;
+                    let mut recovered_commits = Vec::new();
                     for event in recovered_events {
+                        let is_commit = event.event_type_str() == feed::MODEL_EVENT;
                         let offset = store.events.read().len();
-                        if let Err(e) = store.index.index_event(
-                            event.id,
-                            event.entity_id_str(),
-                            event.event_type_str(),
-                            event.timestamp,
-                            ValidWindow::of(&event),
-                            offset,
-                        ) {
+                        if !is_commit
+                            && let Err(e) = store.index.index_event(
+                                event.id,
+                                event.entity_id_str(),
+                                event.event_type_str(),
+                                event.timestamp,
+                                ValidWindow::of(&event),
+                                offset,
+                            )
+                        {
                             tracing::error!("Failed to re-index WAL event {}: {}", event.id, e);
                         }
 
-                        if let Err(e) = store.projections.read().process_event(&event) {
+                        if !is_commit && let Err(e) = store.projections.read().process_event(&event)
+                        {
                             tracing::error!("Failed to re-process WAL event {}: {}", event.id, e);
                         }
 
@@ -658,11 +671,19 @@ impl EventStore {
                             .and_modify(|mark| *mark = (*mark + 1).max(stamped))
                             .or_insert(stamped.max(1));
 
+                        wal_new += 1;
+                        if is_commit {
+                            if let Err(e) = store.place_commit(&event, PlaceMode::Recovery) {
+                                tracing::error!("Failed to place WAL commit {}: {}", event.id, e);
+                            }
+                            recovered_commits.push(event);
+                            continue;
+                        }
                         let mut events = store.events.write();
                         store.observe_feed_head(&event, events.len() + 1);
                         store.events_resident.add(event.resident_bytes());
                         events.push(event);
-                        wal_new += 1;
+                        resident_new += 1;
                     }
 
                     // Step 6: expose replay size as a gauge so ops
@@ -671,6 +692,13 @@ impl EventStore {
                     // stops draining the WAL.
                     #[cfg(feature = "server")]
                     store.metrics.wal_replay_events_total.set(wal_new as i64);
+
+                    if config.read_only && store.storage.is_some() {
+                        store
+                            .resident_commits
+                            .lock()
+                            .replace_wal_tail(recovered_commits.iter().cloned());
+                    }
 
                     if wal_new > 0 {
                         let total = store.events.read().len();
@@ -712,7 +740,9 @@ impl EventStore {
                             let parquet = storage.read();
                             let events = store.events.read();
                             let mut buffered = 0usize;
-                            for event in events.iter().skip(events.len() - wal_new) {
+                            // The only storage append for recovered events, commits included.
+                            let tail = events.iter().skip(events.len() - resident_new);
+                            for event in tail.chain(recovered_commits.iter()) {
                                 if let Err(e) = parquet.append_event(event.clone()) {
                                     tracing::error!(
                                         "Failed to buffer WAL event for Parquet: {}",
@@ -822,6 +852,7 @@ impl EventStore {
         check_cancelled(cancellation.map(Arc::as_ref))?;
         // Reject writes in read-only (replica) mode before touching the WAL.
         self.ensure_writable()?;
+        commit::refuse_reserved(event)?;
 
         // Validate event first (before any locking)
         self.validate_event(event)?;
@@ -984,6 +1015,7 @@ impl EventStore {
         }
         #[cfg(not(feature = "server"))]
         self.ensure_writable()?;
+        commit::refuse_reserved(event)?;
 
         // Validate event
         #[cfg(feature = "server")]
@@ -1132,6 +1164,7 @@ impl EventStore {
 
         // Phase 1: Validate all events before acquiring any locks
         for event in &batch {
+            commit::refuse_reserved(event)?;
             self.validate_event(event)?;
         }
 
@@ -1217,6 +1250,9 @@ impl EventStore {
     /// - Still indexes, processes projections/pipelines, and broadcasts to WebSocket clients
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn ingest_replicated(&self, event: &Event) -> Result<()> {
+        if event.event_type_str() == feed::MODEL_EVENT {
+            return self.replicate_commit(event);
+        }
         #[cfg(feature = "server")]
         let timer = self.metrics.ingestion_duration_seconds.start_timer();
 
@@ -1693,6 +1729,40 @@ impl EventStore {
         }
     }
 
+    /// Wait until every event queued at or before `seal_seq` is in a renamed
+    /// archive file. A flush that took such an event, whether it started before
+    /// or after the seal, may still be writing or may have failed and re-queued
+    /// it; either way the sealed WAL segments are its only durable copy.
+    fn await_durable_through(&self, seal_seq: u64) -> Result<()> {
+        use crate::infrastructure::persistence::storage::Durability;
+        let Some(storage) = self.storage.as_ref() else {
+            return Ok(());
+        };
+        let deadline = std::time::Instant::now()
+            + self
+                .checkpoint_interval()
+                .unwrap_or(std::time::Duration::from_secs(60));
+        loop {
+            // Short slices, so `storage.read()` is never held for the whole wait.
+            let slice =
+                deadline.min(std::time::Instant::now() + std::time::Duration::from_millis(50));
+            let state = storage.read().wait_durability_through(seal_seq, slice);
+            match state {
+                Durability::Durable => return Ok(()),
+                Durability::InFlight if std::time::Instant::now() < deadline => {}
+                Durability::Queued if std::time::Instant::now() < deadline => {
+                    storage.read().flush()?;
+                }
+                _ => {
+                    return Err(crate::error::AllSourceError::StorageError(format!(
+                        "checkpoint kept the WAL: events queued before the seal are not durable \
+                         ({state:?})"
+                    )));
+                }
+            }
+        }
+    }
+
     /// Manually flush any pending events to persistent storage
     pub fn flush_storage(&self) -> Result<()> {
         if let Some(ref storage) = self.storage {
@@ -1739,11 +1809,20 @@ impl EventStore {
         // Seal under the gate so every event in a sealed segment has already
         // reached the Parquet batch this flush drains. Events that arrive
         // after the seal land in the active segment, which is kept.
-        let active = {
+        let (active, seal_seq) = {
             let _sealing = self.durability_gate.write();
-            wal.seal()?
+            let seal_seq = self
+                .storage
+                .as_ref()
+                .map(|storage| storage.read().last_seq());
+            (wal.seal()?, seal_seq)
         };
+        #[cfg(test)]
+        self.test_hook(|hooks| &mut hooks.checkpoint_after_seal);
         self.flush_storage()?;
+        if let Some(seal_seq) = seal_seq {
+            self.await_durable_through(seal_seq)?;
+        }
         self.sync_feed_log()?;
         wal.remove_sealed(&active)?;
         tracing::debug!("✅ Checkpoint complete: Parquet flushed, sealed WAL segments retired");
@@ -1833,7 +1912,7 @@ impl EventStore {
     /// Hydrate `tenant_id`'s persisted Parquet data into the in-memory
     /// pile if it isn't already loaded. Cheap on the warm path
     /// (DashMap probe); on the cold path it walks just that tenant's
-    /// subtree (`load_events_for_tenant`) and splices the events into
+    /// subtree (`load_events_for_tenant_without_commits`) and splices the events into
     /// `events`/`index`/`projections`/`entity_versions`.
     ///
     /// Concurrent first-callers for the same tenant serialize on a
@@ -2117,7 +2196,7 @@ impl EventStore {
                 .map_or(0, |value| *value)
         };
         let started = std::time::Instant::now();
-        let (events, complete) = {
+        let (events, commits, complete) = {
             let storage = if let Some(budget) = &budget {
                 storage.try_read_for(budget.remaining()?).ok_or_else(|| {
                     AllSourceError::StorageError("Strict archive storage lock timed out".into())
@@ -2125,8 +2204,13 @@ impl EventStore {
             } else {
                 storage.read()
             };
-            storage.load_events_for_tenant_with_integrity(tenant_id, budget.as_mut())?
+            storage.load_events_for_tenant_without_commits(tenant_id, budget.as_mut())?
         };
+        if complete {
+            for commit in &commits {
+                self.raise_entity_version(tenant_id, &commit.entity, commit.version);
+            }
+        }
         let read_count = events.len();
 
         let resident = if let Some(budget) = &budget {
@@ -2464,6 +2548,10 @@ impl EventStore {
     /// alternative (loading every tenant before truncating WAL)
     /// would defeat the lazy-load.
     fn append_loaded_event(&self, event: Event) -> bool {
+        if event.event_type_str() == feed::MODEL_EVENT {
+            self.observe_entity_version(&event);
+            return false;
+        }
         let mut events = self.events.write();
         if self.index.get_by_id(&event.id).is_some() {
             return false;
@@ -2878,6 +2966,7 @@ impl EventStore {
 
         let mut matches: Vec<(usize, Event)> = events
             .into_iter()
+            .filter(|event| event.event_type_str() != feed::MODEL_EVENT)
             .filter(|event| self.apply_filters(event, request))
             .enumerate()
             .collect();
@@ -4101,6 +4190,17 @@ mod refresh;
 #[path = "store_resident.rs"]
 mod resident;
 pub use refresh::RefreshReport;
+
+#[path = "store_resident_commits.rs"]
+mod resident_commits;
+
+#[path = "store_commit.rs"]
+mod commit;
+pub(crate) use commit::{CommitError, PlaceMode, is_reserved};
+
+#[cfg(test)]
+#[path = "store_resident_commits_tests.rs"]
+mod resident_commits_tests;
 
 #[cfg(feature = "server")]
 #[path = "store_read_model_trim.rs"]

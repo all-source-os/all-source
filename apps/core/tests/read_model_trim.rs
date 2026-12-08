@@ -126,23 +126,34 @@ fn planted(expected_revision: u64, reset: bool) -> Value {
     .unwrap()
 }
 
-/// Writes `payloads` as `name`'s journal without the commit API, so the
-/// journal can hold what the API refuses.
-fn plant(store: &EventStore, tenant: &str, name: &str, payloads: &[Value]) {
-    for payload in payloads {
-        store
-            .ingest(
-                &Event::from_strings(
-                    MODEL_EVENT.into(),
-                    model_entity(tenant, name),
-                    tenant.into(),
-                    payload.clone(),
-                    None,
-                )
-                .unwrap(),
+/// Writes `payloads` as `name`'s journal, versions 1..=n, straight into the
+/// archive: no ingest path accepts a commit outside the commit API, and the
+/// journal must hold what that API refuses.
+fn plant(dir: &Path, tenant: &str, name: &str, payloads: &[Value]) {
+    let journal: Vec<Event> = payloads
+        .iter()
+        .zip(1..)
+        .map(|(payload, version)| {
+            Event::reconstruct_from_strings(
+                uuid::Uuid::new_v4(),
+                MODEL_EVENT.into(),
+                model_entity(tenant, name),
+                tenant.into(),
+                payload.clone(),
+                chrono::Utc::now(),
+                None,
+                version,
             )
-            .unwrap();
-    }
+        })
+        .collect();
+    allsource_core::infrastructure::persistence::ParquetStorage::open_existing(dir)
+        .unwrap()
+        .write_atomic_parquet(
+            tenant,
+            &format!("planted-{}", uuid::Uuid::new_v4()),
+            &journal,
+        )
+        .unwrap();
 }
 
 fn options(is_leader: &dyn Fn() -> bool, deadline: Instant) -> PassOptions<'_> {
@@ -333,7 +344,7 @@ fn a_gap_after_the_reset_is_refused_once_and_nothing_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(dir.path());
     plant(
-        &store,
+        dir.path(),
         "alice",
         "board",
         &[planted(0, false), planted(1, true), planted(3, false)],
@@ -361,7 +372,7 @@ fn a_version_that_skips_at_the_reset_is_refused_version_mismatch() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(dir.path());
     plant(
-        &store,
+        dir.path(),
         "alice",
         "board",
         &[planted(0, false), planted(5, true), planted(6, false)],

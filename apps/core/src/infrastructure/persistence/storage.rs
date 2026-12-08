@@ -1,8 +1,17 @@
 #[path = "storage_feed.rs"]
 mod feed;
 pub(crate) use feed::FeedRows;
+#[path = "storage_batches.rs"]
+mod batches;
 #[path = "storage_retained_entity.rs"]
 mod retained_entity;
+#[path = "storage_without_commits.rs"]
+mod without_commits;
+use batches::Batches;
+pub(crate) use batches::Durability;
+#[cfg(test)]
+pub(crate) use batches::{FlushHooks, Pause};
+pub(crate) use without_commits::CommitHead;
 
 use super::{
     archive_budget::{ArchiveReadBudget, ArchiveReadLimits},
@@ -30,7 +39,7 @@ use std::{
     fs::{self, File},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -219,7 +228,11 @@ pub struct ParquetStorage {
     /// fine. We keep the mutex held only for the push, not for disk I/O —
     /// flush takes ownership of a tenant's batch via remove() and writes
     /// after the lock is released.
-    current_batches: Mutex<HashMap<String, Vec<Event>>>,
+    current_batches: Mutex<Batches>,
+    /// Signalled whenever an in-flight flush finishes or is re-queued.
+    flights_changed: Condvar,
+    #[cfg(test)]
+    pub(crate) hooks: Mutex<FlushHooks>,
     /// Heap of the batched events until their flush succeeds (`storage.pending`).
     pending: Tally,
 
@@ -255,7 +268,9 @@ impl ParquetStorage {
         Self::open(storage_dir, config, true)
     }
 
-    pub(crate) fn open_existing(storage_dir: impl AsRef<Path>) -> Result<Self> {
+    /// Open an existing archive without creating, healing or removing any
+    /// file, for readers that must leave a live or copied store untouched.
+    pub fn open_existing(storage_dir: impl AsRef<Path>) -> Result<Self> {
         Self::open(storage_dir, ParquetStorageConfig::default(), false)
     }
 
@@ -280,7 +295,10 @@ impl ParquetStorage {
 
         let storage = Self {
             storage_dir,
-            current_batches: Mutex::new(HashMap::new()),
+            current_batches: Mutex::new(Batches::default()),
+            flights_changed: Condvar::new(),
+            #[cfg(test)]
+            hooks: Mutex::new(FlushHooks::default()),
             pending: Tally::new(Owner::StoragePending),
             config,
             schema,
@@ -338,9 +356,7 @@ impl ParquetStorage {
         self.pending.add(event.resident_bytes());
         let should_flush_tenant = {
             let mut batches = self.current_batches.lock().unwrap();
-            let entry = batches.entry(tenant.clone()).or_default();
-            entry.push(event);
-            entry.len() >= self.config.batch_size
+            batches.push(&tenant, [event]) >= self.config.batch_size
         };
 
         if should_flush_tenant {
@@ -375,10 +391,8 @@ impl ParquetStorage {
         let mut tenants_to_flush: Vec<String> = Vec::new();
         {
             let mut batches = self.current_batches.lock().unwrap();
-            for (tenant, mut new_events) in grouped {
-                let entry = batches.entry(tenant.clone()).or_default();
-                entry.append(&mut new_events);
-                if entry.len() >= self.config.batch_size {
+            for (tenant, new_events) in grouped {
+                if batches.push(&tenant, new_events) >= self.config.batch_size {
                     tenants_to_flush.push(tenant);
                 }
             }
@@ -451,6 +465,57 @@ impl ParquetStorage {
         Ok(())
     }
 
+    /// Clones of `entity`'s read-model commits that are queued or being
+    /// written, so a restore sees what is in neither a batch nor a file.
+    pub(crate) fn pending_for_entity(&self, tenant_id: &str, entity_id: &str) -> Vec<Event> {
+        self.current_batches
+            .lock()
+            .unwrap()
+            .pending_commits(tenant_id, entity_id)
+    }
+
+    /// The highest sequence a queued event has taken.
+    pub(crate) fn last_seq(&self) -> u64 {
+        self.current_batches.lock().unwrap().last_seq()
+    }
+
+    /// Whether every event queued at or before `seq` is in a renamed file.
+    /// Checks in-flight entries and batch heads in one critical section.
+    pub(crate) fn durability_through(&self, seq: u64) -> Durability {
+        self.current_batches.lock().unwrap().durability_through(seq)
+    }
+
+    /// Block until an in-flight flush holding an event at or before `seq`
+    /// finishes, or `deadline` passes; returns the state at that moment.
+    pub(crate) fn wait_durability_through(&self, seq: u64, deadline: Instant) -> Durability {
+        let mut batches = self.current_batches.lock().unwrap();
+        loop {
+            let state = batches.durability_through(seq);
+            let now = Instant::now();
+            if state != Durability::InFlight || now >= deadline {
+                return state;
+            }
+            batches = self
+                .flights_changed
+                .wait_timeout(batches, deadline - now)
+                .unwrap()
+                .0;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_bytes(&self) -> u64 {
+        self.pending.bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_flight_count(&self, tenant_id: &str) -> usize {
+        self.current_batches
+            .lock()
+            .unwrap()
+            .in_flight_count(tenant_id)
+    }
+
     /// Call while holding exclusive access to the storage owner: a shared
     /// access check alone cannot exclude a batch already drained by a flush.
     pub(crate) fn has_pending_tenant_events(&self, tenant_id: &str) -> bool {
@@ -476,30 +541,60 @@ impl ParquetStorage {
     /// loads because `load_all_events` aborted on the first unreadable
     /// file.
     fn flush_tenant(&self, tenant_id: &str) -> Result<()> {
-        let events_to_write = {
-            let mut batches = self.current_batches.lock().unwrap();
-            match batches.get_mut(tenant_id) {
-                Some(v) if !v.is_empty() => std::mem::take(v),
-                _ => return Ok(()),
+        let Some((flight, events_to_write)) = self.current_batches.lock().unwrap().take(tenant_id)
+        else {
+            return Ok(());
+        };
+        #[cfg(test)]
+        let fail = {
+            let mut hooks = self.hooks.lock().unwrap();
+            if let Some(pause) = hooks.after_take.take() {
+                drop(hooks);
+                pause.park();
+                hooks = self.hooks.lock().unwrap();
             }
+            let fail = hooks.fail_writes > 0;
+            hooks.fail_writes = hooks.fail_writes.saturating_sub(1);
+            fail
         };
 
         let batch_count = events_to_write.len();
         let start = Instant::now();
 
         let written = self.write_tenant_events(tenant_id, &events_to_write);
+        #[cfg(test)]
+        let written = if fail {
+            Err(AllSourceError::StorageError(
+                "injected write failure".into(),
+            ))
+        } else {
+            written
+        };
         let parts = match written {
             Ok(written) => written,
             Err(e) => {
                 // The WAL may be retired by the next successful checkpoint, so
                 // dropping these here would make the failure permanent (#287).
-                let mut batches = self.current_batches.lock().unwrap();
-                let pending = batches.entry(tenant_id.to_string()).or_default();
-                let arrived_during_write = std::mem::replace(pending, events_to_write);
-                pending.extend(arrived_during_write);
+                self.current_batches
+                    .lock()
+                    .unwrap()
+                    .requeue(tenant_id, flight, events_to_write);
+                self.flights_changed.notify_all();
                 return Err(e);
             }
         };
+        #[cfg(test)]
+        {
+            let pause = self.hooks.lock().unwrap().after_rename.take();
+            if let Some(pause) = pause {
+                pause.park();
+            }
+        }
+        self.current_batches
+            .lock()
+            .unwrap()
+            .finish(tenant_id, flight);
+        self.flights_changed.notify_all();
 
         let duration = start.elapsed();
         self.pending
@@ -946,14 +1041,17 @@ impl ParquetStorage {
     /// per-tenant identity survives the round trip.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn load_events_from_file(&self, file_path: &Path, tenant_id: &str) -> Result<Vec<Event>> {
-        self.load_events_from_file_with_budget(file_path, tenant_id, None)
+        self.load_events_from_file_with_budget(file_path, tenant_id, None, None)
     }
 
+    /// With `commits`, read-model commit rows are dropped before their
+    /// payloads are decoded and only their heads are kept there.
     fn load_events_from_file_with_budget(
         &self,
         file_path: &Path,
         tenant_id: &str,
         mut budget: Option<&mut ArchiveReadBudget>,
+        mut commits: Option<&mut Vec<CommitHead>>,
     ) -> Result<Vec<Event>> {
         use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
@@ -988,7 +1086,10 @@ impl ParquetStorage {
             if let Some(budget) = budget.as_deref() {
                 budget.check()?;
             }
-            let batch = batch?;
+            let mut batch = batch?;
+            if let Some(commits) = commits.as_deref_mut() {
+                batch = without_commits::split(&batch, commits)?;
+            }
             if let Some(budget) = budget.as_deref_mut() {
                 budget.decoded_payload(decoded_text_bytes(&batch))?;
             }
@@ -1109,6 +1210,20 @@ impl ParquetStorage {
         tenant_id: &str,
     ) -> Result<Vec<Event>> {
         self.load_events_from_file(file_path, tenant_id)
+    }
+
+    /// [`Self::load_events_from_file_path`] for residency: read-model commit
+    /// payloads are never decoded; their heads come back beside the events.
+    /// Compaction keeps using the unfiltered loader.
+    pub(crate) fn load_events_from_file_path_without_commits(
+        &self,
+        file_path: &Path,
+        tenant_id: &str,
+    ) -> Result<(Vec<Event>, Vec<CommitHead>)> {
+        let mut commits = Vec::new();
+        let events =
+            self.load_events_from_file_with_budget(file_path, tenant_id, None, Some(&mut commits))?;
+        Ok((events, commits))
     }
 
     /// Convert Arrow RecordBatch back to events. `tenant_id` is stamped onto
@@ -1503,11 +1618,29 @@ impl ParquetStorage {
         budget: Option<&mut ArchiveReadBudget>,
     ) -> Result<(Vec<Event>, bool)> {
         let mut events = Vec::new();
-        let complete = self.for_each_tenant_file_events(tenant_id, budget, |batch| {
+        let complete = self.for_each_tenant_file_events(tenant_id, budget, None, |batch| {
             events.extend(batch);
             Ok(())
         })?;
         Ok((events, complete))
+    }
+
+    /// The hydration loader: like [`Self::load_events_for_tenant_with_integrity`]
+    /// but read-model commit payloads are never decoded and their heads come
+    /// back separately.
+    pub(crate) fn load_events_for_tenant_without_commits(
+        &self,
+        tenant_id: &str,
+        budget: Option<&mut ArchiveReadBudget>,
+    ) -> Result<(Vec<Event>, Vec<CommitHead>, bool)> {
+        let mut events = Vec::new();
+        let mut commits = Vec::new();
+        let complete =
+            self.for_each_tenant_file_events(tenant_id, budget, Some(&mut commits), |batch| {
+                events.extend(batch);
+                Ok(())
+            })?;
+        Ok((events, commits, complete))
     }
 
     /// Visit `tenant_id`'s archive one file at a time, handing each file's
@@ -1525,6 +1658,7 @@ impl ParquetStorage {
         &self,
         tenant_id: &str,
         mut budget: Option<&mut ArchiveReadBudget>,
+        mut commits: Option<&mut Vec<CommitHead>>,
         mut visit: impl FnMut(Vec<Event>) -> Result<()>,
     ) -> Result<bool> {
         let require_complete = budget.is_some();
@@ -1555,6 +1689,7 @@ impl ParquetStorage {
                 &file_path,
                 tenant_id,
                 budget.as_deref_mut(),
+                commits.as_deref_mut(),
             ) {
                 Ok(file_events) => {
                     visited += file_events.len();

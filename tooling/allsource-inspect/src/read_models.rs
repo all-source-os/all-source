@@ -2,9 +2,10 @@
 //! `restore_read_model` does, and reports how much of it is still live.
 //! Gates `docs/proposals/READ_MODEL_COMMIT_RETENTION.md`.
 
-use allsource_core::embedded::EventView;
-use allsource_core::store::feed::MODEL_EVENT;
-use allsource_core::store::read_model::ModelCommit;
+use allsource_core::{
+    embedded::EventView,
+    store::{feed::MODEL_EVENT, read_model::ModelCommit},
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -75,7 +76,10 @@ pub fn measure(events: &[EventView]) -> Report {
     };
     for (entity, mut commits) in journals {
         commits.sort_by_key(|event| (event.version, event.id));
-        let mut model = ModelJournal { entity_id: entity.to_string(), ..ModelJournal::default() };
+        let mut model = ModelJournal {
+            entity_id: entity.to_string(),
+            ..ModelJournal::default()
+        };
         let mut rows: BTreeMap<String, Value> = BTreeMap::new();
         let mut sizes = Vec::with_capacity(commits.len());
         let mut last_reset = None;
@@ -113,9 +117,18 @@ pub fn measure(events: &[EventView]) -> Report {
             model.bytes_before_last_reset = sizes[..reset].iter().sum();
         }
         model.rows = rows.len() as u64;
-        model.state_bytes = rows.iter().map(|(key, value)| change_bytes(key, Some(value))).sum();
-        model.first = commits.first().map(|e| e.timestamp.to_rfc3339()).unwrap_or_default();
-        model.last = commits.last().map(|e| e.timestamp.to_rfc3339()).unwrap_or_default();
+        model.state_bytes = rows
+            .iter()
+            .map(|(key, value)| change_bytes(key, Some(value)))
+            .sum();
+        model.first = commits
+            .first()
+            .map(|e| e.timestamp.to_rfc3339())
+            .unwrap_or_default();
+        model.last = commits
+            .last()
+            .map(|e| e.timestamp.to_rfc3339())
+            .unwrap_or_default();
 
         report.commits += model.commits;
         report.resets += model.resets;
@@ -127,7 +140,9 @@ pub fn measure(events: &[EventView]) -> Report {
         report.state_bytes += model.state_bytes;
         report.per_model.push(model);
     }
-    report.per_model.sort_by_key(|model| std::cmp::Reverse(model.journal_bytes));
+    report
+        .per_model
+        .sort_by_key(|model| std::cmp::Reverse(model.journal_bytes));
     report
 }
 

@@ -430,7 +430,14 @@ impl EmbeddedCore {
         let mut events_to_sync = Vec::new();
         let mut last_ms = 0u64;
         let mut logical = 0u32;
+        let mut reserved = 0usize;
         for event in &all_events {
+            // Read models do not replicate between peers; accepting one in the
+            // resolver would mark it synced while the peer refuses to store it.
+            if crate::store::is_reserved(event) {
+                reserved += 1;
+                continue;
+            }
             // Use the event's original creation timestamp for causal ordering.
             // Minting fresh timestamps via hlc.now() would make sync order
             // determine LWW winners instead of creation order.
@@ -461,6 +468,9 @@ impl EmbeddedCore {
 
                 events_to_sync.push(event.clone());
             }
+        }
+        if reserved > 0 {
+            tracing::warn!(reserved, "peer sync skipped read-model events");
         }
 
         // Ingest accepted events into peer store (blocking)
@@ -729,6 +739,13 @@ impl EmbeddedCore {
         let mut skipped = 0usize;
 
         for event in &events {
+            let field = |key: &str| event.event_data.get(key).and_then(|v| v.as_str());
+            let reserved = field("event_type") == Some(crate::store::feed::MODEL_EVENT)
+                || field("entity_id").is_some_and(|entity| entity.starts_with("read-model:"));
+            if reserved {
+                skipped += 1;
+                continue;
+            }
             let resolution = resolver.resolve(event);
             if resolution == ConflictResolution::Accept {
                 resolver.accept(event);

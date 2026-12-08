@@ -5,19 +5,24 @@
 //! Resident bytes use Core's own `json_heap_bytes`, which counts string
 //! lengths rather than capacities, so every resident figure here is a floor.
 
-use allsource_core::embedded::EventView;
-use allsource_core::infrastructure::observability::heap::json_heap_bytes;
-use arrow::array::{ArrayRef, StringArray};
-use arrow::datatypes::{DataType, Field, Schema};
-use arrow::record_batch::RecordBatch;
-use parquet::arrow::ArrowWriter;
-use parquet::basic::{Compression, ZstdLevel};
-use parquet::file::properties::WriterProperties;
+use allsource_core::{embedded::EventView, infrastructure::observability::heap::json_heap_bytes};
+use arrow::{
+    array::{ArrayRef, StringArray},
+    datatypes::{DataType, Field, Schema},
+    record_batch::RecordBatch,
+};
+use parquet::{
+    arrow::ArrowWriter,
+    basic::{Compression, ZstdLevel},
+    file::properties::WriterProperties,
+};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
-use std::time::Instant;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+    time::Instant,
+};
 
 pub struct Options<'a> {
     pub text_prefix: &'a str,
@@ -103,7 +108,11 @@ pub fn text_fields<'v>(value: &'v Value, min: usize, path: &str, out: &mut Vec<(
         }
         Value::Object(map) => {
             for (key, item) in map {
-                let child = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+                let child = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
                 text_fields(item, min, &child, out);
             }
         }
@@ -117,10 +126,16 @@ fn zstd_len(bytes: &[u8], level: i32) -> anyhow::Result<u64> {
 
 /// Bytes of one Parquet file holding `rows` as a single string column.
 pub fn parquet_bytes(rows: &[&str], compression: Compression) -> anyhow::Result<u64> {
-    let schema = Arc::new(Schema::new(vec![Field::new("payload", DataType::Utf8, false)]));
+    let schema = Arc::new(Schema::new(vec![Field::new(
+        "payload",
+        DataType::Utf8,
+        false,
+    )]));
     let column: ArrayRef = Arc::new(StringArray::from(rows.to_vec()));
     let batch = RecordBatch::try_new(Arc::clone(&schema), vec![column])?;
-    let props = WriterProperties::builder().set_compression(compression).build();
+    let props = WriterProperties::builder()
+        .set_compression(compression)
+        .build();
     let mut buffer = Vec::new();
     let mut writer = ArrowWriter::try_new(&mut buffer, schema, Some(props))?;
     writer.write(&batch)?;
@@ -128,7 +143,10 @@ pub fn parquet_bytes(rows: &[&str], compression: Compression) -> anyhow::Result<
     Ok(buffer.len() as u64)
 }
 
-#[expect(clippy::cast_precision_loss, reason = "rates over byte and event counts far below 2^52")]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "rates over byte and event counts far below 2^52"
+)]
 fn measure_memory(events: &[EventView], jsons: &[String]) -> anyhow::Result<Memory> {
     let mut tree = 0;
     let mut zstd3 = 0;
@@ -149,7 +167,11 @@ fn measure_memory(events: &[EventView], jsons: &[String]) -> anyhow::Result<Memo
         json_bytes: json_total,
         json_zstd3_bytes: zstd3,
         parse_ns_per_event: elapsed * 1e9 / count,
-        parse_mb_per_s: if elapsed > 0.0 { json_total as f64 / 1e6 / elapsed } else { 0.0 },
+        parse_mb_per_s: if elapsed > 0.0 {
+            json_total as f64 / 1e6 / elapsed
+        } else {
+            0.0
+        },
     })
 }
 
@@ -166,7 +188,9 @@ struct TextField<'v> {
 fn chain_costs(fields: &[TextField<'_>]) -> anyhow::Result<(u64, u64)> {
     let mut chains: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
     for field in fields {
-        let chain = chains.entry((field.entity_id, field.path.as_str())).or_default();
+        let chain = chains
+            .entry((field.entity_id, field.path.as_str()))
+            .or_default();
         if chain.last() != Some(&field.text) {
             chain.push(field.text);
         }
@@ -179,7 +203,8 @@ fn chain_costs(fields: &[TextField<'_>]) -> anyhow::Result<(u64, u64)> {
             full += whole;
             delta += match previous {
                 Some(base) => {
-                    let mut compressor = zstd::bulk::Compressor::with_dictionary(19, base.as_bytes())?;
+                    let mut compressor =
+                        zstd::bulk::Compressor::with_dictionary(19, base.as_bytes())?;
                     compressor.compress(text.as_bytes())?.len() as u64
                 }
                 None => whole,
@@ -224,9 +249,13 @@ fn manifest_bytes(fields: &[TextField<'_>]) -> u64 {
         .map(|(entity, files)| {
             let files: BTreeMap<_, _> = files
                 .iter()
-                .map(|(path, (hash, size))| (*path, serde_json::json!({ "hash": hash, "size": size })))
+                .map(|(path, (hash, size))| {
+                    (*path, serde_json::json!({ "hash": hash, "size": size }))
+                })
                 .collect();
-            serde_json::json!({ "id": entity, "files": files }).to_string().len() as u64
+            serde_json::json!({ "id": entity, "files": files })
+                .to_string()
+                .len() as u64
         })
         .sum()
 }
@@ -264,7 +293,11 @@ fn measure_corpus(events: &[&EventView], opts: &Options<'_>) -> anyhow::Result<C
             *slot += zstd_len(text.as_bytes(), level)?;
         }
     }
-    let small: Vec<&str> = unique.iter().copied().filter(|t| t.len() < opts.small_file_bytes).collect();
+    let small: Vec<&str> = unique
+        .iter()
+        .copied()
+        .filter(|t| t.len() < opts.small_file_bytes)
+        .collect();
     let mut small_zstd9 = 0;
     for text in &small {
         small_zstd9 += zstd_len(text.as_bytes(), 9)?;
@@ -292,7 +325,10 @@ fn measure_corpus(events: &[&EventView], opts: &Options<'_>) -> anyhow::Result<C
         chain_full_zstd19_bytes: chain_full,
         chain_delta_zstd19_bytes: chain_delta,
         payload_parquet_snappy_bytes: parquet_bytes(&rows, Compression::SNAPPY)?,
-        payload_parquet_zstd3_bytes: parquet_bytes(&rows, Compression::ZSTD(ZstdLevel::try_new(3)?))?,
+        payload_parquet_zstd3_bytes: parquet_bytes(
+            &rows,
+            Compression::ZSTD(ZstdLevel::try_new(3)?),
+        )?,
         entities: entities.len() as u64,
         manifest_bytes: manifest_bytes(&fields),
         new_unique_zstd9_bytes_by_day: by_day,
@@ -307,7 +343,9 @@ pub fn measure(events: &[EventView], opts: &Options<'_>) -> anyhow::Result<Repor
     for (event, json) in events.iter().zip(&jsons) {
         let tree = tree_bytes(&event.payload);
         for row in [
-            namespaces.entry(namespace_of(&event.event_type).to_string()).or_default(),
+            namespaces
+                .entry(namespace_of(&event.event_type).to_string())
+                .or_default(),
             types.entry(event.event_type.as_str()).or_default(),
         ] {
             row.events += 1;
@@ -315,19 +353,26 @@ pub fn measure(events: &[EventView], opts: &Options<'_>) -> anyhow::Result<Repor
             row.payload_tree_bytes += tree;
         }
     }
-    let mut top_event_types: Vec<(String, NamespaceRow)> =
-        types.into_iter().map(|(name, row)| (name.to_string(), row)).collect();
+    let mut top_event_types: Vec<(String, NamespaceRow)> = types
+        .into_iter()
+        .map(|(name, row)| (name.to_string(), row))
+        .collect();
     top_event_types.sort_by_key(|(_, row)| std::cmp::Reverse(row.payload_tree_bytes));
     top_event_types.truncate(TOP_EVENT_TYPES);
     let rows: Vec<&str> = jsons.iter().map(String::as_str).collect();
-    let text_events: Vec<&EventView> =
-        events.iter().filter(|e| e.event_type.starts_with(opts.text_prefix)).collect();
+    let text_events: Vec<&EventView> = events
+        .iter()
+        .filter(|e| e.event_type.starts_with(opts.text_prefix))
+        .collect();
     Ok(Report {
         namespaces,
         top_event_types,
         memory: measure_memory(events, &jsons)?,
         all_payload_parquet_snappy_bytes: parquet_bytes(&rows, Compression::SNAPPY)?,
-        all_payload_parquet_zstd3_bytes: parquet_bytes(&rows, Compression::ZSTD(ZstdLevel::try_new(3)?))?,
+        all_payload_parquet_zstd3_bytes: parquet_bytes(
+            &rows,
+            Compression::ZSTD(ZstdLevel::try_new(3)?),
+        )?,
         corpus: measure_corpus(&text_events, opts)?,
     })
 }

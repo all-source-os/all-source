@@ -101,6 +101,7 @@ impl EventStore {
                 return Ok(());
             }
             if event.tenant_id_str() != tenant
+                || event.event_type_str() == super::feed::MODEL_EVENT
                 || !match selection {
                     HistorySelection::Evidence(id) => event.id == *id,
                     HistorySelection::Timeline {

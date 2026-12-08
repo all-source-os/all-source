@@ -32,10 +32,10 @@ fn read_model_journal_orders_equal_versions_by_id() {
     let low = Uuid::from_u128(1);
     let high = Uuid::from_u128(2);
     {
-        let mut events = store.events.write();
-        events.push(commit(high, 1));
-        events.push(commit(low, 1));
-        events.push(commit(Uuid::from_u128(0), 2));
+        let mut commits = store.resident_commits.lock();
+        commits.place(&commit(high, 1));
+        commits.place(&commit(low, 1));
+        commits.place(&commit(Uuid::from_u128(0), 2));
     }
     let ids: Vec<Uuid> = store
         .read_model_journal(TENANT, ENTITY)

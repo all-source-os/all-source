@@ -266,7 +266,10 @@ fn rewrite_copy(
     let source_root = options.storage.join(options.tenant);
     let copy_root = scratch.join(options.tenant);
     if copy_root.exists() {
-        bail!("{} already exists; --scratch must not hold this tenant", copy_root.display());
+        bail!(
+            "{} already exists; --scratch must not hold this tenant",
+            copy_root.display()
+        );
     }
     copy_tree(&source_root, &copy_root)?;
     for (source, ids) in drops {
@@ -453,14 +456,19 @@ fn in_pending_repack(path: &Path) -> anyhow::Result<bool> {
     let name = name.to_string_lossy();
     for entry in std::fs::read_dir(directory)? {
         let receipt_path = entry?.path();
-        let receipt_name = receipt_path.file_name().unwrap_or_default().to_string_lossy();
+        let receipt_name = receipt_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
         if !(receipt_name.contains(".parquet.repair.") && receipt_name.ends_with(".json")) {
             continue;
         }
         let receipt: Receipt = serde_json::from_slice(&std::fs::read(&receipt_path)?)
             .with_context(|| format!("unreadable receipt {}", receipt_path.display()))?;
         let pending = directory.join(&receipt.source).exists();
-        if pending && (receipt.source == name || receipt.outputs.iter().any(|output| *output == name)) {
+        if pending
+            && (receipt.source == name || receipt.outputs.iter().any(|output| *output == name))
+        {
             return Ok(true);
         }
     }
@@ -505,8 +513,7 @@ fn rewrite_without(path: &Path, ids: &HashSet<Uuid>) -> anyhow::Result<u64> {
             let keep: BooleanArray = (0..batch.num_rows())
                 .map(|row| {
                     Some(
-                        Uuid::parse_str(event_ids.value(row))
-                            .map_or(true, |id| !ids.contains(&id)),
+                        Uuid::parse_str(event_ids.value(row)).map_or(true, |id| !ids.contains(&id)),
                     )
                 })
                 .collect();
@@ -570,7 +577,11 @@ fn resolve(path: &Path) -> anyhow::Result<PathBuf> {
             resolved.extend(missing.iter().rev());
             return Ok(resolved);
         }
-        missing.push(existing.file_name().context("path has no existing ancestor")?);
+        missing.push(
+            existing
+                .file_name()
+                .context("path has no existing ancestor")?,
+        );
         existing = existing.parent().context("path has no existing ancestor")?;
     }
 }
@@ -602,7 +613,11 @@ fn peak_rss_bytes() -> u64 {
         usage
     };
     let max = u64::try_from(usage.ru_maxrss).unwrap_or(0);
-    if cfg!(target_os = "macos") { max } else { max * 1024 }
+    if cfg!(target_os = "macos") {
+        max
+    } else {
+        max * 1024
+    }
 }
 
 #[cfg(test)]

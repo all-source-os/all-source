@@ -86,7 +86,10 @@ pub fn trim_acceptance(options: &Options<'_>) -> anyhow::Result<Report> {
     refuse_overlap(options.storage, options.scratch)?;
     let copy = options.scratch.join(options.tenant);
     if copy.exists() {
-        bail!("{} already exists; --scratch must not hold this tenant", copy.display());
+        bail!(
+            "{} already exists; --scratch must not hold this tenant",
+            copy.display()
+        );
     }
     copy_tree(&options.storage.join(options.tenant), &copy)?;
 
@@ -120,7 +123,11 @@ pub fn trim_acceptance(options: &Options<'_>) -> anyhow::Result<Report> {
             digest_before: digest(restored)?,
             digest_after: digest(trimmed)?,
             same_fold_state: restored.same_fold_state(trimmed),
-            default_limits_error_before: before.default_limits_errors.get(entity).cloned().flatten(),
+            default_limits_error_before: before
+                .default_limits_errors
+                .get(entity)
+                .cloned()
+                .flatten(),
             default_limits_error_after: after.default_limits_errors.get(entity).cloned().flatten(),
         });
     }
@@ -212,7 +219,9 @@ fn survey(root: &Path, tenant: &str) -> anyhow::Result<Survey> {
             .restore_read_model_entity(tenant, entity)
             .err()
             .map(|error| error.to_string());
-        survey.default_limits_errors.insert(entity.to_owned(), under_defaults);
+        survey
+            .default_limits_errors
+            .insert(entity.to_owned(), under_defaults);
     }
     Ok(survey)
 }

@@ -1,0 +1,32 @@
+{
+  "story": "US-010 of docs/plans/2026-12-08-read-model-resident-commits-plan.md: Acceptance 2 on a synthetic commit-heavy tenant",
+  "measured": "2026-12-08, debug build, laptop, apps/core with --all-features",
+  "command": "cargo test --manifest-path apps/core/Cargo.toml --locked --lib --all-features -- measure_resident_commit_footprint --ignored --nocapture",
+  "fixture": "2,000 plain events (512 B text payload, 50 entities) and 400 commits of one model (40 changed rows of about 400 B each), checkpointed; then a fresh writer hydrates the tenant and commits one reset, and a read-only replica over the same files refreshes and hydrates",
+  "result": {
+    "plain_events": 2000,
+    "commits": 401,
+    "plain_resident_bytes": 2391600,
+    "commit_resident_bytes_first_400": 15464800,
+    "writer": {
+      "events_resident_bytes": 2391600,
+      "read_model_commits_bytes": 0,
+      "storage_pending_bytes_after_flush": 0,
+      "restored_revision": 401
+    },
+    "replica": {
+      "events_resident_bytes": 2391600,
+      "wal_tail_entries": 1,
+      "wal_tail_bytes": 1624,
+      "restored_revision": 401
+    },
+    "pending_for_entity": {"commits": 1, "micros": 39}
+  },
+  "reading": "Both stores charge events.resident with the plain events only. Before this change the same hydration would also have charged the 15,464,800 B the 400 commits carry (Event::resident_bytes summed from the archive). The writer keeps no commit in memory after a flush; the replica keeps only the commit still in the writer's WAL (1 entry, 1,624 B). Both restore the model at revision 401.",
+  "limits": [
+    "Synthetic tenant, not a copy of production data; the production effect is read from the ledger after deploy (design Acceptance 4).",
+    "The old behaviour is not run side by side; its charge is computed from the same commits' resident_bytes.",
+    "Process RSS is not measured here; the ledger owners are.",
+    "pending_for_entity timed once with one queued commit; a full 10,000-event batch was not timed."
+  ]
+}
