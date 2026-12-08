@@ -33,6 +33,13 @@ fly secrets set ALLSOURCE_VIEWS=1 -a allsource-core
 Setting a secret restarts the machines. Unsetting it turns the view routes off
 again; stored definitions and rows stay in their read models.
 
+### Query Service: `VIEWS_FOLD_ENABLED=true`
+
+The view catalog and its folders start only when `VIEWS_FOLD_ENABLED` is
+`true`. Without it no view row is ever written: a view stays unready, and a
+queue item is stored in Core but never appears in `list()` or `work()`. It is
+set in `apps/query-service/fly.toml` `[env]`.
+
 ### Query Service: a `system`-tenant admin Core key in `CORE_API_KEY`
 
 The folder reads every tenant's feed and writes every tenant's view rows with

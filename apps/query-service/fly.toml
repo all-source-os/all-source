@@ -30,6 +30,9 @@ primary_region = "iad"  # US East (Virginia)
   ERL_AFLAGS = "-proto_dist inet6_tcp -kernel inet6 true"
   PORT = "3902"
   LOGGER_LEVEL = "info"
+  # Starts the view catalog and folders; without it no view row or queue item
+  # becomes visible (docs/runbooks/LATEST_STATE_VIEWS.md).
+  VIEWS_FOLD_ENABLED = "true"
 
 # Required secrets (set via flyctl secrets set):
 # - SECRET_KEY_BASE: mix phx.gen.secret
