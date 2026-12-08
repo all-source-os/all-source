@@ -1,10 +1,10 @@
 # Read-model commits out of Core's resident set: design
 
 Date: 2026-12-08. Brief: [2026-12-08-read-model-resident-commits-brief.md](2026-12-08-read-model-resident-commits-brief.md).
-Epic `t-ec833f`. Version 6. Versions 1–3 were drafted inside the
+Epic `t-ec833f`. Version 7. Versions 1–3 were drafted inside the
 [read-model retention design](2026-12-05-read-model-retention-design.md) and split out as the
 [draft](2026-12-05-read-model-resident-commits-design-draft.md); versions 4 and 5 are this file at `9c8d9966` and
-`9849fa84`. The draft's
+`9849fa84`, version 6 at `22a39d9f`. The draft's
 Phase B (trim) shipped in #455 under the retention design and is not part of this design. Review history is at the
 end. Measurement: [2026-12-08-resident-commits-prod-measurement.json](../reports/data/2026-12-08-resident-commits-prod-measurement.json).
 
@@ -270,14 +270,18 @@ Replicating models between peers is not part of this design.
    None)` before taking the `read_models` mutex. It returns at once once the entity or tenant is resolved, so the
    version-index read happens at most once per entity per process and never under the mutex.
    `ArchiveIndexIncomplete` is remembered for this restore.
-2. **Read in order** under the `read_models` mutex, without `cache_residency_gate`: `pending_for_entity`, then
-   the archive visit (as today, under `storage.read()` and the strict archive budget), then a clone of the
-   entity's commits from `wal_tail` and `placed`. Each commit is kept once by id; commits below the highest reset
+2. **Read in order** under the `read_models` mutex, without `cache_residency_gate`: `pending_for_entity`, then a
+   clone of the entity's commits from `wal_tail` and `placed`, then the archive visit (as today, under
+   `storage.read()` and the strict archive budget). Each commit is kept once by id; commits below the highest reset
    seen are dropped as today. The archive visit runs under the mutex as it does today and stalls other models'
    reads for at most the strict budget (Known limits).
 3. **Why nothing is missed.** On an archive-backed store a commit only moves batch → in-flight → file, a failed
    write moves it back to the batch, and no commit for this model is placed while the mutex is held (C2, C3). A
-   commit not in the first read was therefore in a file renamed before the archive listing. A file that vanishes
+   commit not in the first read was therefore in a file renamed before the archive listing. On a read-only store
+   with storage, a commit leaves `wal_tail` only when a refresh re-reads a WAL from which the writer retired its
+   segment, and the writer retires a segment only after the file holding its events is renamed (C4); a commit
+   missing from the `wal_tail` clone was therefore in a renamed file before the archive listing that follows it.
+   A file that vanishes
    between listing and open (compaction) fails the visit; restore refuses and nothing is cached.
 4. **Tail check (`VERIFY(restore_complete)`).** After the fold, unless step 1 hit `ArchiveIndexIncomplete`, the
    folded `revision` must be at least `get_entity_version(tenant, entity)`; otherwise restore returns
@@ -307,9 +311,9 @@ about 520 commits a day against a 1,024-slot ring this is not a new rescan sourc
 `events_after_offset`, which holds no commits.
 
 `tooling/allsource-inspect` `cmd_read_models` reads commits from the archive through the public
-`allsource_core::infrastructure::persistence::storage_model_journal` index that its `--check-trim` command
-already uses (`tooling/allsource-inspect/src/read_models_check_trim.rs:9-16`), not through `EmbeddedCore::query`.
-It needs no new `pub` item in Core.
+`ParquetStorage::load_events_for_tenant` (`storage.rs:1326`, `pub mod storage` at `persistence/mod.rs:27`),
+which stays unfiltered (C5), and keeps the rows whose type is `MODEL_EVENT` in the tool, not through
+`EmbeddedCore::query`. It needs no new `pub` item in Core.
 
 Durable consumers: `events_after_offset` serves WebSocket consumer replay (`web/websocket.rs:150`) and the
 consumer poll endpoint (`web/api.rs:2504`). It reads `events`, so after deploy a durable consumer whose filter
@@ -336,6 +340,7 @@ test installs before the run; production builds compile none of them.
 | `FlushHooks::after_take`, `after_rename` | `flush_tenant`, after the `mem::take` and after the rename | `overlap_flush`, `rename_window`, `checkpoint_*` |
 | `fail_next_write` | `write_tenant_events` returns an error once | `after_wal_failure`, `checkpoint_pre_seal`, `checkpoint_post_seal`, `checkpoint_requeue_race` |
 | `RestoreHooks::after_lock` | restore, after taking the `read_models` mutex, before the pending read | `replicated_eviction`, `rename_window` |
+| `RestoreHooks::after_resident_read` | restore, after the `wal_tail`/`placed` clone, before the archive visit | `restore_vs_refresh` |
 | `RefreshHooks::after_wal_read` | `refresh_from_disk`, between the WAL read and the Parquet listing | `refresh_between_reads` |
 
 Two fault rows need no hook: `missing` raises the entity version with a WAL-only commit and then removes it from
@@ -354,7 +359,7 @@ zero rows (`version_index_limits`, `store.rs:1880`), which makes `ensure_version
   (released) → `cache_residency_gate` (read) → `events.write()` per non-commit. Refresh never takes
   `read_models`.
 - Restore: version resolve (no lock) → `read_models` mutex → `storage.read()` → batch mutex (clone, released) →
-  archive visit → `resident_commits` (clone, released).
+  `resident_commits` (clone, released) → archive visit.
 - Hydration: `events.write()` per event in `append_loaded_event`; commits never reach it.
 - Checkpoint: `durability_gate` (write, seal and read `M`) → flush → in-flight condition variable with no lock
   held → batch mutex (check) → `remove_sealed`.
@@ -418,7 +423,7 @@ read-model rows stay readable through their endpoints and live subscribers keep 
 
 | Instruction | Core | Governance property | Sink? |
 |---|---|---|---|
-| `LOAD(journal)` pending → archive → `resident_commits` | Memory | Deterministic I/O | no |
+| `LOAD(journal)` pending → `resident_commits` → archive | Memory | Deterministic I/O | no |
 | `LOAD(archive rows)` with the commit filter | Memory | Deterministic I/O | no |
 | `FOLD(journal)` | Execution, pure | Deterministic function | no |
 | `RESOLVE(entity_version)` | Memory | Deterministic, budgeted I/O | no |
@@ -499,6 +504,7 @@ requires the reported count to equal the number of rows below.
 | `consumer_replay` | durable consumer with filter `allsource.read_model`, commits before and after its cursor | replay and poll return no commits; the live WebSocket stream delivers the new commit | |
 | `refresh_idempotent` | replica refreshes twice over the same WAL | `wal_tail` entries and ledger bytes unchanged | |
 | `refresh_retired` | a tenant's only WAL commit is flushed and its segment retired, then refresh | tenant has no `wal_tail` entry; replica restore equals the writer's model | |
+| `restore_vs_refresh` | replica restore clones `wal_tail`; the writer flushes and retires the commit's segment and a refresh replaces `wal_tail` before the restore's archive listing | journal complete; no refusal | `RestoreHooks::after_resident_read` |
 | `refresh_between_reads` | a commit moves WAL → Parquet between the refresh's two reads | restored with no refusal and no short model | `RefreshHooks::after_wal_read` |
 | `replica_cached_read` | replica caches a model, the writer commits, flushes and retires the segment, replica refreshes, then reads | the read returns the writer's revision | |
 | `memory_only_restore` | store without storage: commit, drop the cache entry, read | model equal to the one before; restored from `placed` | |
@@ -631,6 +637,22 @@ test asserting `commit_model` is its only caller); measure `pending_for_entity` 
 fixture; confirm no production store runs writable with a WAL and without storage (checkpoint would retire its
 WAL with `placed` as the only copy); `restore_read_model_entity` result is uncached and may miss a commit placed
 mid-read; r3a-8, r3a-9 and r3a-11 stay open outside this design.
+
+Round 3 against version 6 (`sha256:660dc9c6…76fb`): [review r3a](2026-12-08-read-model-resident-commits-design-review-r3a.md)
+and [review r3b](2026-12-08-read-model-resident-commits-design-review-r3b.md), both `findings` with one blocking
+each. Round 3 is the review cap; the owner chose, on 2026-12-08, "Apply fixes, approve v7 (Recommended)":
+write both fixes into version 7 and approve it, carried items as Plan beads. Version 7:
+
+| Finding | Resolved in |
+|---|---|
+| r3a-1 replica restore reads the archive before `wal_tail`; a refresh retiring the segment between them makes restore refuse | C6 step 2 order and step 3; Lock order; `restore_vs_refresh` |
+| r3b r2b-N3 the `storage_model_journal` index carries no payloads | C7: public `ParquetStorage::load_events_for_tenant`, filtered in the tool |
+
+Carried to Plan from round 3 (see each review's Carried to Plan): hit-check behaviour after
+`ArchiveIndexIncomplete`; `placed` growth on a read-only store with storage; `place_commit` error mapping;
+replicated-follower case in Acceptance 2; `restore_refused_total` around refresh in Acceptance 4; a storage-less
+store in `equal_answers`; size flush inside `commit_model` under `read_models`; durable-consumer production check
+before deploy.
 
 Earlier findings, from reviews r3a and r3b of the retention design
 (`2026-12-05-read-model-retention-design-review-r3a.md`, `-r3b.md`):
