@@ -1,9 +1,10 @@
 # Read-model commits out of Core's resident set: design
 
 Date: 2026-12-08. Brief: [2026-12-08-read-model-resident-commits-brief.md](2026-12-08-read-model-resident-commits-brief.md).
-Epic `t-ec833f`. Version 5. Versions 1–3 were drafted inside the
+Epic `t-ec833f`. Version 6. Versions 1–3 were drafted inside the
 [read-model retention design](2026-12-05-read-model-retention-design.md) and split out as the
-[draft](2026-12-05-read-model-resident-commits-design-draft.md); version 4 is this file at `9c8d9966`. The draft's
+[draft](2026-12-05-read-model-resident-commits-design-draft.md); versions 4 and 5 are this file at `9c8d9966` and
+`9849fa84`. The draft's
 Phase B (trim) shipped in #455 under the retention design and is not part of this design. Review history is at the
 end. Measurement: [2026-12-08-resident-commits-prod-measurement.json](../reports/data/2026-12-08-resident-commits-prod-measurement.json).
 
@@ -137,7 +138,8 @@ and about 3,664 a week are added.
 
 ### C1. One placement function, three notification modes
 
-All four ingest functions and boot recovery send a commit to `place_commit(event, mode)` before taking any lock
+All four ingest functions and boot recovery send a commit to
+`place_commit(&self, event: &Event, mode: PlaceMode) -> Result<()>` before taking any lock
 the function takes for other events. `place_commit` never takes `events`, `cache_residency_gate`, the projection,
 pipeline, geo or schema-evolution structures, and never bumps `total_ingested` or `storage_events_total`.
 
@@ -154,14 +156,15 @@ commit branch runs first, before `cache_residency_gate` (`store.rs:1223`); see C
 
 `ingest`, `ingest_batch` and `ingest_with_expected_version_cancellable` (and so `ingest_with_expected_version`)
 refuse a reserved event with `InvalidInput`, after `ensure_writable` and before any lock. A batch with one such
-event writes nothing. Callers whose behaviour changes: RESP `XADD`, archive work, fork merge (a fork that holds a
+event writes nothing. Callers whose behaviour changes: RESP `XADD`, fork merge (a fork that holds a
 reserved event fails to merge with `InvalidInput`, as intended), and the three test fixtures in Context, which move to `commit_read_model`.
 
 `ingest_internal_commit(event, expected_version) -> Result<u64, CommitError>`, `pub(super)` in `store.rs`, is
 the one path that skips the refusal; `commit_model` is its only caller. It runs `ensure_writable` and
 `validate_event`, then takes `durability_gate` (read) and the `entity_versions` entry with the WAL append exactly
 as `ingest_with_expected_version_cancellable` does, without `cache_residency_gate`, then calls
-`place_commit(event, Primary)` while still holding `durability_gate` (read).
+`place_commit(event, Primary)` while still holding `durability_gate` (read). Any error from `place_commit` is
+returned as `CommitError::AfterWal`; any error before the WAL append as `CommitError::BeforeWal`.
 
 ```rust
 pub(crate) enum CommitError {
@@ -191,7 +194,10 @@ Replicating models between peers is not part of this design.
 - **Replicated commit.** `ingest_replicated` handles a commit before `cache_residency_gate`: it takes the
   `read_models` mutex, places the commit, raises the entity version (`observe_entity_version`), removes the
   model's cache entry, and releases the mutex. It never takes `cache_residency_gate` for a commit.
-- **Refresh.** See C5; refresh handles commits under `read_models` before it takes `cache_residency_gate`.
+- **Refresh.** See C5; refresh replaces `wal_tail` under the `resident_commits` mutex before it takes
+  `cache_residency_gate`, and relies on the hit check for staleness.
+- **Unresolved version.** `get_entity_version` returns 0 for an entity no path has observed (`store.rs:1303`),
+  so the hit check serves the cached model; it never drops a model on an unresolved version.
 
 ### C4. In-flight flushes and the checkpoint
 
@@ -207,11 +213,18 @@ Replicating models between peers is not part of this design.
   `M = append_seq`. Every event `ingest*` appended to a sealed segment has `seq ≤ M`, because those paths hold
   `durability_gate` (read) through the storage append. After its own flush, the checkpoint waits on the condition
   variable until no in-flight entry has `min_seq ≤ M`, bounded by the checkpoint interval
-  (`ALLSOURCE_CHECKPOINT_INTERVAL_SECONDS`), holding no other lock. Then, under the batch mutex, it requires that
-  no tenant batch's first entry has `seq ≤ M` (batches are append-ordered, so the first entry is the minimum; a
-  failed flush re-queues ahead of newer events). Only then does it sync the feed log and `remove_sealed`.
-  Otherwise it returns an error, keeps the WAL, and the next checkpoint retries. This holds whether the flush that
-  took a pre-seal event started before or after the seal.
+  (`ALLSOURCE_CHECKPOINT_INTERVAL_SECONDS`), holding no other lock. Then, in one critical section of the batch
+  mutex, it checks both conditions together: no in-flight entry has `min_seq ≤ M`, and no tenant batch's first
+  entry has `seq ≤ M` (batches are append-ordered, so the first entry is the minimum; a failed flush re-queues
+  ahead of newer events). If either fails it goes back to the wait (a re-queued batch can be taken again by a
+  later size flush), and returns an error keeping the WAL once the deadline passes. Only after the combined check
+  passes does it sync the feed log and `remove_sealed`.
+- **Why the combined check is final.** Every append after the seal takes `seq > M`. An event with `seq ≤ M` can
+  only be in a batch or in an in-flight entry, and moves only batch → in-flight → renamed file, or in-flight →
+  batch on failure; an in-flight entry is removed only after its rename or its re-queue. When neither a batch
+  nor an in-flight entry holds one, every pre-seal event is in a renamed file and none can come back, so
+  `remove_sealed` may run outside the mutex. This holds whether the flush that took a pre-seal event started
+  before or after the seal, and however many times it was re-queued.
 - The same rule protects ordinary events, which today can lose their WAL copy the same way.
 - Events `ingest_replicated` appends without `durability_gate` may take a `seq ≤ M` while belonging to a later
   segment; the check then keeps the WAL one checkpoint longer, never shorter.
@@ -225,11 +238,15 @@ Replicating models between peers is not part of this design.
 | read-only, with storage | `Replicated` → `placed` | `placed` | as writable | WAL → `wal_tail`; Parquet → versions observed |
 | read-only, without storage | `Replicated` → `placed` | `placed` | n/a | WAL → `wal_tail` |
 
-- **Loader filter.** `load_events_for_tenant`, `load_events_from_file_path` and `load_entity_events_for_tenant`
-  drop rows whose `event_type` column is `MODEL_EVENT` before decoding payloads, and return each dropped row's
+- **Loader filter, residency loaders only.** The existing loaders keep returning every row, because compaction
+  rewrites archive files from what `load_events_from_file_path` returns (`compaction.rs:1022`) and must keep
+  commits. Two new variants, `load_events_for_tenant_without_commits` (beside
+  `load_events_for_tenant_with_integrity`, used by hydration at `store.rs:2128`) and
+  `load_events_from_file_path_without_commits` (used by refresh at `store_refresh.rs:85`), drop rows whose
+  `event_type` column is `MODEL_EVENT` before decoding payloads and return each dropped row's
   `(entity, version, id)` beside the events. Hydration and refresh observe those versions; no commit payload is
   decoded and `rows_decoded_total` does not count them. Hydration never splices a commit and never charges
-  `tenant_loader` or `total_ingested` for one.
+  `tenant_loader` or `total_ingested` for one. No other caller changes loader.
 - **Boot recovery.** Recovery collects the recovered events into one list. Non-commits take today's path into
   `events`. Commits set their version with the same `mark+1`-or-stamped rule and go to `place_commit(Recovery)`.
   On an archive-backed store the buffering loop iterates the recovered list (commits included) instead of the
@@ -240,10 +257,10 @@ Replicating models between peers is not part of this design.
   segment the writer retires after the WAL read has its file present for the listing. For the WAL read it
   observes the version of every commit and replaces `wal_tail` as a whole with the commits of this read, grouped
   by tenant and entity; a tenant absent from the read has no entry afterwards. For each newly loaded Parquet file
-  it observes the versions the loader returns. Then, under the `read_models` mutex and before
-  `cache_residency_gate`, it removes the cache entry of every model entity whose version it observed or whose
-  `wal_tail` changed. `RefreshReport::new_events` counts a commit only when its id was not in the previous
-  `wal_tail`.
+  it observes the versions the loader returns. It removes no cache entry: C3's hit check drops a cached model
+  only when an observed version is above its revision, so models no newer commit touched stay cached.
+  `wal_tail` is a refresh-owned view of the WAL, not a placement. `RefreshReport::new_events` counts a commit
+  only when its id was not in the previous `wal_tail`.
 - A commit retired from the WAL is in a Parquet file the writer renamed before retiring the segment (C4), which
   any restore reads directly.
 
@@ -277,8 +294,9 @@ With commits out of `events` on every store, every reader of the resident set st
 snapshot reads on `read-model:` entities, `events_after_offset` consumers, projection backfill and reset, replay,
 analytics, `query` over resident data (and so embedded peer sync and fork creation).
 
-Readers that load from the archive drop commit rows through the loader filter (C5) or an explicit
-`MODEL_EVENT` filter: `query_window_from_archive` (through `load_entity_events_for_tenant`), strict archive reads
+Readers that load from the archive for an event-level answer drop commit rows with an explicit `MODEL_EVENT`
+filter after loading: `query_window_from_archive` (its `load_entity_events_for_tenant` call stays unfiltered,
+`store.rs:2865`), strict archive reads
 (`store_strict_read.rs`), prefix reads (`store_prefix_read.rs`), and non-certified history reads
 (`store_history.rs`). Certified history keeps refusing a read-model journal (`storage_retained_entity.rs:91-97`),
 and `event_history.rs:389` stays as it is.
@@ -288,9 +306,16 @@ Commits still occupy the store ring, so under commit traffic a slow drain can st
 about 520 commits a day against a 1,024-slot ring this is not a new rescan source, and the rescan reads
 `events_after_offset`, which holds no commits.
 
-`tooling/allsource-inspect` `cmd_read_models` reads commits from the archive with a reader that keeps
-`MODEL_EVENT` rows (`visit_retained_prefix` with prefix `MODEL_EVENT`, which selects on the `event_type` column,
-`storage_retained_entity.rs:39-54,129-133`), not through `query`.
+`tooling/allsource-inspect` `cmd_read_models` reads commits from the archive through the public
+`allsource_core::infrastructure::persistence::storage_model_journal` index that its `--check-trim` command
+already uses (`tooling/allsource-inspect/src/read_models_check_trim.rs:9-16`), not through `EmbeddedCore::query`.
+It needs no new `pub` item in Core.
+
+Durable consumers: `events_after_offset` serves WebSocket consumer replay (`web/websocket.rs:150`) and the
+consumer poll endpoint (`web/api.rs:2504`). It reads `events`, so after deploy a durable consumer whose filter
+matches `allsource.read_model.committed` no longer receives commits on replay or poll; it still receives them on
+the live WebSocket stream. Read-model state is served by the read-model endpoints, which is where a consumer that
+wants it reads. Whether any production consumer filters on that type was not checked (Known limits).
 
 Unchanged: WebSocket and in-process subscribers (`subscribe_events`, RESP subscribe) and webhooks receive commits
 on the paths C1 notifies.
@@ -303,9 +328,20 @@ reports `allsource_core_ledger_owner_bytes{owner="read_model_commits"}`. On the 
 
 ### Test seams
 
-Three `#[cfg(test)]` hooks make the race rows deterministic: a barrier in `flush_tenant` after the take and
-another after the rename (`FlushHooks`), and a failure injector on `write_tenant_events` (`fail_next_write`).
-Each race row in the matrix names the hook it uses.
+`#[cfg(test)]` hooks make the race and fault rows deterministic. Each is a `std::sync::Barrier` (or a flag) the
+test installs before the run; production builds compile none of them.
+
+| Hook | Where | Used by |
+|---|---|---|
+| `FlushHooks::after_take`, `after_rename` | `flush_tenant`, after the `mem::take` and after the rename | `overlap_flush`, `rename_window`, `checkpoint_*` |
+| `fail_next_write` | `write_tenant_events` returns an error once | `after_wal_failure`, `checkpoint_pre_seal`, `checkpoint_post_seal`, `checkpoint_requeue_race` |
+| `RestoreHooks::after_lock` | restore, after taking the `read_models` mutex, before the pending read | `replicated_eviction`, `rename_window` |
+| `RefreshHooks::after_wal_read` | `refresh_from_disk`, between the WAL read and the Parquet listing | `refresh_between_reads` |
+
+Two fault rows need no hook: `missing` raises the entity version with a WAL-only commit and then removes it from
+`placed` through a test-only accessor, and `index_incomplete` opens the store with a version-index budget of
+zero rows (`version_index_limits`, `store.rs:1880`), which makes `ensure_version_for_entity` return
+`ArchiveIndexIncomplete`.
 
 ### Lock order
 
@@ -314,9 +350,9 @@ Each race row in the matrix names the hook it uses.
   `resident_commits` mutex when not archive-backed.
 - Replicated commit: `read_models` mutex → `storage.read()` → batch mutex (released) or `resident_commits`
   (released) → `entity_versions` entry (released). No `cache_residency_gate`.
-- Refresh: `refresh_state` → WAL read and Parquet loads under `storage.read()` (released) → `read_models` mutex →
-  `resident_commits` (released) → `read_models` released → `cache_residency_gate` (read) → `events.write()` per
-  non-commit. Refresh never holds `cache_residency_gate` while waiting for `read_models`.
+- Refresh: `refresh_state` → WAL read and Parquet loads under `storage.read()` (released) → `resident_commits`
+  (released) → `cache_residency_gate` (read) → `events.write()` per non-commit. Refresh never takes
+  `read_models`.
 - Restore: version resolve (no lock) → `read_models` mutex → `storage.read()` → batch mutex (clone, released) →
   archive visit → `resident_commits` (clone, released).
 - Hydration: `events.write()` per event in `append_loaded_event`; commits never reach it.
@@ -371,6 +407,8 @@ read-model rows stay readable through their endpoints and live subscribers keep 
 | Pipelines stop seeing commits: per-pipeline stats exclude them (C1) | Core memory | yes | pipeline owners filtering on `MODEL_EVENT`; none found |
 | Geo index and schema evolution stop seeing commits; `GET /api/v1/schemas` no longer lists a new `MODEL_EVENT` schema version (C1) | Core memory, API | yes | schema listing readers |
 | Durable consumer cursors shift once at deploy (C7) | consumer registry | no for a consumer that replayed | durable consumers whose ack counted commits |
+| Durable consumer replay and poll stop returning commits (`events_after_offset`, C7) | WebSocket replay, consumer poll API | yes, by redeploy | durable consumers filtering on `allsource.read_model.committed`; not checked in production |
+| Compaction keeps commit rows: it reads through the unfiltered loader (C5) | Core volume | no (a dropped row is gone) | the model's tenant |
 | Cache budget, `total_ingested`, `storage_events_total` stop counting commits (C1, C5) | accounting | yes | every tenant: eviction order changes |
 | Event-level reads, archive window reads and event search exclude commits (C7) | API responses, search index | yes, by redeploy | clients reading commits that way; none found |
 | `allsource-inspect read-models` reads the archive instead of `query` (C7) | tooling | yes | the measurement gate |
@@ -444,18 +482,24 @@ requires the reported count to equal the number of rows below.
 | `primary_once` | commit through `commit_model` | in the batch, not in `events`; one webhook, one broadcast | |
 | `recovery_quiet` | recovery replays a commit | in Parquet once after boot; no webhook, broadcast or metric increment | |
 | `replicated` | follower applies a replicated commit | placed; one broadcast; no webhook; a cached model on the follower is replaced on next read | |
-| `replicated_eviction` | eviction queued while a restore holds `read_models` and a replicated commit arrives | no deadlock; both finish | barrier |
+| `replicated_eviction` | eviction queued while a restore holds `read_models` and a replicated commit arrives | no deadlock; both finish | `RestoreHooks::after_lock` |
 | `overlap_flush` | two overlapping flushes of one tenant during a restore | journal complete | `FlushHooks` |
-| `rename_window` | a flush renames between the pending read and the archive listing | journal complete | `FlushHooks` |
-| `missing` | a commit missing from every source | refused, not cached, counter increments | |
-| `index_incomplete` | `ensure_version_for_entity` returns `ArchiveIndexIncomplete` | restore succeeds on continuity; skip counter increments | |
+| `rename_window` | a flush renames between the pending read and the archive listing | journal complete | `FlushHooks`, `RestoreHooks::after_lock` |
+| `missing` | a commit missing from every source | refused, not cached, counter increments | test-only `placed` accessor |
+| `index_incomplete` | `ensure_version_for_entity` returns `ArchiveIndexIncomplete` | restore succeeds on continuity; skip counter increments | zero version-index budget |
 | `after_wal_failure` | storage append fails after the WAL append, then the next commit | first returns an error and removes the cache entry; second succeeds without `VersionConflict` | `fail_next_write` |
 | `checkpoint_pre_seal` | size flush starts before the seal, then fails | sealed segments kept; commit recovered after a crash | `FlushHooks`, `fail_next_write` |
 | `checkpoint_post_seal` | size flush starts after the seal, takes pre-seal events, then fails | sealed segments kept; commit recovered after a crash | `FlushHooks`, `fail_next_write` |
+| `checkpoint_requeue_race` | pre-seal flush fails and re-queues after the wait, a second size flush takes the batch before the combined check, then fails | sealed segments kept; commits recovered after a crash | `FlushHooks`, `fail_next_write` |
 | `checkpoint_ok` | in-flight pre-seal flush succeeds | segments retired after it finishes | `FlushHooks` |
+| `compaction_keeps_commits` | compaction merges files that hold commits | every commit id is in the merged file; restore equals the model before | |
+| `projections_quiet` | commit through `commit_model` | `event_counters` and every engine projection unchanged; no projection checkpoint written | |
+| `pipelines_quiet` | commit through `commit_model` with a pipeline registered | the pipeline's stats unchanged | |
+| `schema_quiet` | commit through `commit_model` | `GET /api/v1/schemas` lists no `allsource.read_model.committed` schema; geo index unchanged | |
+| `consumer_replay` | durable consumer with filter `allsource.read_model`, commits before and after its cursor | replay and poll return no commits; the live WebSocket stream delivers the new commit | |
 | `refresh_idempotent` | replica refreshes twice over the same WAL | `wal_tail` entries and ledger bytes unchanged | |
 | `refresh_retired` | a tenant's only WAL commit is flushed and its segment retired, then refresh | tenant has no `wal_tail` entry; replica restore equals the writer's model | |
-| `refresh_between_reads` | a commit moves WAL → Parquet between the refresh's two reads | restored with no refusal and no short model | |
+| `refresh_between_reads` | a commit moves WAL → Parquet between the refresh's two reads | restored with no refusal and no short model | `RefreshHooks::after_wal_read` |
 | `replica_cached_read` | replica caches a model, the writer commits, flushes and retires the segment, replica refreshes, then reads | the read returns the writer's revision | |
 | `memory_only_restore` | store without storage: commit, drop the cache entry, read | model equal to the one before; restored from `placed` | |
 | `hydration` | hydration of a tenant with commits | `events` holds none; `rows_decoded_total` excludes their rows; `tenant_loader` bytes exclude them | |
@@ -483,10 +527,10 @@ requires the reported count to equal the number of rows below.
 
 | Piece | Tier | What moves it up |
 |---|---|---|
-| C1–C2 placement and refusal | sand | `refuse_*`, `primary_once`, `recovery_quiet`, `replicated` |
+| C1–C2 placement and refusal | sand | `refuse_*`, `primary_once`, `recovery_quiet`, `replicated`, `*_quiet`, `consumer_replay` |
 | C3 cache coherence | sand | `after_wal_failure`, `replicated`, `replica_cached_read` |
 | C4 in-flight and checkpoint | sand | `overlap_flush`, `checkpoint_*` |
-| C5 stores, hydration, refresh | sand | `refresh_*`, `hydration`, `memory_only_restore`; the decode filter measured on the fixture |
+| C5 stores, hydration, refresh, compaction | sand | `refresh_*`, `hydration`, `memory_only_restore`, `compaction_keeps_commits`; the decode filter measured on the fixture |
 | C6 restore | sand | `rename_window`, `missing`, `index_incomplete` |
 | C7 event-level reads and search | sand | `window_query`, `search`, `equal_answers` |
 | Lock order | sand | `replicated_eviction` |
@@ -494,7 +538,8 @@ requires the reported count to equal the number of rows below.
 
 ## Acceptance
 
-1. `cargo test -p allsource-core resident_commits_` reports one passing test per ISA matrix row and no failures,
+1. `cargo test -p allsource-core resident_commits_` reports exactly as many passing tests as the ISA matrix has
+   rows (no other test uses the `resident_commits_` prefix) and no failures,
    the full `cargo test -p allsource-core` passes, and the `allsource-inspect` tests pass.
 2. On the `heap_replay` fixture with a commit-heavy model, after hydration: the sum of
    `allsource_core_ledger_owner_bytes` over every owner falls by at least the commits' `resident_bytes` on the
@@ -514,6 +559,15 @@ requires the reported count to equal the number of rows below.
 - Durable consumer cursors are positions in `events`. Removing commits shifts later positions once at deploy, so
   a consumer whose ack counted commits may skip or replay events on its next replay. Lazy hydration already makes
   these positions depend on the restart.
+- A durable consumer filtering on `allsource.read_model.committed` loses commits on replay and poll (C7).
+  Production consumers' filters were not read for this design; the deploy step reads them from Core's consumer
+  registry first.
+- A read-only follower fed by `ingest_replicated` keeps every replicated commit in `placed`, its only copy: the
+  same memory those commits take in `events` today, now under `read_model_commits`.
+- A replicated commit takes `read_models`, so a follower's apply of a commit waits behind any restore's archive
+  visit on that follower (up to the strict budget), and its replication lag grows by that wait.
+- A fork created before deploy that holds a reserved event fails to merge with `InvalidInput`; the operator
+  recreates the fork after deploy.
 - Restore's archive visit runs under the process-wide `read_models` mutex, as today, and stalls other models'
   reads for up to the strict archive budget (production: 805,306,368 decoded bytes, 60 s).
 - A tenant TTL shorter than a model's journal since its newest reset breaks that model's restore, before and after
@@ -558,6 +612,25 @@ Round 1 against version 4 (`sha256:8a128fe6…f2f1e`): [review a](2026-12-08-rea
 | b-17 Primary metrics | C1 table |
 | b-19 fork merge caller | Context; C2 |
 | b-20 search `Lagged` under commit traffic | C7 |
+
+Round 2 against version 5 (`sha256:ff0acb35…fd3cd`): [review r2a](2026-12-08-read-model-resident-commits-design-review-r2a.md)
+(every a-finding closed; 1 new blocking) and [review r2b](2026-12-08-read-model-resident-commits-design-review-r2b.md)
+(b-5 and b-15 open; 3 new blocking), both `findings`. Version 6 resolves them:
+
+| Finding | Resolved in |
+|---|---|
+| r2a-1 checkpoint check not atomic with a re-queue and a second flush | C4 combined check and why it is final; `checkpoint_requeue_race` |
+| r2b-N1 the shared loader filter would make compaction drop commits | C5 residency-only loader variants; `compaction_keeps_commits`; inventory |
+| r2b-N2 durable consumer replay and poll drop commits unstated | C7 durable consumers; inventory; `consumer_replay`; Known limits |
+| r2b-N3 inspector cannot reach a `pub(crate)` reader | C7: the public `storage_model_journal` index the inspector already uses |
+| b-5 no check for projections, pipelines, schema, cursors | `projections_quiet`, `pipelines_quiet`, `schema_quiet`, `consumer_replay` |
+| b-15 race rows without a defined seam | Test seams table; matrix Seam column |
+
+Carried to Plan from round 2, each a task when beads are cut: `ingest_internal_commit` single-caller gate (a
+test asserting `commit_model` is its only caller); measure `pending_for_entity` clone cost on the `heap_replay`
+fixture; confirm no production store runs writable with a WAL and without storage (checkpoint would retire its
+WAL with `placed` as the only copy); `restore_read_model_entity` result is uncached and may miss a commit placed
+mid-read; r3a-8, r3a-9 and r3a-11 stay open outside this design.
 
 Earlier findings, from reviews r3a and r3b of the retention design
 (`2026-12-05-read-model-retention-design-review-r3a.md`, `-r3b.md`):
