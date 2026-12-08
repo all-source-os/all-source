@@ -46,6 +46,7 @@ async fn one_five_twenty_idle_http_clients_transfer_metadata_only_after_warmup()
         let warm: Value = client.get(format!("{base}/api/v1/read-models/board?prefix=q/&limit=100")).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
         assert_eq!(warm["rows"]["q/one"]["title"].as_str().unwrap().len(), 60000);
         let revision = warm["content_revision"].as_u64().unwrap();
+        let before = store.total_events();
         for clients in [1, 5, 20] {
             let started = Instant::now();
             let mut jobs = tokio::task::JoinSet::new();
@@ -69,7 +70,8 @@ async fn one_five_twenty_idle_http_clients_transfer_metadata_only_after_warmup()
             let mut bytes = 0;
             while let Some(result) = jobs.join_next().await { bytes += result.unwrap(); }
             println!("clients={clients} rounds=5 model_body_bytes={bytes} source_payload_bytes=0 elapsed_ms={}", started.elapsed().as_millis());
-            assert_eq!(store.total_events(), 2, "idle clients must not append projection or checkpoint events");
+            assert_eq!(store.total_events(), before, "idle clients must not append projection or checkpoint events");
+            assert_eq!(store.read_model_meta("alice", "board").unwrap().revision, 1);
         }
         servers.abort_all();
         while servers.join_next().await.is_some() {}

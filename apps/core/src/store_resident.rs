@@ -71,6 +71,14 @@ impl EventStore {
             entries: self.read_models.lock().len() as u64,
             bytes: None,
         });
+        {
+            let commits = self.resident_commits.lock();
+            sizes.push(StructureSize {
+                name: "read_model_commits",
+                entries: commits.entries() as u64,
+                bytes: Some(commits.bytes()),
+            });
+        }
         sizes.push(StructureSize {
             name: "geo_index",
             entries: self.geo_index.len() as u64,

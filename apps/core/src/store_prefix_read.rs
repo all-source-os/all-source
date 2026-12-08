@@ -44,6 +44,7 @@ impl EventStore {
         let mut retain = |event: &Event, work: &ArchiveReadBudget| -> Result<()> {
             work.check()?;
             if event.tenant_id_str() != tenant
+                || event.event_type_str() == super::feed::MODEL_EVENT
                 || !event.event_type_str().starts_with(prefix)
                 || !self.apply_filters(event, request)
                 || seen.contains(&event.id)

@@ -68,7 +68,7 @@ impl EventStore {
                 AllSourceError::StorageError("Archived entity version cannot be represented".into())
             })?;
             version = version.max(observed);
-            if seen.contains(&event.id) {
+            if seen.contains(&event.id) || event.event_type_str() == super::feed::MODEL_EVENT {
                 return Ok(());
             }
             if selected.len() == MAX_ENTITY_EVENTS {

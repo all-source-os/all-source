@@ -592,29 +592,31 @@ fn planted(expected_revision: u64, reset: bool, key: &str) -> Value {
     .unwrap()
 }
 
-/// Writes `payloads` as model `board`'s journal, bypassing the commit API so
-/// the journal can hold what the API would refuse, then reads the model from a
-/// fresh store, which restores it from the archive.
+/// Writes `payloads` as model `board`'s journal, versions 1..=n, straight into
+/// the archive so it can hold what the commit API would refuse, then reads the
+/// model from a fresh store, which restores it from the archive.
 fn restore_planted(payloads: Vec<Value>) -> allsource_core::Result<Vec<String>> {
     let dir = tempfile::tempdir().unwrap();
-    {
-        let store = EventStore::with_config(EventStoreConfig::with_persistence(dir.path()));
-        for payload in payloads {
-            store
-                .ingest(
-                    &Event::from_strings(
-                        MODEL_EVENT.into(),
-                        model_entity("alice", "board"),
-                        "alice".into(),
-                        payload,
-                        None,
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
-        }
-        store.checkpoint().unwrap();
-    }
+    let journal: Vec<Event> = payloads
+        .into_iter()
+        .zip(1..)
+        .map(|(payload, version)| {
+            Event::reconstruct_from_strings(
+                uuid::Uuid::new_v4(),
+                MODEL_EVENT.into(),
+                model_entity("alice", "board"),
+                "alice".into(),
+                payload,
+                chrono::Utc::now(),
+                None,
+                version,
+            )
+        })
+        .collect();
+    allsource_core::infrastructure::persistence::ParquetStorage::new(dir.path())
+        .unwrap()
+        .write_atomic_parquet("alice", "planted", &journal)
+        .unwrap();
     let store = EventStore::with_config(EventStoreConfig::with_persistence(dir.path()));
     let page = store.read_model_page("alice", "board", "", None, 100, None)?;
     Ok(page.rows.into_keys().collect())

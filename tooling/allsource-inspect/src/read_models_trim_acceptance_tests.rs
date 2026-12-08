@@ -66,7 +66,10 @@ fn archive(root: &Path) -> Vec<PathBuf> {
 fn the_trimmed_copy_restores_every_model_unchanged_and_drops_the_candidates() {
     let root = tempfile::tempdir().unwrap();
     let files = archive(root.path());
-    let before: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    let before: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
     let scratch = tempfile::tempdir().unwrap();
     let report = trim_acceptance(&Options {
         storage: root.path(),
@@ -75,7 +78,10 @@ fn the_trimmed_copy_restores_every_model_unchanged_and_drops_the_candidates() {
     })
     .unwrap();
 
-    let after: Vec<Vec<u8>> = files.iter().map(|file| std::fs::read(file).unwrap()).collect();
+    let after: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect();
     assert_eq!(before, after, "the source archive is never written");
     assert_eq!(report.pass.rows_removed, 2, "{report:?}");
     assert!(report.pass.refused.is_empty(), "{report:?}");
@@ -129,7 +135,10 @@ fn a_scratch_inside_the_storage_is_refused_before_anything_is_written() {
     let root = tempfile::tempdir().unwrap();
     archive(root.path());
     let before = tree(root.path());
-    for scratch in [root.path().join("scratch"), root.path().join(TENANT).join("scratch")] {
+    for scratch in [
+        root.path().join("scratch"),
+        root.path().join(TENANT).join("scratch"),
+    ] {
         assert!(
             trim_acceptance(&Options {
                 storage: root.path(),

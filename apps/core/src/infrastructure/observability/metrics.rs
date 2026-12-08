@@ -125,6 +125,36 @@ impl ReadCostMetrics {
     }
 }
 
+/// What a read-model restore refused or could not check. Registered on first use.
+pub struct ReadModelRestoreMetrics {
+    pub refused_total: IntCounter,
+    pub tail_check_skipped_total: IntCounter,
+}
+
+impl ReadModelRestoreMetrics {
+    fn register(registry: &Registry) -> Self {
+        let metrics = Self {
+            refused_total: IntCounter::with_opts(Opts::new(
+                "allsource_read_model_restore_refused_total",
+                "Read-model restores refused because the journal ended below the entity version",
+            ))
+            .unwrap(),
+            tail_check_skipped_total: IntCounter::with_opts(Opts::new(
+                "allsource_read_model_tail_check_skipped_total",
+                "Read-model restores that skipped the tail check because the entity version was unresolved",
+            ))
+            .unwrap(),
+        };
+        registry
+            .register(Box::new(metrics.refused_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.tail_check_skipped_total.clone()))
+            .unwrap();
+        metrics
+    }
+}
+
 /// The read-model trim's series. Registered on first use, because only the
 /// server's trim pass records them.
 pub struct ReadModelTrimMetrics {
@@ -330,6 +360,7 @@ pub struct MetricsRegistry {
     ledger: OnceLock<LedgerMetrics>,
     read_cost: OnceLock<ReadCostMetrics>,
     read_model_trim: OnceLock<ReadModelTrimMetrics>,
+    read_model_restore: OnceLock<ReadModelRestoreMetrics>,
     startup: Tally,
 }
 
@@ -1097,6 +1128,7 @@ impl MetricsRegistry {
             ledger: OnceLock::new(),
             read_cost: OnceLock::new(),
             read_model_trim: OnceLock::new(),
+            read_model_restore: OnceLock::new(),
             startup: {
                 let startup = Tally::new(Owner::Metrics);
                 startup.add(METRICS_REGISTRY_BYTES);
@@ -1173,6 +1205,11 @@ impl MetricsRegistry {
     pub fn read_cost(&self) -> &ReadCostMetrics {
         self.read_cost
             .get_or_init(|| ReadCostMetrics::register(&self.registry))
+    }
+
+    pub fn read_model_restore(&self) -> &ReadModelRestoreMetrics {
+        self.read_model_restore
+            .get_or_init(|| ReadModelRestoreMetrics::register(&self.registry))
     }
 
     /// The read-model trim series, registered with this registry on the first

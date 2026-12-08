@@ -55,7 +55,7 @@ fn fixture() -> Fixture {
     }
     for (revision, reset) in [false, false, true, false].into_iter().enumerate() {
         store
-            .ingest(
+            .ingest_commit_for_test(
                 &Event::from_strings(
                     MODEL_EVENT.into(),
                     MODEL.into(),

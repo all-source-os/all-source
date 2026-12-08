@@ -6,8 +6,7 @@
 //! event whose type is `<prefix><state>` for one of the named states; other
 //! events under the prefix are counted but never change the state.
 
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 use allsource_core::embedded::EventView;
 use chrono::{DateTime, Utc};

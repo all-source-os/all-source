@@ -193,6 +193,9 @@ impl EventSearch {
         let mut pending = Vec::new();
         loop {
             match state.events.try_recv() {
+                // Commits never enter the resident set the rescan counts, and
+                // are not searchable.
+                Ok(event) if event.event_type_str() == crate::store::feed::MODEL_EVENT => {}
                 Ok(event) => {
                     state.expected_total += 1;
                     pending.push(event);

@@ -4,8 +4,10 @@
 //! reading the wrong one returns an empty answer that looks exactly like "no
 //! such data". `stores` lists them so the caller picks deliberately.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use allsource_core::embedded::{Config, EmbeddedCore};
 use anyhow::{Context, Result};
@@ -68,7 +70,9 @@ fn count_files(dir: &Path, extension: &str) -> Result<usize> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(anyhow::Error::new(e).context(format!("cannot list {}", dir.display()))),
+        Err(e) => {
+            return Err(anyhow::Error::new(e).context(format!("cannot list {}", dir.display())));
+        }
     };
     let mut total = 0;
     for entry in entries {

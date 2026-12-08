@@ -12,7 +12,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 
-use super::EventStore;
+use super::{EventStore, feed::MODEL_EVENT};
 use crate::{error::Result, infrastructure::persistence::wal::WalSegmentStamp};
 
 /// What one [`EventStore::refresh_from_disk`] call added.
@@ -68,6 +68,29 @@ impl EventStore {
         // Marked seen only once every fallible step has passed: a failure below
         // drops `loaded`, and its files must be read again next time.
         let mut newly_seen = Vec::new();
+        let mut wal_commits = None;
+        let mut archived_commits = Vec::new();
+
+        // The WAL is read before Parquet is listed: the writer retires a
+        // segment only after renaming the file that holds its events, so a
+        // commit gone from this WAL read is in a file the listing below sees.
+        if let Some(wal) = self.wal.as_ref() {
+            // Stamped before reading, so an append that lands mid-read changes
+            // the next stamp and is picked up then.
+            let stamps = wal.segment_stamps()?;
+            if state.wal_stamps.as_ref() != Some(&stamps) {
+                let (commits, events): (Vec<_>, Vec<_>) = wal
+                    .recover()?
+                    .into_iter()
+                    .partition(|event| event.event_type_str() == MODEL_EVENT);
+                loaded.extend(events);
+                wal_commits = Some(commits);
+                state.wal_stamps = Some(stamps);
+                report.wal_changed = true;
+            }
+        }
+        #[cfg(test)]
+        self.test_hook(|hooks| &mut hooks.refresh_after_wal_read);
 
         if let Some(storage) = self.storage.as_ref().map(Arc::clone) {
             let storage = storage.read();
@@ -82,9 +105,10 @@ impl EventStore {
                     continue;
                 }
                 let tenant = storage.tenant_id_for_file(path);
-                match storage.load_events_from_file_path(path, &tenant) {
-                    Ok(events) => {
+                match storage.load_events_from_file_path_without_commits(path, &tenant) {
+                    Ok((events, commits)) => {
                         loaded.extend(events);
+                        archived_commits.extend(commits.into_iter().map(|c| (tenant.clone(), c)));
                         newly_seen.push(path.clone());
                         tenants.insert(tenant);
                         report.new_parquet_files += 1;
@@ -98,17 +122,17 @@ impl EventStore {
             }
         }
 
-        if let Some(wal) = self.wal.as_ref() {
-            // Stamped before reading, so an append that lands mid-read changes
-            // the next stamp and is picked up then.
-            let stamps = wal.segment_stamps()?;
-            if state.wal_stamps.as_ref() != Some(&stamps) {
-                loaded.extend(wal.recover()?);
-                state.wal_stamps = Some(stamps);
-                report.wal_changed = true;
-            }
-        }
         state.seen_parquet.extend(newly_seen);
+
+        for (tenant, commit) in &archived_commits {
+            self.raise_entity_version(tenant, &commit.entity, commit.version);
+        }
+        if let Some(commits) = wal_commits {
+            for commit in &commits {
+                self.observe_entity_version(commit);
+            }
+            report.new_events += self.resident_commits.lock().replace_wal_tail(commits);
+        }
 
         let _resident = self.cache_residency_gate.read();
         for event in loaded {

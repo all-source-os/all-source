@@ -19,7 +19,12 @@ fn event(event_type: &str, entity_id: &str, day: u32, payload: &Value) -> EventV
 }
 
 fn options() -> Options<'static> {
-    Options { text_prefix: "skill.", min_field_bytes: 64, small_file_bytes: 32_768, dict_bytes: 4_096 }
+    Options {
+        text_prefix: "skill.",
+        min_field_bytes: 64,
+        small_file_bytes: 32_768,
+        dict_bytes: 4_096,
+    }
 }
 
 #[test]

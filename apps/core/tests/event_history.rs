@@ -350,29 +350,31 @@ async fn missing_or_unreadable_retained_segment_never_reports_complete() {
 
 const MODEL_ENTITY: &str = "read-model:0123456789abcdef";
 
-fn model_commit(tenant: &str, id: u128) -> Event {
-    let mut event = Event::from_strings(
-        allsource_core::store::feed::MODEL_EVENT.into(),
-        MODEL_ENTITY.into(),
-        tenant.into(),
-        json!({"expected_revision": 0, "checkpoint": {"epoch": 1, "position": 0},
-               "ready": true, "reset": true, "changes": {"k": 1}}),
-        None,
-    )
-    .unwrap();
-    event.id = Uuid::from_u128(id);
-    event.timestamp = SINCE.parse().unwrap();
-    event
-}
-
 /// A flushed archive for tenant `shop` holding one ordinary event (id 1) and,
-/// when `with_model`, one read-model commit (id 2).
+/// when `with_model`, one read-model commit written through the read-model API.
 fn archived_store(directory: &Path, with_model: bool) -> Arc<EventStore> {
     {
         let writer = EventStore::with_config(EventStoreConfig::with_persistence(directory));
         writer.ingest(&event("shop", "checkout", 1, SINCE)).unwrap();
         if with_model {
-            writer.ingest(&model_commit("shop", 2)).unwrap();
+            let checkpoint = writer.tenant_feed("shop", None, 0).unwrap().head;
+            writer
+                .commit_read_model(
+                    "shop",
+                    "board",
+                    allsource_core::store::read_model::ModelCommit {
+                        expected_revision: 0,
+                        checkpoint,
+                        ready: true,
+                        reset: true,
+                        prune: false,
+                        changes: std::collections::BTreeMap::from([(
+                            "k".to_string(),
+                            Some(json!(1)),
+                        )]),
+                    },
+                )
+                .unwrap();
         }
         writer.flush_storage().unwrap();
     }

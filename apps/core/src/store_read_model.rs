@@ -1,5 +1,5 @@
 use super::{
-    EventStore,
+    CommitError, EventStore,
     feed::{FeedCursor, MODEL_EVENT},
 };
 use crate::{
@@ -261,6 +261,23 @@ fn model_bytes(models: &HashMap<String, ReadModel>) -> u64 {
     models.values().map(|model| model.bytes as u64).sum()
 }
 
+pub(super) fn cached_bytes(models: &HashMap<String, ReadModel>) -> u64 {
+    model_bytes(models)
+}
+
+/// Drop the cached model stored under `entity`, whatever its name.
+pub(super) fn forget_cached_entity(
+    models: &mut HashMap<String, ReadModel>,
+    tenant: &str,
+    entity: &str,
+) {
+    models.retain(|key, _| {
+        key.strip_prefix(tenant)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_none_or(|name| model_entity(tenant, name).ok().as_deref() != Some(entity))
+    });
+}
+
 impl ReadModel {
     fn apply(&mut self, commit: &ModelCommit, revision: u64) -> Result<()> {
         if commit.prune {
@@ -403,12 +420,24 @@ impl EventStore {
     /// decoded; the rest of the tenant's history never counts against the
     /// strict budget. Commits below the newest reset seen so far are dropped
     /// as they are read, since a reset clears everything before it.
+    ///
+    /// Reads storage's queued and in-flight commits, then `resident_commits`,
+    /// then the archive. A commit only moves batch → in-flight → renamed file,
+    /// and leaves a replica's WAL tail only after its file is renamed, so one
+    /// missing from an earlier read is in a file the archive listing sees.
     pub(super) fn read_model_journal(&self, tenant: &str, entity: &str) -> Result<Vec<Event>> {
         let mut budget = ArchiveReadBudget::new(self.strict_archive_limits.clone());
-        // Held across both reads so eviction cannot drop a flushed commit
-        // from memory between the archive scan and the memory scan.
-        let _resident = self.cache_residency_gate.read();
         let mut journal = JournalFromNewestReset::default();
+        if let Some(storage) = &self.storage {
+            for event in storage.read().pending_for_entity(tenant, entity) {
+                journal.add(&event);
+            }
+        }
+        for event in self.resident_commits.lock().journal(tenant, entity) {
+            journal.add(&event);
+        }
+        #[cfg(test)]
+        self.test_hook(|hooks| &mut hooks.restore_after_resident_read);
         if let Some(storage) = &self.storage {
             storage
                 .read()
@@ -420,14 +449,6 @@ impl EventStore {
                     Ok(())
                 })?;
         }
-        let events = self.events.read();
-        for event in events.iter().filter(|e| {
-            e.tenant_id_str() == tenant
-                && e.entity_id_str() == entity
-                && e.event_type_str() == MODEL_EVENT
-        }) {
-            journal.add(event);
-        }
         let mut commits: Vec<_> = journal.commits.into_values().collect();
         // Id breaks version ties so the replay order is reproducible.
         commits.sort_by_key(|event| (event.version(), event.id));
@@ -438,10 +459,91 @@ impl EventStore {
     /// resident set by the same path a cache miss takes, without caching it.
     /// For operators and tools that hold entity ids rather than model names.
     pub fn restore_read_model_entity(&self, tenant: &str, entity: &str) -> Result<ReadModel> {
-        self.restore_read_model(tenant, entity)
+        let resolved = self.resolve_model_version(tenant, entity)?;
+        self.restore_read_model(tenant, entity, resolved)
     }
 
-    fn restore_read_model(&self, tenant: &str, entity: &str) -> Result<ReadModel> {
+    /// Resolve the entity's version from the archive before `read_models` is
+    /// taken, so that I/O never runs under it. `false` when the version index
+    /// could not finish, in which case a restore skips its tail check.
+    fn resolve_model_version(&self, tenant: &str, entity: &str) -> Result<bool> {
+        match self.ensure_version_for_entity(tenant, entity, None) {
+            Ok(()) => Ok(true),
+            Err(AllSourceError::ArchiveIndexIncomplete { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `VERIFY(restore_complete)`: a journal that folds short of the entity's
+    /// version is missing commits and is never cached.
+    pub(super) fn restore_read_model(
+        &self,
+        tenant: &str,
+        entity: &str,
+        resolved: bool,
+    ) -> Result<ReadModel> {
+        let model = self.fold_read_model(tenant, entity)?;
+        if !resolved {
+            #[cfg(feature = "server")]
+            self.metrics()
+                .read_model_restore()
+                .tail_check_skipped_total
+                .inc();
+            return Ok(model);
+        }
+        let version = self.get_entity_version(tenant, entity);
+        if model.revision < version {
+            #[cfg(feature = "server")]
+            self.metrics().read_model_restore().refused_total.inc();
+            tracing::warn!(
+                tenant,
+                entity,
+                revision = model.revision,
+                version,
+                "read model restore refused: journal ends below the entity version"
+            );
+            return Err(AllSourceError::StorageError(
+                "read model journal is incomplete".into(),
+            ));
+        }
+        Ok(model)
+    }
+
+    /// Make `key` cached and current. `VERIFY(cache_current)`: a cached model
+    /// behind its entity version (a commit applied outside `commit_model`, or
+    /// one a replica observed) is dropped and restored. An unobserved entity
+    /// reads version 0, so it never drops a model.
+    fn load_model(
+        &self,
+        models: &mut HashMap<String, ReadModel>,
+        tenant: &str,
+        entity: &str,
+        key: &str,
+        resolved: bool,
+    ) -> Result<()> {
+        #[cfg(test)]
+        self.test_hook(|hooks| &mut hooks.restore_after_lock);
+        if models
+            .get(key)
+            .is_some_and(|model| model.revision < self.get_entity_version(tenant, entity))
+        {
+            models.remove(key);
+        }
+        if !models.contains_key(key) {
+            if models.len() >= 32 {
+                evict_model(models, key);
+            }
+            models.insert(
+                key.to_owned(),
+                self.restore_read_model(tenant, entity, resolved)?,
+            );
+            bound_cache(models, key);
+            self.read_models_charge.set_to(model_bytes(models));
+        }
+        Ok(())
+    }
+
+    fn fold_read_model(&self, tenant: &str, entity: &str) -> Result<ReadModel> {
         let commits = self.read_model_journal(tenant, entity)?;
         let heads: Vec<_> = commits
             .iter()
@@ -501,6 +603,7 @@ impl EventStore {
         commit: ModelCommit,
         fold_checkpoint: bool,
     ) -> Result<ModelMeta> {
+        self.ensure_writable()?;
         // A prune keeps the model's checkpoint, so the one it carries is not checked.
         let fold_checkpoint = fold_checkpoint && !commit.prune;
         if serde_json::to_vec(&commit)?.len() > 240 * 1024 || commit.changes.len() > 500 {
@@ -518,15 +621,9 @@ impl EventStore {
             }
         }
         let key = format!("{tenant}/{name}");
+        let resolved = self.resolve_model_version(tenant, &entity)?;
         let mut models = self.read_models.lock();
-        if !models.contains_key(&key) {
-            if models.len() >= 32 {
-                evict_model(&mut models, &key);
-            }
-            models.insert(key.clone(), self.restore_read_model(tenant, &entity)?);
-            bound_cache(&mut models, &key);
-            self.read_models_charge.set_to(model_bytes(&models));
-        }
+        self.load_model(&mut models, tenant, &entity, &key, resolved)?;
         let model = models.get(&key).expect("inserted read model");
         if model.revision != commit.expected_revision {
             return Err(AllSourceError::VersionConflict {
@@ -553,9 +650,33 @@ impl EventStore {
             TenantId::new(tenant.into())?,
             serde_json::to_value(commit)?,
         );
-        self.ingest_with_expected_version(&event, Some(model.revision))?;
+        let version = match self.ingest_internal_commit(&event, model.revision) {
+            Ok(version) => version,
+            Err(error) => {
+                // A commit already in the WAL and the batch puts the entity
+                // ahead of this cached model; the next access restores it.
+                if matches!(error, CommitError::AfterWal(_)) {
+                    models.remove(&key);
+                    self.read_models_charge.set_to(model_bytes(&models));
+                }
+                return Err(error.into());
+            }
+        };
         let meta = next.meta();
-        models.insert(key, next);
+        // `VERIFY(commit_cached)`: the commit is durable either way, but a
+        // fold that disagrees with the entity version is not cached.
+        if next.revision == version {
+            models.insert(key, next);
+        } else {
+            tracing::warn!(
+                tenant,
+                name,
+                revision = next.revision,
+                version,
+                "read model fold disagrees with its entity version; not cached"
+            );
+            models.remove(&key);
+        }
         bound_cache(&mut models, &format!("{tenant}/{name}"));
         self.read_models_charge.set_to(model_bytes(&models));
         drop(models);
@@ -584,15 +705,9 @@ impl EventStore {
     ) -> Result<R> {
         let entity = model_entity(tenant, name)?;
         let key = format!("{tenant}/{name}");
+        let resolved = self.resolve_model_version(tenant, &entity)?;
         let mut models = self.read_models.lock();
-        if !models.contains_key(&key) {
-            if models.len() >= 32 {
-                evict_model(&mut models, &key);
-            }
-            models.insert(key.clone(), self.restore_read_model(tenant, &entity)?);
-            bound_cache(&mut models, &key);
-            self.read_models_charge.set_to(model_bytes(&models));
-        }
+        self.load_model(&mut models, tenant, &entity, &key, resolved)?;
         let model = models.get_mut(&key).expect("inserted read model");
         model.accessed = Some(std::time::Instant::now());
         read(model)

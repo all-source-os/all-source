@@ -33,7 +33,7 @@ fn archive(directory: &Path) -> (PathBuf, Vec<Uuid>) {
     }
     for _ in 0..5 {
         store
-            .ingest(&event(MODEL_EVENT, "read-model:feedtrim", 16))
+            .ingest_commit_for_test(&event(MODEL_EVENT, "read-model:feedtrim", 16))
             .unwrap();
     }
     let mut tail = Vec::new();

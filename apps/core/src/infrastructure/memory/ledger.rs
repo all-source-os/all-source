@@ -22,6 +22,7 @@ pub enum Owner {
     CacheGenerations,
     TenantLoader,
     ReadModels,
+    ReadModelCommits,
     PipelineWindows,
     PipelineState,
     WebhookQueue,
@@ -42,7 +43,7 @@ pub enum Owner {
 }
 
 impl Owner {
-    pub const COUNT: usize = 26;
+    pub const COUNT: usize = 27;
 
     pub const ALL: [Owner; Self::COUNT] = [
         Owner::EventsResident,
@@ -54,6 +55,7 @@ impl Owner {
         Owner::CacheGenerations,
         Owner::TenantLoader,
         Owner::ReadModels,
+        Owner::ReadModelCommits,
         Owner::PipelineWindows,
         Owner::PipelineState,
         Owner::WebhookQueue,
@@ -85,6 +87,7 @@ impl Owner {
             Owner::CacheGenerations => "cache_generations",
             Owner::TenantLoader => "tenant_loader",
             Owner::ReadModels => "read_models",
+            Owner::ReadModelCommits => "read_model_commits",
             Owner::PipelineWindows => "pipeline.windows",
             Owner::PipelineState => "pipeline.state",
             Owner::WebhookQueue => "webhook.queue",

@@ -44,7 +44,13 @@ fn a_reset_makes_every_earlier_commit_dead() {
 #[test]
 fn rewriting_a_row_with_its_own_value_is_a_noop() {
     let events = vec![
-        commit("read-model:a", 1, 1, false, &json!({ "k1": { "n": 1 }, "k2": null })),
+        commit(
+            "read-model:a",
+            1,
+            1,
+            false,
+            &json!({ "k1": { "n": 1 }, "k2": null }),
+        ),
         commit("read-model:a", 2, 1, false, &json!({ "k1": { "n": 1 } })),
         commit("read-model:a", 3, 1, false, &json!({ "k1": { "n": 2 } })),
     ];
@@ -63,7 +69,11 @@ fn journals_are_replayed_in_version_order_per_model() {
     ];
     let report = measure(&events);
     assert_eq!(report.models, 2);
-    let b = report.per_model.iter().find(|m| m.entity_id == "read-model:b").unwrap();
+    let b = report
+        .per_model
+        .iter()
+        .find(|m| m.entity_id == "read-model:b")
+        .unwrap();
     assert_eq!(b.rows, 0);
     assert_eq!(b.noop_changes, 0);
 }

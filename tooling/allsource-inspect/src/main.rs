@@ -12,6 +12,10 @@ mod read_models_trim_acceptance;
 mod stores;
 mod text_storage;
 
+#[cfg(test)]
+#[path = "main_read_models_tests.rs"]
+mod read_models_archive_tests;
+
 use allsource_core::{
     embedded::{DurabilityStatus, EmbeddedCore, EventView, Query},
     store::StoreStats,
@@ -21,8 +25,7 @@ use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
-use crate::filter::PayloadShape;
-use crate::lifecycle::LifecycleSpec;
+use crate::{filter::PayloadShape, lifecycle::LifecycleSpec};
 
 /// Ceiling on events pulled into memory when a filter runs outside the store.
 /// Payloads are multi-KB, so an unbounded scan of a large store is the
@@ -288,11 +291,21 @@ async fn main() -> anyhow::Result<()> {
             };
             cmd_lifecycle(&core, &cli.format, &spec, state.as_deref()).await?;
         }
-        Command::TextStorage { text_prefix, min_field_bytes, small_file_bytes, dict_bytes } => {
-            let options = text_storage::Options { text_prefix: &text_prefix, min_field_bytes, small_file_bytes, dict_bytes };
+        Command::TextStorage {
+            text_prefix,
+            min_field_bytes,
+            small_file_bytes,
+            dict_bytes,
+        } => {
+            let options = text_storage::Options {
+                text_prefix: &text_prefix,
+                min_field_bytes,
+                small_file_bytes,
+                dict_bytes,
+            };
             cmd_text_storage(&core, &options).await?;
         }
-        Command::ReadModels { .. } => cmd_read_models(&core).await?,
+        Command::ReadModels { .. } => cmd_read_models(data_dir)?,
     }
 
     Ok(())
@@ -301,24 +314,40 @@ async fn main() -> anyhow::Result<()> {
 /// `read-models --trim-acceptance` and `--check-trim`, which read an archive
 /// directly and open no store. The report as JSON, or `None` for any other command.
 fn cmd_read_models_archive(command: &Command) -> anyhow::Result<Option<String>> {
-    let Command::ReadModels { check_trim, trim_acceptance, storage: Some(storage), tenant: Some(tenant), scratch } =
-        command
+    let Command::ReadModels {
+        check_trim,
+        trim_acceptance,
+        storage: Some(storage),
+        tenant: Some(tenant),
+        scratch,
+    } = command
     else {
         return Ok(None);
     };
     let report = match (trim_acceptance, scratch) {
-        (true, Some(scratch)) => serde_json::to_string_pretty(&read_models_trim_acceptance::trim_acceptance(
-            &read_models_trim_acceptance::Options { storage, tenant, scratch },
-        )?)?,
+        (true, Some(scratch)) => serde_json::to_string_pretty(
+            &read_models_trim_acceptance::trim_acceptance(&read_models_trim_acceptance::Options {
+                storage,
+                tenant,
+                scratch,
+            })?,
+        )?,
         _ if *check_trim => serde_json::to_string_pretty(&read_models_check_trim::check_trim(
-            &read_models_check_trim::Options { storage, tenant, scratch: scratch.as_deref() },
+            &read_models_check_trim::Options {
+                storage,
+                tenant,
+                scratch: scratch.as_deref(),
+            },
         )?)?,
         _ => return Ok(None),
     };
     Ok(Some(report))
 }
 
-async fn cmd_text_storage(core: &EmbeddedCore, options: &text_storage::Options<'_>) -> anyhow::Result<()> {
+async fn cmd_text_storage(
+    core: &EmbeddedCore,
+    options: &text_storage::Options<'_>,
+) -> anyhow::Result<()> {
     let events = core.query(Query::new().limit(usize::MAX)).await?;
     eprintln!("measuring {} events", events.len());
     let report = text_storage::measure(&events, options)?;
@@ -326,16 +355,43 @@ async fn cmd_text_storage(core: &EmbeddedCore, options: &text_storage::Options<'
     Ok(())
 }
 
-async fn cmd_read_models(core: &EmbeddedCore) -> anyhow::Result<()> {
-    let events = core
-        .query(
-            Query::new()
-                .event_type(allsource_core::store::feed::MODEL_EVENT)
-                .limit(usize::MAX),
-        )
-        .await?;
+/// Read-model commits never enter Core's resident event set, so `query`
+/// returns none; they are read from every tenant's archive under `storage/`.
+/// Commits still only in the WAL are not counted.
+fn archived_read_model_commits(data_dir: &std::path::Path) -> anyhow::Result<Vec<EventView>> {
+    use allsource_core::{
+        infrastructure::persistence::storage::ParquetStorage, store::feed::MODEL_EVENT,
+    };
+    let storage_dir = data_dir.join("storage");
+    let storage = ParquetStorage::open_existing(&storage_dir)
+        .with_context(|| format!("cannot open {} read-only", storage_dir.display()))?;
+    let mut commits = Vec::new();
+    for entry in std::fs::read_dir(&storage_dir)? {
+        let entry = entry?;
+        let Some(tenant) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() || tenant.starts_with("__") {
+            continue;
+        }
+        let events = storage.load_events_for_tenant(&tenant)?;
+        commits.extend(
+            events
+                .iter()
+                .filter(|event| event.event_type_str() == MODEL_EVENT)
+                .map(EventView::from),
+        );
+    }
+    Ok(commits)
+}
+
+fn cmd_read_models(data_dir: &std::path::Path) -> anyhow::Result<()> {
+    let events = archived_read_model_commits(data_dir)?;
     eprintln!("replaying {} read-model commits", events.len());
-    println!("{}", serde_json::to_string_pretty(&read_models::measure(&events))?);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&read_models::measure(&events))?
+    );
     Ok(())
 }
 
@@ -365,7 +421,11 @@ async fn cmd_lifecycle(
     Ok(())
 }
 
-fn cmd_stores(root: &std::path::Path, max_depth: usize, format: &OutputFormat) -> anyhow::Result<()> {
+fn cmd_stores(
+    root: &std::path::Path,
+    max_depth: usize,
+    format: &OutputFormat,
+) -> anyhow::Result<()> {
     let described = stores::find(root, max_depth)?
         .iter()
         .map(|dir| stores::describe(root, dir))
