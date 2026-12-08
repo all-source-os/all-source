@@ -288,7 +288,8 @@ LABEL org.opencontainers.image.title="AllSource Core (Community)" \
       org.opencontainers.image.source="https://github.com/all-source-os/allsource-monorepo" \
       org.opencontainers.image.base.name="alpine:${ALPINE_VERSION}"
 
-RUN apk add --no-cache curl ca-certificates && \
+RUN apk upgrade --no-cache && \
+    apk add --no-cache curl ca-certificates && \
     addgroup -g 1000 -S allsource && \
     adduser -u 1000 -S allsource -G allsource -h /app -s /sbin/nologin && \
     mkdir -p /app/data && \
@@ -335,7 +336,8 @@ LABEL org.opencontainers.image.title="AllSource Core (Enterprise)" \
       org.opencontainers.image.source="https://github.com/all-source-os/allsource-monorepo" \
       org.opencontainers.image.base.name="alpine:${ALPINE_VERSION}"
 
-RUN apk add --no-cache curl ca-certificates && \
+RUN apk upgrade --no-cache && \
+    apk add --no-cache curl ca-certificates && \
     addgroup -g 1000 -S allsource && \
     adduser -u 1000 -S allsource -G allsource -h /app -s /sbin/nologin && \
     mkdir -p /app/data && \
