@@ -72,6 +72,23 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClient do
     build_client(base_url)
   end
 
+  # Folding acts for every tenant, which Core allows only for an admin of tenant
+  # `system`; CORE_API_KEY may belong to another tenant, so the folder can carry
+  # its own key.
+  defp views_client do
+    base_url =
+      Application.get_env(:query_service_ex, :core_write_url) ||
+        Application.get_env(:query_service_ex, :core_url, @default_base_url)
+
+    api_key =
+      case Application.get_env(:query_service_ex, :views_core_api_key) do
+        key when is_binary(key) and key != "" -> key
+        _ -> Application.get_env(:query_service_ex, :core_api_key)
+      end
+
+    build_client(base_url, api_key: api_key)
+  end
+
   @doc """
   Returns a Tesla client respecting the given consistency mode.
 
@@ -126,8 +143,13 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClient do
     ]
 
     # Add Authorization header if CORE_API_KEY is configured
+    api_key =
+      Keyword.get_lazy(opts, :api_key, fn ->
+        Application.get_env(:query_service_ex, :core_api_key)
+      end)
+
     middleware =
-      case Application.get_env(:query_service_ex, :core_api_key) do
+      case api_key do
         nil -> middleware
         "" -> middleware
         api_key -> [{Tesla.Middleware.Headers, [{"authorization", api_key}]} | middleware]
@@ -741,7 +763,7 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClient do
       |> maybe_kw(:prefixes, Enum.join(prefixes, ","))
       |> put_cursor(cursor)
 
-    case Tesla.get(write_client(), "/api/v1/event-feed", query: query) do
+    case Tesla.get(views_client(), "/api/v1/event-feed", query: query) do
       {:ok, %Tesla.Env{status: 200, body: %{"events" => events} = body}} when is_list(events) ->
         {:ok, body}
 
@@ -769,7 +791,7 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClient do
         maybe_kw(acc, key, Keyword.get(opts, key))
       end)
 
-    case Tesla.get(write_client(), read_model_path(name), query: query) do
+    case Tesla.get(views_client(), read_model_path(name), query: query) do
       {:ok, %Tesla.Env{status: 200, body: body}} when is_map(body) ->
         {:ok, body}
 
@@ -812,7 +834,7 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClient do
       when is_binary(tenant_id) and is_binary(name) and is_map(commit) do
     path = read_model_path(name)
 
-    case Tesla.put(write_client(), path, commit, query: [tenant_id: tenant_id]) do
+    case Tesla.put(views_client(), path, commit, query: [tenant_id: tenant_id]) do
       {:ok, %Tesla.Env{status: 200, body: %{"revision" => revision} = body}}
       when is_integer(revision) ->
         {:ok, %{revision: revision, keys: count(body["keys"]), rows: count(body["rows"])}}
@@ -847,7 +869,7 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClient do
   defp list_all_views(after_key, acc, page) do
     query = maybe_kw([], :after, after_key)
 
-    case Tesla.get(write_client(), "/api/v1/admin/views", query: query) do
+    case Tesla.get(views_client(), "/api/v1/admin/views", query: query) do
       {:ok, %Tesla.Env{status: 200, body: %{"views" => views} = body}} when is_list(views) ->
         case Map.get(body, "next") do
           next when is_binary(next) and next != "" -> list_all_views(next, acc ++ views, page + 1)

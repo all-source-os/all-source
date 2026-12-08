@@ -17,7 +17,15 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClientViewsTest do
     def call(conn, _opts) do
       conn = fetch_query_params(conn)
       {:ok, body, conn} = read_body(conn)
-      request = %{method: conn.method, path: conn.request_path, query: conn.query_params}
+      authorization = conn |> get_req_header("authorization") |> List.first()
+
+      request = %{
+        method: conn.method,
+        path: conn.request_path,
+        query: conn.query_params,
+        authorization: authorization
+      }
+
       request = Map.put(request, :body, if(body == "", do: nil, else: Jason.decode!(body)))
       :ok = Agent.update(ViewsFakeCoreState, &[request | &1])
       {status, response} = respond(request)
@@ -77,7 +85,8 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClientViewsTest do
     start_supervised!({Bandit, plug: FakeCore, scheme: :http, port: port, ip: {127, 0, 0, 1}})
 
     url = "http://127.0.0.1:#{port}"
-    prev = Enum.map([:core_url, :core_read_urls, :core_write_url], &{&1, get_env(&1)})
+    keys = [:core_url, :core_read_urls, :core_write_url, :core_api_key, :views_core_api_key]
+    prev = Enum.map(keys, &{&1, get_env(&1)})
 
     Application.put_env(:query_service_ex, :core_url, url)
     Application.put_env(:query_service_ex, :core_read_urls, [url])
@@ -187,6 +196,29 @@ defmodule QueryServiceEx.Infrastructure.Adapters.RustCoreClientViewsTest do
       assert {:ok, views} = RustCoreClient.list_all_views()
       assert Enum.map(views, & &1["view"]) == ["a", "b"]
       assert Enum.all?(requests(), &(&1.path == "/api/v1/admin/views"))
+    end
+  end
+
+  describe "credential" do
+    test "every folding call carries VIEWS_CORE_API_KEY when it is set" do
+      Application.put_env(:query_service_ex, :core_api_key, "ask_tenant")
+      Application.put_env(:query_service_ex, :views_core_api_key, "ask_system")
+      commit = %{expected_revision: 7, checkpoint: nil, ready: true, reset: false, changes: %{}}
+
+      assert {:ok, _} = RustCoreClient.event_feed("t1", nil, [], 10)
+      assert {:ok, _} = RustCoreClient.read_model_page("t1", "view_ops")
+      assert {:ok, _} = RustCoreClient.commit_read_model_meta("t1", "view_ops", commit)
+      assert {:ok, _} = RustCoreClient.list_all_views()
+
+      assert Enum.map(requests(), & &1.authorization) |> Enum.uniq() == ["ask_system"]
+    end
+
+    test "falls back to CORE_API_KEY when VIEWS_CORE_API_KEY is unset or empty" do
+      Application.put_env(:query_service_ex, :core_api_key, "ask_tenant")
+      Application.put_env(:query_service_ex, :views_core_api_key, "")
+
+      assert {:ok, _} = RustCoreClient.event_feed("t1", nil, [], 10)
+      assert [%{authorization: "ask_tenant"}] = requests()
     end
   end
 

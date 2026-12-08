@@ -40,7 +40,14 @@ The view catalog and its folders start only when `VIEWS_FOLD_ENABLED` is
 queue item is stored in Core but never appears in `list()` or `work()`. It is
 set in `apps/query-service/fly.toml` `[env]`.
 
-### Query Service: a `system`-tenant admin Core key in `CORE_API_KEY`
+### Query Service: a `system`-tenant admin Core key in `VIEWS_CORE_API_KEY`
+
+The view catalog and folders sign their Core calls with `VIEWS_CORE_API_KEY`,
+falling back to `CORE_API_KEY` when it is unset. Production's `CORE_API_KEY` is
+Core's bootstrap key, which Core registers for tenant `default` because
+`ALLSOURCE_BOOTSTRAP_TENANT_ID` is unset there; with it the catalog logs
+`[ViewCatalog] listing views failed: {:http, 403, %{"error" => "admin_required"}}`
+every 30 s. Every other Query Service call keeps using `CORE_API_KEY`.
 
 The folder reads every tenant's feed and writes every tenant's view rows with
 one credential. Core honours `tenant_id` on `/api/v1/event-feed` and
@@ -52,9 +59,14 @@ gateway mints per-request tokens with the caller's role. Any other key gets
 `403` on the first act-as call, and no view ever becomes `ready`. Core refuses
 to create a tenant named `system` or starting with `_`.
 
+Mint the key with an existing Core admin key; Core lets an admin name the
+tenant of the key it creates:
+
 ```bash
-fly secrets list -a allsource-query          # CORE_API_KEY must be present
-fly secrets set CORE_API_KEY=<system-tenant admin key> -a allsource-query
+curl -sS -X POST http://allsource-core.internal:3900/api/v1/auth/api-keys \
+  -H "Authorization: Bearer <Core admin key>" -H "Content-Type: application/json" \
+  -d '{"name":"query-service-views","role":"admin","tenant_id":"system"}'
+fly secrets set VIEWS_CORE_API_KEY=<key from the answer> -a allsource-query
 ```
 
 The key can act for any tenant on those routes. Keep it only in the Query

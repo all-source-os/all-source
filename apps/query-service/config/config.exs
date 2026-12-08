@@ -91,7 +91,8 @@ config :query_service_ex, QueryServiceExWeb.Endpoint,
 config :query_service_ex,
   core_url: System.get_env("CORE_URL") || "http://localhost:3900",
   core_ws_url: System.get_env("CORE_WS_URL") || "ws://localhost:3900/api/v1/events/stream",
-  core_api_key: System.get_env("CORE_API_KEY")
+  core_api_key: System.get_env("CORE_API_KEY"),
+  views_core_api_key: System.get_env("VIEWS_CORE_API_KEY")
 
 # Configure Tesla HTTP client
 config :query_service_ex,
