@@ -75,9 +75,10 @@ enqueues and their reads each) and stays under the 10 GB warning.
    $1/month of egress, but most of Core's read work. A further step down from 12 GB
    needs them first.
 3. **Read-model commits out of Core's resident set.** The design draft split from
-   retention would remove commit payloads from memory; nobody is working on it.
-4. **Fix the *Plan revenue* panel** (`business-overview.json`): still sums two machines'
-   gauges.
+   retention would remove commit payloads from memory.
+
+The 12-04 report's *Plan revenue* panel finding is fixed on main by `2cc245d6`
+(`sum(max by (tenant) (...))`).
 
 ## Sources
 
