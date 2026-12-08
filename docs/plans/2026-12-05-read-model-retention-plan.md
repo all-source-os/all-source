@@ -245,6 +245,7 @@ series does (`metrics.rs`). Design name → shipped name:
 | `read_model_trim_unreachable_bytes` | `allsource_read_model_trim_unreachable_bytes` |
 | (not named) files rewritten | `allsource_read_model_trim_files_rewritten_total` |
 | (not named) rows removed | `allsource_read_model_trim_rows_removed_total` |
+| (not named) failures | `allsource_read_model_trim_errors_total{stage}`, `stage` one of `pass`, `tenant`, `rewrite` |
 
 Memory on the archive copy, measured per phase (release build, laptop). US-005's ceilings (433,405,952 B
 after the index, 699,596,800 B after the rewrites) were measured on the macOS system allocator; the server
@@ -273,7 +274,8 @@ and sizes. Home-directory paths are shortened to `~` in all three. The index's 1
 peak is above the design's tens-of-MB estimate; what it holds is not yet measured. Not measured on Linux.
 
 Acceptance 4 is checked against the shipped names: `allsource_read_model_trim_refused_total` stays at zero for
-Longhand's models other than any `--check-trim` listed as `version_mismatch` or `duplicate_version`. The design
+Longhand's models other than any `--check-trim` listed as `version_mismatch` or `duplicate_version`, and
+`allsource_read_model_trim_errors_total` stays at zero, since a tenant whose pass fails refuses nothing. The design
 file is not edited, since an edit sends the flow back to Spec. The Review report lists this deviation for the
 owner; rejecting it is a rename.
 

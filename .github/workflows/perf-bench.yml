@@ -309,11 +309,25 @@ jobs:
       # bench aborts with "Failed to run benchmarks: No such file or directory".
       - name: Install iai-callgrind-runner
         timeout-minutes: 5
-        # MUST match the iai-callgrind dev-dependency in EVERY benched crate —
-        # apps/core, apps/prime-mcp and apps/chronis. The runner refuses to run
-        # against a mismatched crate in either direction, so bumping one side
-        # alone reds the bench job for every PR touching that crate's lockfile.
-        run: timeout -k 15 285 cargo install iai-callgrind-runner --version 0.16.1 --locked
+        # The runner refuses an iai-callgrind crate of any other version, so it
+        # is installed at the version this crate's own lockfile pins; the three
+        # benched crates do not share a lockfile and can differ.
+        working-directory: .
+        env:
+          BENCHMARK_DIRECTORY: ${{ matrix.working-directory }}
+        run: |
+          version="$(node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const local = path.join(process.env.BENCHMARK_DIRECTORY, 'Cargo.lock');
+          const lock = fs.readFileSync(fs.existsSync(local) ? local : 'Cargo.lock', 'utf8');
+          const match = lock.match(/\[\[package\]\]\nname = "iai-callgrind"\nversion = "([^"]+)"/);
+          if (!match) throw Error(`iai-callgrind is not locked for ${process.env.BENCHMARK_DIRECTORY}`);
+          process.stdout.write(match[1]);
+          NODE
+          )"
+          echo "iai-callgrind-runner $version"
+          timeout -k 15 285 cargo install iai-callgrind-runner --version "$version" --locked
 
       - name: Validate instruction regression gate
         timeout-minutes: 3

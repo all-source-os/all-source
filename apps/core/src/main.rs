@@ -647,13 +647,20 @@ fn log_read_model_trim(
     >,
 ) {
     match result {
-        Ok(report) if report.files_rewritten > 0 || !report.refused.is_empty() => tracing::info!(
-            files_rewritten = report.files_rewritten,
-            rows_removed = report.rows_removed,
-            refused = ?report.refused,
-            skipped = ?report.skipped,
-            "Read-model trim pass complete"
-        ),
+        Ok(report)
+            if report.files_rewritten > 0
+                || !report.refused.is_empty()
+                || !report.errors.is_empty() =>
+        {
+            tracing::info!(
+                files_rewritten = report.files_rewritten,
+                rows_removed = report.rows_removed,
+                refused = ?report.refused,
+                errors = ?report.errors,
+                skipped = ?report.skipped,
+                "Read-model trim pass complete"
+            );
+        }
         Ok(report) => {
             tracing::debug!(skipped = ?report.skipped, "Read-model trim pass found nothing to trim");
         }

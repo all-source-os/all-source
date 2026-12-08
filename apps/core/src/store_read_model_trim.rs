@@ -41,13 +41,21 @@ impl EventStore {
                 options,
                 || storage.read(),
                 |tenant| self.begin_archive_rename(tenant),
-            )?
+            )
+            .inspect_err(|_| {
+                self.metrics()
+                    .read_model_trim()
+                    .errors_total
+                    .with_label_values(&["pass"])
+                    .inc();
+            })?
         } else {
             return Ok(PassReport::default());
         };
         self.metrics().record_read_model_trim(
             &report.skipped,
             &report.refused,
+            &report.errors,
             report.files_rewritten,
             report.rows_removed,
             report.unindexed_files,
