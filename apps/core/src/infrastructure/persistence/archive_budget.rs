@@ -3,6 +3,7 @@
 //! or exact allocator RSS. HTTP callers also need bounded blocking-worker capacity.
 
 use crate::error::{AllSourceError, Result};
+use parquet::file::metadata::RowGroupMetaData;
 use std::{
     sync::{
         Arc,
@@ -10,6 +11,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+/// Summed row-group `total_byte_size` of one archive file. A rewrite holds a row
+/// group in memory, so this bounds its peak.
+pub const MAX_DECODED_BYTES_PER_FILE: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct ArchiveReadLimits {
@@ -235,6 +240,16 @@ fn exceeded(dimension: &str) -> AllSourceError {
     AllSourceError::ArchiveBudgetExceeded {
         dimension: dimension.to_owned(),
     }
+}
+
+/// The figure [`MAX_DECODED_BYTES_PER_FILE`] bounds.
+pub(crate) fn declared_bytes(row_groups: &[RowGroupMetaData]) -> Result<u64> {
+    row_groups.iter().try_fold(0u64, |sum, group| {
+        let bytes = u64::try_from(group.total_byte_size())
+            .map_err(|_| AllSourceError::StorageError("invalid row-group size".into()))?;
+        sum.checked_add(bytes)
+            .ok_or_else(|| AllSourceError::StorageError("row-group size overflow".into()))
+    })
 }
 
 #[cfg(test)]

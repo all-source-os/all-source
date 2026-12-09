@@ -1,0 +1,44 @@
+{
+  "source": "read-only copy of allsource-core /app/data/storage, taken 2026-12-09 with fly ssh sftp get. 104 of the volume's 105 Parquet files; the missing one is a flush written after the copy started. Every file is Snappy.",
+  "commands": [
+    "allsource-inspect --format json archive-ratios <copy>/storage (built from 7b406d88, default --decoded-limit-bytes 268435456)",
+    "allsource-inspect --format json archive-text <copy>/storage",
+    "allsource-inspect read-models --check-trim --storage <copy>/storage --tenant <tenant holding the largest file>",
+    "ALLSOURCE_TRIM_ARCHIVE_COPY=<copy>/storage cargo test --locked --manifest-path tooling/allsource-inspect/Cargo.toml read_models_check_trim::tests::the_trim_pass_stays_within_the_check_trim_peak_rss -- --ignored --exact --nocapture"
+  ],
+  "withheld": "per-file and per-tenant rows: paths carry tenant ids, which are customer emails",
+  "archive": {
+    "tenants": 71,
+    "files": 104,
+    "rows": 856169,
+    "file_bytes": 296198278,
+    "decoded_bytes": 624822927,
+    "text_bytes": 628409071
+  },
+  "decoded_limit_bytes": 268435456,
+  "files_decoded_over_256mib": 0,
+  "files_text_over_256mib": 0,
+  "files_decoded_over_128mib": 0,
+  "files_text_over_128mib": 0,
+  "largest_file": {
+    "file_bytes": 22410332,
+    "decoded_bytes": 92181689,
+    "text_bytes": 91063417,
+    "rows": 15481,
+    "row_groups": 1
+  },
+  "snapshot_of_2026_12_05": "the file declaring 149,338,384 bytes in the 2026-12-05 copy is no longer in the archive",
+  "check_trim_on_largest_file_tenant": {
+    "files_unreachable": 0,
+    "candidate_rows": 0
+  },
+  "trim_pass": {
+    "index_peak_rss_bytes": 170246144,
+    "pass_peak_rss_bytes": 174309376,
+    "files_rewritten": 0,
+    "rows_removed": 0,
+    "refused": 0,
+    "errors": 0,
+    "test_outcome": "failed only its rows_removed > 0 assertion: production was already trimmed. Both peaks are under the test's INDEX_PEAK_RSS (261,140,480) and REWRITE_PEAK_RSS (278,609,920); with nothing rewritten the run cannot re-derive REWRITE_PEAK_RSS, which is left unchanged."
+  }
+}

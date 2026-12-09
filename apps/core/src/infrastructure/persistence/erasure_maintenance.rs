@@ -1,6 +1,7 @@
 //! Offline copy-set erasure with preview fingerprints and an interrupted-operation barrier.
 
 use super::{
+    archive_budget::MAX_DECODED_BYTES_PER_FILE,
     erasure::{
         ErasureScope, check_deadline, erase_parquet_file, erase_wal_segment, failure, io_error,
         open_lock_file, regular_file, regular_file_within,
@@ -224,7 +225,13 @@ pub fn apply(
         check_deadline(deadline)?;
         let report = match item.kind {
             Kind::Wal => erase_wal_segment(&item.path, &scope, deadline)?,
-            Kind::Archive(root) => erase_parquet_file(&root, &item.path, &scope, deadline)?,
+            Kind::Archive(root) => erase_parquet_file(
+                &root,
+                &item.path,
+                &scope,
+                MAX_DECODED_BYTES_PER_FILE,
+                deadline,
+            )?,
             Kind::Backup => {
                 erasure_backup::erase(&item.path, &scope, &before.manifest_sha256, deadline)?
             }

@@ -14,7 +14,7 @@ pub(crate) use batches::{FlushHooks, Pause};
 pub(crate) use without_commits::CommitHead;
 
 use super::{
-    archive_budget::{ArchiveReadBudget, ArchiveReadLimits},
+    archive_budget::{ArchiveReadBudget, ArchiveReadLimits, MAX_DECODED_BYTES_PER_FILE},
     archive_output::{
         ArchiveOutput, PublishedPart, pending_marker, pending_part, recover_pending_outputs,
     },
@@ -679,6 +679,7 @@ impl ParquetStorage {
             &file_stem,
             self.config.compression,
             ArchiveReadLimits::default().max_file_bytes,
+            MAX_DECODED_BYTES_PER_FILE,
             true,
         )?;
         output.stage(&record_batch)?;
@@ -712,6 +713,7 @@ impl ParquetStorage {
             file_stem,
             self.config.compression,
             ArchiveReadLimits::default().max_file_bytes,
+            u64::MAX,
             false,
         )?;
         output.stage(record_batch)?;
@@ -813,6 +815,7 @@ impl ParquetStorage {
             file_stem,
             self.config.compression,
             ArchiveReadLimits::default().max_file_bytes,
+            MAX_DECODED_BYTES_PER_FILE,
             true,
         )?;
         output.stage(&batch)?;
@@ -1821,6 +1824,7 @@ impl ParquetStorage {
                         filename.trim_end_matches(".parquet"),
                         self.config.compression,
                         ArchiveReadLimits::default().max_file_bytes,
+                        MAX_DECODED_BYTES_PER_FILE,
                         true,
                     )?;
                     output.stage(&record_batch)?;

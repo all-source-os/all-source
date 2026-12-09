@@ -4196,7 +4196,9 @@ mod resident_commits;
 
 #[path = "store_commit.rs"]
 mod commit;
-pub(crate) use commit::{CommitError, PlaceMode, is_reserved};
+#[cfg(feature = "embedded")]
+pub(crate) use commit::is_reserved;
+pub(crate) use commit::{CommitError, PlaceMode};
 
 #[cfg(test)]
 #[path = "store_resident_commits_tests.rs"]

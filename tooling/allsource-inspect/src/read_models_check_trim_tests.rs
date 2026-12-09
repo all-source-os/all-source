@@ -149,6 +149,53 @@ fn the_rewrite_runs_on_the_scratch_copy_only() {
 }
 
 #[test]
+fn a_file_declaring_128_to_256_mib_with_candidates_is_reachable() {
+    use allsource_core::{infrastructure::persistence::ParquetStorage, store::feed::MODEL_EVENT};
+    let root = tempfile::tempdir().unwrap();
+    let mut events = (0..136)
+        .map(|index| {
+            Event::from_strings(
+                "synthetic.updated".into(),
+                format!("unrelated-{index}"),
+                TENANT.into(),
+                json!({"text": "x".repeat(1024 * 1024)}),
+                None,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    for (revision, reset) in [false, false, true, false].into_iter().enumerate() {
+        let mut commit = Event::from_strings(
+            MODEL_EVENT.into(),
+            "read-model:m".into(),
+            TENANT.into(),
+            json!({"expected_revision": revision, "reset": reset,
+                   "checkpoint": {"epoch": 1, "position": 0},
+                   "ready": true, "changes": {}}),
+            None,
+        )
+        .unwrap();
+        commit.version = i64::try_from(revision).unwrap() + 1;
+        events.push(commit);
+    }
+    ParquetStorage::new(root.path())
+        .unwrap()
+        .write_atomic_parquet(TENANT, "snapshot.check-trim-large", &events)
+        .unwrap();
+
+    let report = run(root.path(), None);
+    let holding: Vec<&FileReport> = report
+        .files
+        .iter()
+        .filter(|file| file.candidate_rows > 0)
+        .collect();
+    assert_eq!(holding.len(), 1);
+    let declared = holding[0].declared_decoded_bytes;
+    assert!(declared > 128 * 1024 * 1024 && declared <= 256 * 1024 * 1024);
+    assert_eq!(holding[0].unreachable, None);
+}
+
+#[test]
 fn a_scratch_overlapping_the_storage_is_refused_before_anything_is_written() {
     let root = tempfile::tempdir().unwrap();
     let files = archive(root.path());

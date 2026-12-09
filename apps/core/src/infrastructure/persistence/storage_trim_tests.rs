@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     domain::entities::Event,
     infrastructure::persistence::{
-        archive_budget::ArchiveReadLimits,
+        archive_budget::{ArchiveReadLimits, MAX_DECODED_BYTES_PER_FILE, declared_bytes},
         archive_repack::{archive_directory_guard, mutation_guard_for_test},
         storage::ParquetStorage,
         storage_model_journal::{self as journal, Outcome, fingerprint},
@@ -71,6 +71,10 @@ fn fixture() -> Fixture {
     }
     store.flush_storage().unwrap();
     drop(store);
+    indexed(directory, root, other_id)
+}
+
+fn indexed(directory: tempfile::TempDir, root: PathBuf, other_id: Uuid) -> Fixture {
     let files = ParquetStorage::open_existing(&root)
         .unwrap()
         .list_parquet_files_for_tenant(TENANT)
@@ -102,6 +106,59 @@ fn fixture() -> Fixture {
         floors: HashMap::from([(MODEL.to_owned(), *floor_version)]),
         other_id,
     }
+}
+
+fn model_commits() -> Vec<Event> {
+    [false, false, true, false]
+        .into_iter()
+        .enumerate()
+        .map(|(revision, reset)| {
+            let mut event = Event::from_strings(
+                MODEL_EVENT.into(),
+                MODEL.into(),
+                TENANT.into(),
+                json!({"expected_revision": revision, "reset": reset,
+                       "checkpoint": {"epoch": 1, "position": 0},
+                       "ready": true, "changes": {}}),
+                None,
+            )
+            .unwrap();
+            event.version = revision as i64 + 1;
+            event
+        })
+        .collect()
+}
+
+/// Filler events of `payload_bytes` each, then the model commits, written as one
+/// archive file. Snappy shrinks the repeated payloads far below their declared size.
+fn written_archive(fillers: usize, payload_bytes: usize) -> Fixture {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let notes = "x".repeat(payload_bytes);
+    let mut events = (0..fillers)
+        .map(|index| {
+            Event::from_strings(
+                "item.changed".into(),
+                format!("item-{index}"),
+                TENANT.into(),
+                json!({"notes": format!("{index}{notes}")}),
+                None,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let other_id = events[0].id;
+    events.extend(model_commits());
+    ParquetStorage::new(&root)
+        .unwrap()
+        .write_atomic_parquet(TENANT, "snapshot.trim-large", &events)
+        .unwrap();
+    indexed(directory, root, other_id)
+}
+
+fn declared(path: &Path) -> u64 {
+    let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path).unwrap()).unwrap();
+    declared_bytes(builder.metadata().row_groups()).unwrap()
 }
 
 fn soon() -> Instant {
@@ -361,4 +418,88 @@ fn an_unreadable_receipt_skips_the_file() {
         trim(&f, &f.file, &TrimLimits::default(), &f.ids, f.rows),
         TrimOutcome::Skipped(Skipped::ReceiptUnreadable)
     );
+}
+
+#[test]
+fn trim_default_decoded_limit_is_the_archive_limit() {
+    assert_eq!(
+        TrimLimits::default().max_decoded_bytes,
+        MAX_DECODED_BYTES_PER_FILE
+    );
+}
+
+#[test]
+fn a_file_declaring_between_128_and_256_mib_is_trimmed_under_default_limits() {
+    let _serial = SERIAL.lock();
+    let f = written_archive(150, 1024 * 1024);
+    let declared = declared(&f.file);
+    let on_disk = fs::metadata(&f.file).unwrap().len();
+    assert!(
+        declared > 128 * 1024 * 1024 && declared <= MAX_DECODED_BYTES_PER_FILE,
+        "declared {declared} bytes"
+    );
+    assert!(on_disk <= 32 * 1024 * 1024, "on disk {on_disk} bytes");
+    let expected = fingerprint(&f.file).unwrap();
+    let mutation = mutation_guard_for_test();
+    let outcome = trim_parquet_file(
+        &mutation,
+        &f.root,
+        &f.file,
+        TENANT,
+        &TrimRequest {
+            ids: &f.ids,
+            candidate_rows: f.rows,
+            floors: &f.floors,
+            expected: &expected,
+        },
+        &TrimLimits::default(),
+        Instant::now() + Duration::from_secs(120),
+        || (),
+    )
+    .unwrap();
+    assert_eq!(outcome, TrimOutcome::Rewritten { removed: f.rows });
+    assert_eq!(event_ids(&f.file).len(), 150 + 4 - f.rows as usize);
+}
+
+#[cfg(feature = "dhat-heap")]
+#[test]
+#[ignore = "heap measurement: run alone with --features dhat-heap"]
+fn trim_rewrite_peak_on_a_256_mib_declared_file() {
+    let _serial = SERIAL.lock();
+    // Each 64-row batch of these 3.98 MiB rows is the bulk of the file.
+    let f = written_archive(64, 4_080 * 1024);
+    let declared = declared(&f.file);
+    let on_disk = fs::metadata(&f.file).unwrap().len();
+    assert!(
+        declared < MAX_DECODED_BYTES_PER_FILE && declared > 250 * 1024 * 1024,
+        "declared {declared} bytes"
+    );
+    assert!(on_disk <= 32 * 1024 * 1024, "on disk {on_disk} bytes");
+    let expected = fingerprint(&f.file).unwrap();
+    let mutation = mutation_guard_for_test();
+    let profiler = dhat::Profiler::builder().testing().build();
+    let started = Instant::now();
+    let outcome = trim_parquet_file(
+        &mutation,
+        &f.root,
+        &f.file,
+        TENANT,
+        &TrimRequest {
+            ids: &f.ids,
+            candidate_rows: f.rows,
+            floors: &f.floors,
+            expected: &expected,
+        },
+        &TrimLimits::default(),
+        Instant::now() + Duration::from_secs(240),
+        || (),
+    )
+    .unwrap();
+    let elapsed = started.elapsed();
+    let peak = dhat::HeapStats::get().max_bytes;
+    drop(profiler);
+    println!("trim_rewrite_peak max_bytes {peak}");
+    println!("trim_rewrite_peak elapsed {elapsed:?}");
+    assert_eq!(outcome, TrimOutcome::Rewritten { removed: f.rows });
+    assert!(elapsed < Duration::from_secs(240));
 }

@@ -12,6 +12,7 @@
 //! lands between their reads, never inside one. Erasure itself stays offline.
 
 use super::{
+    archive_budget::declared_bytes,
     archive_repack::{archive_directory_guard, archive_mutation_guard},
     erasure_redaction::{EventRedaction, redact_batch},
     storage_model_journal::Fingerprint,
@@ -41,10 +42,6 @@ pub(super) const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Default location of the system store under the storage directory; its
 /// audit records are outside tenant erasure scope and are reported, not read.
 pub(super) const SYSTEM_DIR: &str = "__system";
-/// Compaction snapshots in production declare more than 128 MiB. The rewrite
-/// buffers a whole row group, so peak memory scales with this; erasure runs
-/// with Core stopped.
-const MAX_DECODED_BYTES: usize = 256 * 1024 * 1024;
 const MAX_WAL_LINE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Rotation runs after the append that reaches `max_file_size`, so a sealed
@@ -392,6 +389,7 @@ pub fn erase_parquet_file(
     root: &Path,
     path: &Path,
     scope: &ErasureScope,
+    max_decoded_bytes: u64,
     deadline: Instant,
 ) -> Result<ErasureReport> {
     if root.canonicalize().map_err(io_error)? != root {
@@ -423,7 +421,7 @@ pub fn erase_parquet_file(
         return Err(failure("expected a Parquet archive"));
     }
     rewrite(path, MAX_FILE_BYTES, deadline, |source, output| {
-        scan_parquet(source, Some(output), scope, deadline)
+        scan_parquet(source, Some(output), scope, max_decoded_bytes, deadline)
     })
 }
 
@@ -431,20 +429,13 @@ pub(super) fn scan_parquet(
     source: &mut File,
     output: Option<&mut File>,
     scope: &ErasureScope,
+    max_decoded_bytes: u64,
     deadline: Instant,
 ) -> Result<ErasureReport> {
     let reader = ParquetRecordBatchReaderBuilder::try_new(source.try_clone().map_err(io_error)?)?;
-    let declared = reader
-        .metadata()
-        .row_groups()
-        .iter()
-        .try_fold(0u64, |sum, group| {
-            let bytes = u64::try_from(group.total_byte_size())
-                .map_err(|_| failure("invalid row-group size"))?;
-            sum.checked_add(bytes)
-                .ok_or_else(|| failure("row-group size overflow"))
-        })?;
-    if declared > MAX_DECODED_BYTES as u64 {
+    let declared = declared_bytes(reader.metadata().row_groups())
+        .map_err(|_| failure("invalid row-group sizes"))?;
+    if declared > max_decoded_bytes {
         return Err(failure("archive exceeds decoded byte limit"));
     }
     // The source codec is what the store wrote, so the rewrite keeps it.
@@ -467,7 +458,9 @@ pub(super) fn scan_parquet(
     for batch in reader.with_batch_size(64).build()? {
         check_deadline(deadline)?;
         let batch = batch?;
-        if batch.get_array_memory_size() > MAX_DECODED_BYTES {
+        let batch_bytes = u64::try_from(batch.get_array_memory_size())
+            .map_err(|_| failure("invalid batch size"))?;
+        if batch_bytes > max_decoded_bytes {
             return Err(failure("batch exceeds decoded byte limit"));
         }
         let ids = batch
@@ -492,7 +485,14 @@ pub(super) fn scan_parquet(
         }
     }
     if let Some(writer) = writer {
-        writer.close()?;
+        let metadata = writer.close()?;
+        if (report.removed > 0 || report.redacted > 0)
+            && declared_bytes(metadata.row_groups())
+                .map_err(|_| failure("invalid row-group sizes"))?
+                > max_decoded_bytes
+        {
+            return Err(failure("erased archive exceeds decoded byte limit"));
+        }
     }
     Ok(report)
 }

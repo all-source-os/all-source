@@ -4,6 +4,8 @@
 #[global_allocator]
 static GLOBAL: cap::Cap<mimalloc::MiMalloc> = cap::Cap::new(mimalloc::MiMalloc, usize::MAX);
 
+mod archive_ratios;
+mod archive_text;
 mod filter;
 mod lifecycle;
 mod read_models;
@@ -188,6 +190,30 @@ enum Command {
         #[arg(long)]
         scratch: Option<PathBuf>,
     },
+    /// Per-tenant compression ratios from Parquet footers (opens no store, reads
+    /// no column data): the calibration input for the decoded-byte admission ratio
+    ArchiveRatios {
+        /// Archive root, laid out `<tenant>/<yyyy-mm>/*.parquet`
+        storage: PathBuf,
+
+        /// Tenants below this many decoded bytes are left out of the maximum and aggregate
+        #[arg(long, default_value_t = archive_ratios::DECODED_FLOOR_BYTES)]
+        floor_bytes: u64,
+
+        /// Files whose footer declares more decoded bytes than this are counted
+        #[arg(long, default_value_t = archive_ratios::MAX_DECODED_BYTES_PER_FILE)]
+        decoded_limit_bytes: u64,
+
+        /// The deployed compressed-byte admission ratio
+        #[arg(long, default_value_t = archive_ratios::DEPLOYED_BYTE_RATIO)]
+        byte_ratio: u64,
+    },
+    /// Payload and metadata text bytes per archive file, by decoding it (opens no
+    /// store): what Core's archive repack charges against its read budget
+    ArchiveText {
+        /// An archive root, a folder under it, or one Parquet file
+        path: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -196,6 +222,9 @@ async fn main() -> anyhow::Result<()> {
 
     if let Command::Stores { root, max_depth } = &cli.command {
         return cmd_stores(root, *max_depth, &cli.format);
+    }
+    if cmd_archive_files(&cli.command, &cli.format)? {
+        return Ok(());
     }
     if let Some(report) = cmd_read_models_archive(&cli.command)? {
         println!("{report}");
@@ -210,7 +239,7 @@ async fn main() -> anyhow::Result<()> {
     let core = stores::open_read_only(data_dir).await?;
 
     match cli.command {
-        Command::Stores { .. } => {}
+        Command::Stores { .. } | Command::ArchiveRatios { .. } | Command::ArchiveText { .. } => {}
         Command::Events {
             entity_id,
             event_type,
@@ -419,6 +448,39 @@ async fn cmd_lifecycle(
         .collect();
     print_lifecycle(format, &lines);
     Ok(())
+}
+
+/// Runs `archive-ratios` or `archive-text`, which read Parquet files directly and
+/// open no store; `false` for every other command.
+fn cmd_archive_files(command: &Command, format: &OutputFormat) -> anyhow::Result<bool> {
+    match command {
+        Command::ArchiveRatios {
+            storage,
+            floor_bytes,
+            decoded_limit_bytes,
+            byte_ratio,
+        } => {
+            let options = archive_ratios::Options {
+                floor_bytes: *floor_bytes,
+                decoded_limit_bytes: *decoded_limit_bytes,
+                byte_ratio: *byte_ratio,
+            };
+            let report = archive_ratios::measure(storage, &options)?;
+            match format {
+                OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+                OutputFormat::Table => archive_ratios::print_table(&report),
+            }
+        }
+        Command::ArchiveText { path } => {
+            let rows = archive_text::measure(path)?;
+            match format {
+                OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&rows)?),
+                OutputFormat::Table => archive_text::print_table(&rows),
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn cmd_stores(

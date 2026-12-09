@@ -1,6 +1,7 @@
 //! Closed inventory of local Core files; unknown retained copies prevent mutation.
 
 use super::{
+    archive_budget::MAX_DECODED_BYTES_PER_FILE,
     erasure::{
         ErasureReport, ErasureScope, MAX_FILE_BYTES, SYSTEM_DIR, check_deadline, digest, failure,
         io_error, regular_file, regular_file_within, scan_parquet, scan_wal, wal_file_limit,
@@ -311,7 +312,9 @@ pub(super) fn inspect(
     let before = digest(&mut file, deadline)?;
     let report = match &item.kind {
         Kind::Wal => scan_wal(&mut file, &mut std::io::sink(), scope, deadline)?.0,
-        Kind::Archive(_) => scan_parquet(&mut file, None, scope, deadline)?,
+        Kind::Archive(_) => {
+            scan_parquet(&mut file, None, scope, MAX_DECODED_BYTES_PER_FILE, deadline)?
+        }
         Kind::Backup => erasure_backup::inspect(&item.path, scope, scope_hash, deadline)?,
         Kind::Derived | Kind::Sidecar => ErasureReport::default(),
     };

@@ -12,6 +12,7 @@ use allsource_core::{
         storage_model_journal::{
             self as journal, IndexEntry, Outcome, Refusal, TenantIndex, UnindexedReason,
         },
+        storage_trim::TrimLimits,
     },
     store::{EventStore, EventStoreConfig, feed::MODEL_EVENT, read_model::fold_journal},
 };
@@ -37,9 +38,6 @@ use uuid::Uuid;
 
 /// Production's strict archive decode limit (`apps/core/fly.toml`).
 const STRICT_DECODED_BYTES: u64 = 805_306_368;
-/// `erasure::MAX_FILE_BYTES` and `erasure::MAX_DECODED_BYTES`.
-const REWRITE_MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-const REWRITE_MAX_DECODED_BYTES: u64 = 128 * 1024 * 1024;
 const INDEX_DEADLINE: Duration = Duration::from_secs(3600);
 
 pub struct Options<'a> {
@@ -423,10 +421,11 @@ fn describe_file(path: &Path, on_disk_bytes: u64) -> anyhow::Result<FileReport> 
 
 /// The reasons `trim_parquet_file` would refuse a file, as the design names them.
 fn unreachable_reason(path: &Path, file: &FileReport) -> anyhow::Result<Option<String>> {
-    if file.on_disk_bytes > REWRITE_MAX_FILE_BYTES {
+    let limits = TrimLimits::default();
+    if file.on_disk_bytes > limits.max_file_bytes {
         return Ok(Some("on_disk".to_owned()));
     }
-    if file.declared_decoded_bytes > REWRITE_MAX_DECODED_BYTES {
+    if file.declared_decoded_bytes > limits.max_decoded_bytes {
         return Ok(Some("decoded".to_owned()));
     }
     #[cfg(unix)]
