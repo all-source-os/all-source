@@ -2,7 +2,8 @@
 
 How to run `allsource-erase` against production Core's volume. The tool, its manifest and its
 guarantees are described in the [scoped erasure report](../reports/2026-11-13-scoped-erasure.md); this
-page covers the Fly mechanics. Every tenant is unavailable from step 4 to step 8.
+page covers the Fly mechanics. Every tenant is unavailable from step 2 to step 7; run the steps back to
+back, since the outage is the time between them.
 
 Production facts (2026-12-09): app `allsource-core`, one machine `85777d6c1d17d8`, volume
 `vol_vgnkg7x8dqgol214` (`allsource_data`, 10 GB, daily auto-backup, 5 snapshots retained) mounted at
@@ -16,7 +17,9 @@ boot needs its `sleep`, which the distroless images lack. Read the current value
 1. **Owner go-ahead** for this run and this manifest. A manifest is an exact tenant and exact entity
    ids; nothing else is erased.
 2. **The deployed image contains `/app/allsource-erase`**, built from a commit carrying the erasure
-   change the run depends on. Check `org.opencontainers.image.revision` on the machine's image.
+   change the run depends on. Check `org.opencontainers.image.revision` on the machine's image. A deploy
+   for this follows [CORE_DEPLOY](CORE_DEPLOY.md) with `--config` from a checkout of `origin/main`:
+   `fly deploy` applies that file's `[[vm]]` size and `[env]` to the machine.
 3. **The manifest is prepared and previewed on an archive copy**: `fly ssh sftp get -R` the tenant's
    `storage/<tenant>` and `wal/`, list the entities with `allsource-inspect events`, then
    `allsource-erase preview` on the copy. The copy must be on APFS or ext4; exFAT adds `._*` files
@@ -42,23 +45,27 @@ boot needs its `sleep`, which the distroless images lack. Read the current value
    fly ssh sftp put -a allsource-core manifest.json /app/data/erase-manifest.json
    ```
 4. Preview. It changes nothing. Compare `matches` with the count from the archive copy; any refusal or
-   a different count stops the run here, and step 7 restores service.
+   a different count stops the run here, and step 7 restores service. `fly ssh` runs as root and Core
+   runs as `allsource`, so run the tool as `allsource`; files it rewrites then keep Core's owner.
    ```console
-   fly ssh console -a allsource-core -C "/app/allsource-erase preview /app/data/erase-manifest.json"
+   fly ssh console -a allsource-core -C "su -s /bin/sh allsource -c '/app/allsource-erase preview /app/data/erase-manifest.json'"
    ```
 5. Apply with the preview's `inventory_sha256`:
    ```console
-   fly ssh console -a allsource-core -C "/app/allsource-erase apply /app/data/erase-manifest.json <inventory_sha256> --writers-stopped"
+   fly ssh console -a allsource-core -C "su -s /bin/sh allsource -c '/app/allsource-erase apply /app/data/erase-manifest.json <inventory_sha256> --writers-stopped'"
    ```
    Require `"phase":"verified"`, `"matches":0` and `"local_copies_verified":true`. On any failure, keep
    Core stopped and rerun preview and apply with the same manifest; never delete
    `.erasure-in-progress.json` to make Core start.
 6. Remove the manifest: `fly ssh console -a allsource-core -C "rm /app/data/erase-manifest.json"`.
+   `fly ssh console -a allsource-core -C "find /app/data ! -user allsource"` then lists only
+   `lost+found`.
 7. Restore Core's entrypoint:
    ```console
    fly machine update 85777d6c1d17d8 -a allsource-core --entrypoint /app/docker-entrypoint.sh -y
    ```
-   Boot replays the system WAL before `/health` answers 200 (4m47s on 2026-11-01).
+   With system checkpoints on, `/health` answered 200 about 2 s after start on 2026-12-09; without a
+   checkpoint the boot replays the whole system WAL (4m47s on 2026-11-01).
 8. Check `/health` from inside the network and one read on the affected tenant.
 
 ## After
