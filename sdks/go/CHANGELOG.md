@@ -6,6 +6,43 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-09
+
+Work queues on Core views. Each item is its own entity
+(`queue:<name>:item:<ulid>`) written by conditional appends, and the open set is
+the declarative view `queue_<name>`, folded by the Query Service. Design:
+`docs/plans/2026-12-05-sdk-work-queues-design.md`.
+
+### Added
+
+- `Client.Queue(name, QueueOptions)` returns a `*Queue`.
+- `Queue.Enqueue(ctx, NewItem)`, `List`, `Sweep`, `Dismiss` and `MigrateView`.
+- `Queue.Work(ctx, WorkOptions, handler)` runs `handler` for each claimed
+  `*Job`. Claims use the item's expected version, so two racing workers get one
+  claim and one 409; an idle worker holds one changes long-poll per client per
+  queue.
+- `Job.Data`, `Complete`, `Fail`, `Release`, `Extend`, `Progress`, `Held` and
+  `Version`.
+- `Client.IngestWithOptions(ctx, eventType, entityID, data, IngestOptions)`:
+  `ExpectedVersion` makes the append conditional, `Caller` sets
+  `X-Allsource-Caller` for one request (`ErrInvalidCaller` when it does not
+  match `^[a-z][a-z0-9_.]{0,63}$`). `IngestResponse.Version` carries the
+  version the append produced.
+- `QueryOptions.Caller`.
+- `ViewStatusOp.Initial` and `ViewStatusOp.OnReject` (`apply_rest` |
+  `skip_event`).
+
+### Behaviour
+
+- Queue requests are sent once: no `WithRetry` attempts, and the circuit
+  breaker is neither consulted nor fed. A quota answer ends `Work`; named `503`
+  refusals are resent at most three times; any other `5xx` or no answer is
+  settled by one strong-consistency read of the item.
+- Queue requests carry `X-Allsource-Caller: queue.<name>`, so the name lands in
+  tenant metrics labels and must not contain personal data.
+- The contract fixture client uses a stub transport instead of `httptest`, and
+  the suite consumes the 46 queue fixtures in `sdks/contract`.
+
 ## [0.24.0] - 2026-11-07
 
 Registered client keys. A tenant client can authenticate to the gateway with a
