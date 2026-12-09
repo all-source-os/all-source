@@ -32,6 +32,7 @@ runs:
           builder-*-lib) previous=builder-deps ;;
           builder-*-core) previous="builder-$edition-lib" ;;
           builder-*-migrate) previous="builder-$edition-core" ;;
+          builder-*-repack) previous="builder-$edition-migrate" ;;
           *) echo "Unsupported Core phase: $PHASE" >&2; exit 1 ;;
         esac
         cache_from=()

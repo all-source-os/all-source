@@ -270,9 +270,10 @@ it up a tier.
   confirmation makes it a decision.
 - **Steps:** tracker task t-7e00c0. The archive-copy run is done
   ([dry run](../reports/2026-12-09-longhand-snapshot-erasure-dry-run.md)): 2,184 events in 227 entities
-  (1,969 chunks, 215 manifests). Production: a Core build with erasure's 256 MiB decoded limit, the
-  owner's go-ahead, a Fly volume snapshot, Core stopped, then `allsource-erase preview` and `apply` on
-  `/app/data`.
+  (1,969 chunks, 215 manifests). Production follows
+  [Offline erasure on Fly](../runbooks/OFFLINE_ERASURE.md): a Core image that ships `allsource-erase`
+  with the 256 MiB limit, the owner's go-ahead, a volume snapshot, a boot without Core, then
+  `allsource-erase preview` and `apply` on `/app/data`.
 - **Check:** on the archive copy, `allsource-erase apply` reported `verified`, 0 matches, and the tenant's
   resident payload trees fell from 2.40 GB to 0.95 GB. On production,
   `allsource_resident_structure_bytes{structure="events"}` after a restart, compared with before.

@@ -180,6 +180,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [System checkpoints](runbooks/SYSTEM_CHECKPOINTS.md): Core boots from a CRC-sealed checkpoint of the system store and replays the WAL after it.
 - [Core memory and compaction](runbooks/CORE_MEMORY_AND_COMPACTION.md): how Core bounds its memory, what refuses work, and the memory tunables.
 - [Bounded archive output and recovery](runbooks/BOUNDED_ARCHIVE_REPACK.md): finalised output bounds, preserved originals, crash recovery and rollback.
+- [Offline erasure on Fly](runbooks/OFFLINE_ERASURE.md): running `allsource-erase` on production Core's volume: snapshot, maintenance boot without Core, preview and apply, restore, rollback.
 - [Latest-state views](runbooks/LATEST_STATE_VIEWS.md): turning views on, folder counters and the gateway changes lane.
 - [Consumer access gate](runbooks/CONSUMER_ACCESS_GATE.md): gateways deploy blue-green and take traffic after a canary of each credential kind.
 - [Control-plane CORS](runbooks/CONTROL_PLANE_CORS.md): CORS for the Go control plane on Fly app `allsource-control-plane`.

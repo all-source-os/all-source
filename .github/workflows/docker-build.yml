@@ -304,6 +304,15 @@ jobs:
           cache: ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:buildcache
           seed: ${{ needs.compiler-seed.outputs.image }}
 
+      - name: Cache repack binary
+        if: startsWith(matrix.name, 'core')
+        uses: ./.github/actions/core-build-phase
+        timeout-minutes: 5
+        with:
+          phase: ${{ matrix.name == 'core-community' && 'builder-community-repack' || 'builder-enterprise-repack' }}
+          cache: ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:buildcache
+          seed: ${{ needs.compiler-seed.outputs.image }}
+
       # Dependency phases build from manifests only, so their cache survives a
       # Core or Prime source change. Each imports its own previous cache and
       # the phase before it.
@@ -412,7 +421,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: |
-            type=registry,ref=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:buildcache${{ startsWith(matrix.name, 'core') && (matrix.name == 'core-community' && '-builder-community-migrate' || '-builder-enterprise-migrate') || '' }}
+            type=registry,ref=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:buildcache${{ startsWith(matrix.name, 'core') && (matrix.name == 'core-community' && '-builder-community-repack' || '-builder-enterprise-repack') || '' }}
             type=registry,ref=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:buildcache${{ matrix.name == 'prime' && '-builder-core' || '' }}
           cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:buildcache,mode=max
           provenance: true

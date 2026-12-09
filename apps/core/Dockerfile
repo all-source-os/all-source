@@ -178,10 +178,13 @@ RUN CARGO_BUILD_JOBS=4 RUSTC_LOG=rustc_codegen_ssa::back::link=info,rustc_codege
 FROM builder-community-core AS builder-community-migrate
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
         --bin allsource-migrate-storage --features community,analytics -- -C lto=thin -C codegen-units=16
-FROM builder-community-migrate AS builder-community
+FROM builder-community-migrate AS builder-community-repack
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-repack-archive --features community,analytics -- -C lto=thin -C codegen-units=16 && \
-    strip /app/target/release/allsource-core /app/target/release/allsource-migrate-storage /app/target/release/allsource-repack-archive
+        --bin allsource-repack-archive --features community,analytics -- -C lto=thin -C codegen-units=16
+FROM builder-community-repack AS builder-community
+RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
+        --bin allsource-erase --features community,analytics -- -C lto=thin -C codegen-units=16 && \
+    strip /app/target/release/allsource-core /app/target/release/allsource-migrate-storage /app/target/release/allsource-repack-archive /app/target/release/allsource-erase
 
 # =============================================================================
 # Stage 3b: Builder Enterprise - Enterprise edition (BSL 1.1)
@@ -198,10 +201,13 @@ RUN CARGO_BUILD_JOBS=4 RUSTC_LOG=rustc_codegen_ssa::back::link=info,rustc_codege
 FROM builder-enterprise-core AS builder-enterprise-migrate
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
         --bin allsource-migrate-storage --features enterprise,analytics -- -C lto=thin -C codegen-units=16
-FROM builder-enterprise-migrate AS builder-enterprise
+FROM builder-enterprise-migrate AS builder-enterprise-repack
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-repack-archive --features enterprise,analytics -- -C lto=thin -C codegen-units=16 && \
-    strip /app/target/release/allsource-core /app/target/release/allsource-migrate-storage /app/target/release/allsource-repack-archive
+        --bin allsource-repack-archive --features enterprise,analytics -- -C lto=thin -C codegen-units=16
+FROM builder-enterprise-repack AS builder-enterprise
+RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
+        --bin allsource-erase --features enterprise,analytics -- -C lto=thin -C codegen-units=16 && \
+    strip /app/target/release/allsource-core /app/target/release/allsource-migrate-storage /app/target/release/allsource-repack-archive /app/target/release/allsource-erase
 
 # =============================================================================
 # Stage 4a: Runtime Community - Distroless (Apache 2.0, open source)
@@ -226,6 +232,7 @@ WORKDIR /app
 COPY --from=builder-community /app/target/release/allsource-core ./allsource-core
 COPY --from=builder-community /app/target/release/allsource-migrate-storage ./allsource-migrate-storage
 COPY --from=builder-community /app/target/release/allsource-repack-archive ./allsource-repack-archive
+COPY --from=builder-community /app/target/release/allsource-erase ./allsource-erase
 EXPOSE 3900
 
 ENV RUST_LOG=allsource_core=info,tower_http=info \
@@ -259,6 +266,7 @@ WORKDIR /app
 COPY --from=builder-enterprise /app/target/release/allsource-core ./allsource-core
 COPY --from=builder-enterprise /app/target/release/allsource-migrate-storage ./allsource-migrate-storage
 COPY --from=builder-enterprise /app/target/release/allsource-repack-archive ./allsource-repack-archive
+COPY --from=builder-enterprise /app/target/release/allsource-erase ./allsource-erase
 EXPOSE 3900
 
 ENV RUST_LOG=allsource_core=info,tower_http=info \
@@ -299,6 +307,7 @@ WORKDIR /app
 COPY --from=builder-community --chown=allsource:allsource /app/target/release/allsource-core ./allsource-core
 COPY --from=builder-community --chown=allsource:allsource /app/target/release/allsource-migrate-storage ./allsource-migrate-storage
 COPY --from=builder-community --chown=allsource:allsource /app/target/release/allsource-repack-archive ./allsource-repack-archive
+COPY --from=builder-community --chown=allsource:allsource /app/target/release/allsource-erase ./allsource-erase
 COPY --chown=allsource:allsource apps/core/docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN chmod +x /app/docker-entrypoint.sh
 USER allsource
@@ -347,6 +356,7 @@ WORKDIR /app
 COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/allsource-core ./allsource-core
 COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/allsource-migrate-storage ./allsource-migrate-storage
 COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/allsource-repack-archive ./allsource-repack-archive
+COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/allsource-erase ./allsource-erase
 COPY --chown=allsource:allsource apps/core/docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN chmod +x /app/docker-entrypoint.sh
 USER allsource
