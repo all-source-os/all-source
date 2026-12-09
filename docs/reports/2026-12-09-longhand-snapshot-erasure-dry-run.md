@@ -1,7 +1,8 @@
-# Longhand snapshot erasure: dry run (2026-12-09)
+# Longhand snapshot erasure (2026-12-09)
 
-Phase 0 of the [Longhand queue transition](../guides/LONGHAND_QUEUE_TRANSITION.md), run on a copy of the
-production archive. Tracker: t-7e00c0. Procedure: [scoped erasure](2026-11-13-scoped-erasure.md).
+Phase 0 of the [Longhand queue transition](../guides/LONGHAND_QUEUE_TRANSITION.md): a dry run on a copy
+of the production archive, then the production run. Tracker: t-7e00c0. Procedure:
+[scoped erasure](2026-11-13-scoped-erasure.md).
 
 ## Result
 
@@ -13,7 +14,7 @@ production archive. Tracker: t-7e00c0. Procedure: [scoped erasure](2026-11-13-sc
   `allsource-erase preview` matched exactly 2,184 records, so those entities hold no other event types.
 - **Stock `allsource-erase` refuses this archive.** One file, the 2026-04 compaction snapshot
   (29,568,604 B on disk), declares more than erasure's 128 MiB decoded limit. With the limit at 256 MiB
-  the run completed; this branch makes that the limit.
+  the run completed; #471 made that the limit.
 - **Only the `team_queue` namespace changed**: 39,005 events before, 36,821 after. Every other
   namespace's event count and payload bytes are identical.
 
@@ -30,20 +31,28 @@ production archive. Tracker: t-7e00c0. Procedure: [scoped erasure](2026-11-13-sc
 | Memory | `allsource-inspect text-storage` on the untouched copy and on the erased copy |
 
 Tools were built from `main` at `2e2f6032`; the run used `allsource-erase` with the decoded limit raised
-to 256 MiB, which is the change on this branch.
+to 256 MiB, which #471 merged.
 
 ## Production run
 
-Not done. It needs:
+Done on 2026-12-09 by [Offline erasure on Fly](../runbooks/OFFLINE_ERASURE.md), with the same 227
+entity ids and the paths changed to `/app/data`.
 
-1. A deployed Core image that ships `/app/allsource-erase` with the 256 MiB limit; earlier images ship
-   no `allsource-erase`. The procedure is [Offline erasure on Fly](../runbooks/OFFLINE_ERASURE.md).
-2. The owner's go-ahead for a stop window: every tenant is unavailable while Core is stopped.
-3. A Fly volume snapshot of `allsource_data` first, as the rollback.
-4. `allsource-erase preview`, then `apply <inventory> --writers-stopped`, against `/app/data/wal` and
-   `/app/data/storage`, with `backup_dir: null` (the volume has no backup directory).
-5. Core restarted, then `allsource_resident_structure_bytes{structure="events"}` compared with the value
-   before the stop.
+| Step | Detail |
+|---|---|
+| Snapshot | `vs_Gq31KgqLqZy1tYAnonkka`, created 15:35:03Z |
+| Image | Core v73, `allsource-core-alpine@sha256:0fc302e2…` (revision `8769c699`), deployed 15:53:46Z; ready in 6 s from the system checkpoint |
+| Core stopped | Sleep entrypoint from 15:55:03Z |
+| Preview | Run as `allsource`: 98 files, 228,885 records, 2,184 matches, inventory `0b6ec191…` |
+| Apply | `phase: verified`, 0 matches, 96 files, 226,701 records (228,885 − 2,184), `local_copies_verified: true` |
+| Core restarted | Ready 17:02:03Z. The tenant hydrated in 5,159 ms: 220,866 events read, RSS 1,834,082,304 B |
+| Memory | `allsource_resident_structure_bytes{structure="events"}`: 3,304,307,635 B before the window, 1,258,196,175 B at 17:04Z |
+
+The memory drop is an upper bound on the erasure's effect: two minutes after the restart fewer tenants
+were hydrated than before. The archive-copy figures above are the tenant's share.
+
+Every tenant was without Core from 15:55:03Z to 17:02:03Z, plus 6 s at the deploy. The erasure steps
+are short; the window ran long between them.
 
 ## Limits
 

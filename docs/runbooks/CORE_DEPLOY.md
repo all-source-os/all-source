@@ -109,6 +109,10 @@ fly deploy -a allsource-core --config apps/core/fly.toml \
 
 - Use `fly deploy` with the committed config, not `fly machine update`: only
   `fly deploy` applies `kill_timeout = 65` and `[deploy] wait_timeout = "15m"`.
+- Pass `--config` from a checkout of the candidate commit, not from whatever
+  branch a working tree is on: the file sets the machine's `[[vm]]` size and
+  `[env]`. On 2026-12-09 a feature-branch copy resized the machine to 8 CPU /
+  16 GiB.
 - Pin the image by digest.
 - Follow `fly logs -a allsource-core`. A first boot of `019b7e57` prints, in
   order: `🚦 Listening on …; answering not_ready until the bootstrap finishes`
