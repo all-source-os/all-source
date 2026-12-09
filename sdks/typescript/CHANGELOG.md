@@ -6,6 +6,42 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-09
+
+Work queues on Core views. Each item is its own entity
+(`queue:<name>:item:<ulid>`) written by conditional appends, and the open set is
+the declarative view `queue_<name>`, folded by the Query Service. Design:
+`docs/plans/2026-12-05-sdk-work-queues-design.md`.
+
+### Added
+
+- `AllSourceClient.queue(name, options)` returns a `Queue`. `QueueOptions`
+  covers lanes, lease, max age, max attempts, retry backoff, clock skew,
+  `defineView` and page limits.
+- `Queue.enqueue`, `list` (returns `NotModified` on a matching ETag), `sweep`,
+  `dismiss` and `migrateView`.
+- `Queue.work(options)`, an async generator of `Job`s. Claims use the item's
+  expected version, so two racing workers get one claim and one 409; an idle
+  worker holds one changes long-poll per client per queue.
+- `Job.data`, `complete`, `fail`, `release`, `extend`, `progress` and
+  `autoExtend`.
+- Queue errors: `QueueError` and its subclasses `InvalidQueueInput`,
+  `PayloadTooLarge` (4,096-byte cap), `AlreadyEnqueued`,
+  `QueueDefinitionMismatch`, `ViewsDisabled`, `ViewNotDefined`, `LeaseLost`,
+  `ItemNotOpen`, `OutcomeUnknown`, `QuotaExceeded` and `EventRejected`.
+- `queueViewDefinition`, the view a queue defines.
+- `ingestEvent(event, { caller })`: `X-Allsource-Caller` for one request.
+
+### Behaviour
+
+- Queue requests bypass `maxRetries` and the circuit breaker. A `402` or
+  `429 quota_exceeded` ends `work()`; named `503` refusals are resent at most
+  three times; any other `5xx` or no answer is settled by one
+  strong-consistency read of the item.
+- Queue requests carry `X-Allsource-Caller: queue.<name>`, so the name lands in
+  tenant metrics labels and must not contain personal data.
+- The suite consumes the 46 queue fixtures in `sdks/contract`.
+
 ## [0.25.0] — 2026-11-07
 
 Registered client keys. A tenant client can authenticate to the gateway with a

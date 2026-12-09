@@ -1,6 +1,6 @@
 {
   "name": "@allsourcedev/client",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "JavaScript/TypeScript client for the AllSource event store API",
   "license": "MIT",
   "main": "./dist/index.cjs",
