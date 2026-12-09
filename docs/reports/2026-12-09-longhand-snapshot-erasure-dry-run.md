@@ -36,7 +36,8 @@ to 256 MiB, which is the change on this branch.
 
 Not done. It needs:
 
-1. A Core build carrying the 256 MiB limit, deployed so `allsource-erase` on the machine has it.
+1. A deployed Core image that ships `/app/allsource-erase` with the 256 MiB limit; earlier images ship
+   no `allsource-erase`. The procedure is [Offline erasure on Fly](../runbooks/OFFLINE_ERASURE.md).
 2. The owner's go-ahead for a stop window: every tenant is unavailable while Core is stopped.
 3. A Fly volume snapshot of `allsource_data` first, as the rollback.
 4. `allsource-erase preview`, then `apply <inventory> --writers-stopped`, against `/app/data/wal` and
