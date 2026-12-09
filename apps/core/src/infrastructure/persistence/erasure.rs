@@ -41,7 +41,10 @@ pub(super) const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Default location of the system store under the storage directory; its
 /// audit records are outside tenant erasure scope and are reported, not read.
 pub(super) const SYSTEM_DIR: &str = "__system";
-const MAX_DECODED_BYTES: usize = 128 * 1024 * 1024;
+/// Compaction snapshots in production declare more than 128 MiB. The rewrite
+/// buffers a whole row group, so peak memory scales with this; erasure runs
+/// with Core stopped.
+const MAX_DECODED_BYTES: usize = 256 * 1024 * 1024;
 const MAX_WAL_LINE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Rotation runs after the append that reaches `max_file_size`, so a sealed

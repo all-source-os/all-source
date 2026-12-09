@@ -34,8 +34,8 @@ the team queue as storing whole-queue snapshots in Core, and that part is out of
   of resident memory the brief attributes to the queue.
 - **Reclaiming that memory does not need the SDK migration.** It needs those events erased on the
   AllSource side, which is step 4 of the retention proposal's recommended order: Longhand confirms the
-  generations are unused, then a scoped erasure removes them. That step has no tracker task today
-  (section 2).
+  generations are unused, then a scoped erasure removes them. That step is tracker task t-7e00c0, and
+  it has run on an archive copy (Phase 0).
 
 What the SDK migration still fixes is the read shape. Today a desktop polls a whole-team board. After the
 migration, workers hold one `changes` long-poll per queue and claim with optimistic concurrency. It also
@@ -72,7 +72,7 @@ Three more corrections:
 | Read-model trim | Shipped in `e45e5fff` (PR #455), on in production since 13:46 UTC (`ALLSOURCE_READ_MODEL_TRIM=1`). First pass 13:55:58 UTC: 8 files rewritten, 19,860 rows removed, 0 refused, 0 errors. Longhand's three read models restore afterwards with unchanged digests. No effect on resident memory is visible in the following 6 hours. The tracker entry for `t-fc6d4d` cites PR #463; the actual PR is #455. | stand-up "Update 2026-12-08"; `docs/reports/2026-12-08-infra-costs-status.md` |
 | Read-model commits out of the resident set | Epic `t-65180b` is open; its design is a draft with open findings. | `cn show t-65180b` |
 | Retention follow-ups | Epic `t-b957e1`: 9 of 10 tasks open. | `cn show t-b957e1` |
-| Erasure of legacy snapshot chunks | Recommended in the retention proposal, step 4. **No tracker task.** | `cn list --all` grep for chunk, erase |
+| Erasure of legacy snapshot chunks | t-7e00c0. Verified on an archive copy 2026-12-09; production waits on erasure's 256 MiB decoded limit and a stop window. | `cn show t-7e00c0`; [dry run](../reports/2026-12-09-longhand-snapshot-erasure-dry-run.md) |
 | Push through the gateway | Absent. No WebSocket or SSE route is registered in `apps/control-plane`, and there is no tracker task. Wake-ups are long-poll only. | source grep; `cn list --all` |
 | Longhand adoption | None. Longhand pins `allsource` 0.30 without `queue` (`CP/Cargo.toml:84`, lock 0.30.0), and no Longhand code calls the SDK queue. | `git grep` on Longhand `origin/main` |
 
@@ -265,14 +265,20 @@ it up a tier.
 ### Phase 0. Erase the legacy snapshot chunks (AllSource, independent of the rest)
 
 - **Entry:** Longhand confirms in writing that nothing reads `team_queue.snapshot.chunk` or the
-  `team-queue:snapshot:*` entities. ADR-097 and `d7ecaf05f` say so; the confirmation makes it a decision.
-- **Steps:** open an AllSource task for the scoped erasure (retention proposal, step 4). Run it on an
-  archive copy first, then on production.
-- **Check:** `allsource-inspect` on an archive copy shows 0 chunk events. On production,
+  `team-queue:snapshot:*` entities. ADR-097 and `d7ecaf05f` say so, and Longhand's production code has no
+  reader (`CP/api/tests/architecture.rs`, `derived_snapshots_never_reach_the_event_log`); the
+  confirmation makes it a decision.
+- **Steps:** tracker task t-7e00c0. The archive-copy run is done
+  ([dry run](../reports/2026-12-09-longhand-snapshot-erasure-dry-run.md)): 2,184 events in 227 entities
+  (1,969 chunks, 215 manifests). Production: a Core build with erasure's 256 MiB decoded limit, the
+  owner's go-ahead, a Fly volume snapshot, Core stopped, then `allsource-erase preview` and `apply` on
+  `/app/data`.
+- **Check:** on the archive copy, `allsource-erase apply` reported `verified`, 0 matches, and the tenant's
+  resident payload trees fell from 2.40 GB to 0.95 GB. On production,
   `allsource_resident_structure_bytes{structure="events"}` after a restart, compared with before.
-- **Rollback:** the archive copy taken before the erasure.
-- **Confidence:** sand. It becomes rock when the erasure has run on an archive copy with a before-and-after
-  memory figure.
+- **Rollback:** the Fly volume snapshot taken before the erasure.
+- **Confidence:** rock for the erasure itself. The production run still depends on the limit change
+  merging and a stop window.
 
 ### Phase 1. Prerequisites
 
@@ -457,7 +463,6 @@ Measured, using the same method before and after:
 | Gateway deployed commit: v139's image carries no revision label. Label the next build with its commit | AllSource operator |
 | Pruning at production's threshold of 20,000 tombstones, never exercised | AllSource Query Service owner |
 | Who releases the SDKs, and under which version numbers | AllSource SDK owner |
-| A tracker task for erasing the legacy snapshot chunks | AllSource Core owner |
 | A retention rule for terminal `queue.*` events | AllSource Core owner |
 | Whether the two read models idle since 2026-11-24 are still read (retention proposal, step 6) | Longhand control-plane owner |
 | Production R2 bucket for team-queue snapshots | Longhand control-plane owner |

@@ -275,6 +275,55 @@ fn erased_archive_keeps_its_source_codec() {
 }
 
 #[test]
+fn archive_declaring_more_than_128_mib_is_erased() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let storage = ParquetStorage::new(&root).unwrap();
+    let notes = "x".repeat(1024 * 1024);
+    let mut events = (0..150)
+        .map(|n| {
+            Event::from_strings(
+                "workout.logged".into(),
+                format!("trainee-other-{n}"),
+                "alpha".into(),
+                serde_json::json!({"notes": format!("{n}{notes}")}),
+                None,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    events.push(event("alpha", "trainee-private"));
+    let path = storage
+        .write_atomic_parquet("alpha", "snapshot.synthetic", &events)
+        .unwrap();
+    drop((storage, events));
+    let declared = |path: &Path| {
+        ParquetRecordBatchReaderBuilder::try_new(fs::File::open(path).unwrap())
+            .unwrap()
+            .metadata()
+            .row_groups()
+            .iter()
+            .map(parquet::file::metadata::RowGroupMetaData::total_byte_size)
+            .sum::<i64>()
+    };
+    let before = declared(&path) as usize;
+    assert!(before > 128 * 1024 * 1024 && before <= 256 * 1024 * 1024);
+    let deadline = || Instant::now() + Duration::from_secs(120);
+    assert_eq!(
+        erase_parquet_file(&root, &path, &scope(), deadline())
+            .unwrap()
+            .removed,
+        1
+    );
+    assert_eq!(
+        erase_parquet_file(&root, &path, &scope(), deadline())
+            .unwrap()
+            .removed,
+        0
+    );
+}
+
+#[test]
 fn erased_data_wal_tail_keeps_sequence_floor_on_startup() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();
