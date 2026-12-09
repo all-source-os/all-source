@@ -175,7 +175,7 @@ This repo is maintained by a single owner who reviews changes at commit time, no
 - **Always verify `git branch --show-current` before committing.** The branch-slip bug can flip HEAD between tool calls. If you aren't on `main`, fix it before staging.
 - **Always run `git status` before committing.** Include related dirty files in the same commit or flag them to the user. Never leave the tree messy after a push.
 - **NEVER force-push `main`.** Force-pushing a feature branch to update a PR was fine under the old flow; force-pushing `main` is not. If you need to rewrite history, stop and ask.
-- **NEVER push `--tags` or run `git tag` without the user's explicit go-ahead.** Releases are the one place where "user manually pushes" still applies — see `.claude/skills/chronos-release/SKILL.md` and the release discipline note in `MEMORY.md`.
+- **Release push: ask with AskUserQuestion, then push yourself.** Once the release gates are green and the commits and tags are verified, ask once (push commits, push tags, publish crates). On a yes, push the commits, confirm with `git ls-remote`, push the named tags (never `--tags`), then publish. Never stop with push commands for the user to paste. See `.claude/skills/chronos-release/SKILL.md`.
 - **NEVER bypass hooks or signing.** No `--no-verify`, no `-c commit.gpgsign=false`. If a hook fails, fix the underlying issue.
 
 ### Exceptions — when a branch or PR IS still the right call
@@ -185,7 +185,7 @@ Use judgment, and ask if unsure:
 - **User explicitly asks for a PR** — honor the request.
 - **External contributions** from anyone other than the repo owner.
 - **Experimental / WIP work** the user wants reviewable without it landing on `main`.
-- **Releases** — the release flow still runs on `main` directly (see the release skill), but tag push requires explicit user confirmation. Tag naming is scoped by release scope: full-monorepo releases use `v<VERSION>`; SDK-only releases use `sdk-<lang>-v<VERSION>` (e.g. `sdk-rust-v0.19.0`) so per-SDK versions don't collide with Core/QS versions.
+- **Releases** — the release flow still runs on `main` directly (see the release skill); the tag push needs a yes to AskUserQuestion, and the agent then pushes. Tag naming is scoped by release scope: full-monorepo releases use `v<VERSION>`; SDK-only releases use `sdk-<lang>-v<VERSION>` (e.g. `sdk-rust-v0.19.0`) so per-SDK versions don't collide with Core/QS versions.
 
 ### What this replaces
 

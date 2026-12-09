@@ -674,7 +674,8 @@ ifndef VERSION
 	@exit 1
 endif
 	@case "$(SDK)" in \
-	  rust) sed -i '' 's/^version = "[0-9]*\.[0-9]*\.[0-9]*"/version = "$(VERSION)"/' sdks/rust/Cargo.toml ;; \
+	  rust) sed -i '' 's/^version = "[0-9]*\.[0-9]*\.[0-9]*"/version = "$(VERSION)"/' sdks/rust/Cargo.toml && \
+	        sed -i '' 's/^allsource = { version = "[0-9]*\.[0-9]*\.[0-9]*"/allsource = { version = "$(VERSION)"/' apps/prime-mcp/Cargo.toml ;; \
 	  go) sed -i '' 's/Version = "[0-9]*\.[0-9]*\.[0-9]*"/Version = "$(VERSION)"/' sdks/go/version.go ;; \
 	  typescript|ts) sed -i '' 's/"version": "[0-9]*\.[0-9]*\.[0-9]*"/"version": "$(VERSION)"/' sdks/typescript/package.json ;; \
 	  python|py) sed -i '' 's/^version = "[0-9]*\.[0-9]*\.[0-9]*"/version = "$(VERSION)"/' sdks/python-client/pyproject.toml ;; \

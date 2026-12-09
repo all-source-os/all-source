@@ -160,33 +160,37 @@ git show v<VERSION> --oneline --no-patch
 
 Confirm: single new commit, tag points to it.
 
-### 8. Report — DO NOT PUSH
+### 8. Ask, then push
 
-**CRITICAL: Do NOT push automatically. Do NOT offer to push. Do NOT push even if the user says "release it" or "push it" in the same message as the release request.**
+A tag cannot be undone, so ask once with **AskUserQuestion**: version, commit, tags, gates passed (note pre-existing failures), and what a yes does (push commits, push tags, publish crates). Never stop with push commands for the user to paste; on a yes, run them yourself:
 
-Tell the user:
-- Version: v<VERSION>
-- Commit: <hash>
-- Tag: v<VERSION>
-- CI: green (list which gates passed, note any pre-existing failures)
-- **The user must manually run `git push && git push --tags` when ready**
+```bash
+git fetch origin main
+git log --oneline HEAD..origin/main          # must be empty; otherwise rebase and re-gate
+git push origin <head-sha>:main
+git ls-remote origin refs/heads/main         # must show <head-sha>
+git push origin v<VERSION> [sdk-<lang>-v<V> ...]   # named tags, never --tags
+git ls-remote --tags origin v<VERSION> ...   # every tag present
+```
 
-The user needs a chance to review the commit, verify the tag, and decide when to push. A tag cannot be undone.
+2026-12-09, v0.31.0: the release stopped at "the user must push manually" and the owner had to say "you should not need to wait on me to push, do it".
 
 ### 9. Publish Rust crates (after push)
 
-After the user pushes, publish Rust crates to crates.io in dependency order:
+Publish to crates.io in dependency order. `allsource-prime` depends on both `allsource-core` and the Rust SDK (`allsource`), so it goes last:
 
 ```bash
-# 1. Core (must be first — other crates depend on it)
-cd apps/core && cargo publish
+# 1. Core
+cargo publish --manifest-path apps/core/Cargo.toml
 
-# 2. Prime MCP Server (depends on allsource-core)
-cd apps/prime-mcp && cargo publish
+# 2. Rust SDK
+cargo publish --manifest-path sdks/rust/Cargo.toml
 
-# 3. Rust SDK
-cd sdks/rust && cargo publish
+# 3. Prime MCP Server (depends on allsource-core and allsource)
+cargo publish --manifest-path apps/prime-mcp/Cargo.toml
 ```
+
+`apps/prime-mcp/Cargo.toml` pins `allsource = { version = … }`; `make set-sdk-version SDK=rust` bumps it with the SDK. A stale pin fails the Prime publish with `failed to select a version for the requirement allsource`.
 
 **Wait ~60 seconds between publishes** for crates.io index to update.
 
