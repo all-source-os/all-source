@@ -10,6 +10,7 @@ import (
 
 	"github.com/allsource/control-plane/internal/application/usecases"
 	"github.com/allsource/control-plane/internal/domain"
+	"github.com/allsource/control-plane/internal/domain/entities"
 )
 
 // --- HAL response wrappers ---
@@ -196,9 +197,21 @@ func (h *BillingHandler) GetPortal(c *gin.Context) {
 	})
 }
 
+// billingTenant is the tenant an overage or projected-charges call acts on. Only
+// an admin may name another tenant with ?tenant_id; every other caller gets the
+// tenant its credential belongs to, whatever the query says.
+func billingTenant(c *gin.Context) string {
+	if role, _ := c.Get("auth_role"); role == entities.RoleAdmin {
+		if tid := c.Query("tenant_id"); tid != "" {
+			return tid
+		}
+	}
+	return c.GetString("auth_tenant_id")
+}
+
 // GetOverage handles GET /api/v1/billing/overage
 func (h *BillingHandler) GetOverage(c *gin.Context) {
-	tenantID := c.Query("tenant_id")
+	tenantID := billingTenant(c)
 	if tenantID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id query parameter is required"})
 		return
@@ -218,7 +231,7 @@ func (h *BillingHandler) GetOverage(c *gin.Context) {
 
 // EnableOverage handles POST /api/v1/billing/overage/enable
 func (h *BillingHandler) EnableOverage(c *gin.Context) {
-	tenantID := c.Query("tenant_id")
+	tenantID := billingTenant(c)
 	if tenantID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id query parameter is required"})
 		return
@@ -238,7 +251,7 @@ func (h *BillingHandler) EnableOverage(c *gin.Context) {
 
 // DisableOverage handles POST /api/v1/billing/overage/disable
 func (h *BillingHandler) DisableOverage(c *gin.Context) {
-	tenantID := c.Query("tenant_id")
+	tenantID := billingTenant(c)
 	if tenantID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id query parameter is required"})
 		return
@@ -258,7 +271,7 @@ func (h *BillingHandler) DisableOverage(c *gin.Context) {
 
 // GetProjectedCharges handles GET /api/v1/billing/projected-charges
 func (h *BillingHandler) GetProjectedCharges(c *gin.Context) {
-	tenantID := c.Query("tenant_id")
+	tenantID := billingTenant(c)
 	if tenantID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id query parameter is required"})
 		return
