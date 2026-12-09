@@ -1,0 +1,79 @@
+---
+title: "Four things your team would build in-house to run a growing event store, and what they cost us to get right"
+publishedAt: "2026-12-09"
+summary: "Read-model history that never shrinks, work queues built on polling, memory that only grows, and a machine sized for the worst day. What AllSource shipped in v0.31.0, the traps the design reviews caught, and the production numbers."
+author: "Decebal Dobrica"
+category: "engineering"
+image: "/assets/blog/allsource-v0-31-cto-case-study.webp"
+---
+
+Our largest tenant runs its whole control plane on AllSource: team queues, member access checks, skill catalogues and read models that its desktop clients fold and write back. In the week to 4 December that tenant was **94.5%** of our gateway's bytes, and the event store serving it was a 16 GB machine costing **$103.02 a month**, **81%** of our Fly.io bill.
+
+None of that was a crisis. It was the slow kind of problem every team that builds on an event log meets eventually, and the kind most teams end up building their own answers to.
+
+This post is the build-versus-buy view of what we shipped in AllSource **v0.31.0**: four pieces a CTO would otherwise staff in-house, what each one has to get right, and what we measured in production.
+
+## 1. Read-model history that never shrinks
+
+**The problem.** A read model is a fold over events, and every write to it is itself an event: a commit with the changed rows. Restoring a model replays its commits. When a client resets a model, everything before the reset becomes unreachable, but it stays in the archive and gets replayed on every restore.
+
+On a copy of this tenant's archive, its read models carried **28,836** commits. **329.8 MB** of them sat before each model's newest reset and could never be read again. Two of its three models no longer restored under the default archive read budget.
+
+**What building it yourself involves.** Deleting history from an event store is the one operation you cannot undo. A retention pass has to prove continuity first: index every archived commit, confirm the chain from the newest reset to the head has no gap, refuse when it does, survive a crash mid-rewrite, and leave compaction, erasure and restore all agreeing on what exists. Our design went through **15 review rounds**, two independent reviewers each, before one found nothing blocking.
+
+**What we measured.** The first production pass, on 8 December, rewrote 8 archive files and removed **19,860** commits, with **0 refusals and 0 errors**. All three of the tenant's models restore with the same revision and the same content digest as before the pass.
+
+The memory effect arrived at the next restart: Core's own memory ledger for resident events went from **7.26 GB to 5.28 GB**. It was still 5.28 GB four hours later under normal load.
+
+## 2. Commits that never leave memory
+
+**The problem.** Even after retention, every commit since a model's newest reset stayed resident in the event store's memory, and new ones arrived at about **3,700 a week**. We estimated **0.8–1.05 GB** of resident commits on 8 December, growing **0.27–0.37 GB a week**. On a machine sized by its memory, that growth is the bill.
+
+**What building it yourself involves.** Taking commits out of memory means the restore path now reads from three places: what is waiting to be written, the write-ahead log, and the archive. Our first design review found **9 blocking defects**, among them a flush that could lose write-ahead-log entries, a lock cycle between replicated commits, a replica serving a stale cache and a recovery path that appended a commit twice. The second round found **two more**, including compaction silently dropping commits through a shared loader filter. The third found a race in which a replica's restore could miss a commit retired between two reads. Each of those is a production incident in a system that holds customer state.
+
+**What we measured.** On a synthetic tenant of 2,000 events and 401 commits, both the writer and a read-only replica now charge memory for the plain events only (2.39 MB), where the same load used to add **15.5 MB** of commit payloads. Both restore the model at the same revision.
+
+In production, after the 9 December deploy, resident event entries fell by **10,377**, the commits that had been held in memory, and the memory ledger for resident events went from **5.28 GB to 4.61 GB**. That is **0.67 GB**, below our estimate of 0.8–1.05 GB, and the ledger's read-model commit owner now reads **0**. The reading was taken 25 minutes after the restart; a day's load can move it.
+
+## 3. Work queues built on polling
+
+**The problem.** The tenant's team queue was built the way most teams build one on an event store: write job events, poll for new ones, and resolve races in application code. Its queue polling alone made about **13,400 queries a day**.
+
+**What building it yourself involves.** Exactly one worker must win each job when several race for it. An idle worker must not burn requests. Leases must expire, failures must retry and then dead-letter, and quota errors must stop a worker instead of hammering the API. Then the same behaviour has to hold in every language your teams use.
+
+AllSource now ships `queue(name)` in its **TypeScript, Python, Go and Rust** SDKs. Each job is its own entity, and a claim is a write conditional on the job's version, so two racing workers get one success and one `409`. An idle worker holds one long-poll per queue. All four SDKs consume the same **46 contract fixtures**, and each suite fails if a queue fixture goes unused.
+
+**What we measured.** Through our production gateway on 8 December, 4 workers drained **50 jobs in 7.9 seconds**. The store resolved **130** claim races, a job became visible **810 ms** after it was enqueued, and an idle worker made **3 requests a minute**.
+
+That production run also found two gaps no local test had: the Query Service never had view folding switched on in production, and the key it folded with belonged to the wrong tenant, so Core refused it. Both were fixed and redeployed the same evening. We report them because a queue that passes every test and then shows nothing in production is exactly what a team building its own would ship.
+
+## 4. A machine sized for its worst day
+
+**The problem.** A stateful service gets sized for its peak, and the peak is a cold load you cannot schedule. In November a single tenant's cold load had pushed this event store to **12.64 GiB** and an out-of-memory kill. So it stayed on 16 GB at **$96 a month** of RAM.
+
+**What building it yourself involves.** You need the store to refuse a load it cannot hold instead of dying, a week of honest measurements, an alert on the refusal, and a rollback you have rehearsed.
+
+**What we measured.** The event store refuses a tenant hydration that free memory cannot hold, and counts it. Over the seven days to 8 December its resident peak was **9.63 GB** with **0** refusals. We moved it to **12 GB** on 8 December; the restart took **4.9 seconds**. A new alert fires on the first refusal, and its runbook names the rollback. After four hours on the new size: **0** refusals, at least **5.2 GB** free throughout.
+
+At list price the machine went from **$103.02 to $77.64 a month**, and the whole Fly.io footprint from about **$126 to $101**, a **20%** cut.
+
+## What it adds up to
+
+| | In-house, you would need | Measured |
+| --- | --- | --- |
+| Read-model retention | a continuity-checked, crash-safe deletion pass | 19,860 dead commits removed, 0 refusals, digests unchanged; 1.98 GB less resident memory |
+| Commits out of memory | a three-source restore path, safe on replicas | 10,377 commits out of memory; 0.67 GB less resident in production |
+| Work queues | exactly-once claims, long-poll, retries, four languages | 50 jobs, 4 workers, 7.9 s; 3 requests a minute idle |
+| Right-sizing | a refusal path, an alert, a measured week | 16 GB → 12 GB, −$25.38 a month, 4.9 s restart |
+
+## Limits
+
+- Dollar figures are Fly.io list price multiplied by what is running, not an invoice.
+- The retention figures come from one tenant. Its pre-trim measurements were taken on a read-only copy of its archive.
+- The tenant has not moved its team queue onto the SDK yet, so its queue polling is still there. The queue numbers above are from our own test run.
+- Queue pruning has not been exercised at its production threshold.
+- The 12 GB machine has hours of data, not a week. The alert is what makes that acceptable.
+
+## If you are deciding whether to build this
+
+We designed, reviewed, built and checked the four pieces above in production between 5 and 9 December, and every one of them came back from review with defects a first design would have shipped. If your team is about to build retention, queues or memory accounting on top of an event log, start by writing down how you will prove a deletion was safe and how you will notice the store refusing work. If you would rather not build it, AllSource is open source, and our [design partner programme](/design-partners) is open.
