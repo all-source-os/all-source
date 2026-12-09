@@ -1,11 +1,14 @@
 package billing
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
 
+	"github.com/allsource/control-plane/internal/application/dto"
 	"github.com/allsource/control-plane/internal/domain/entities"
+	"github.com/allsource/control-plane/internal/infrastructure/persistence"
 )
 
 func TestCalculateRevenueMetrics_NoTenants(t *testing.T) {
@@ -296,6 +299,128 @@ func TestCalculateRevenueMetrics_ARREquality(t *testing.T) {
 	}
 }
 
+func TestCalculateRevenueMetrics_SplitsByProvider(t *testing.T) {
+	now := time.Now()
+	tenant := func(id, tier, status, provider string) *entities.Tenant {
+		return &entities.Tenant{
+			ID: id, Name: id, Status: entities.TenantStatusActive,
+			CreatedAt: now.AddDate(0, -3, 0), UpdatedAt: now,
+			Metadata: map[string]interface{}{
+				"subscription": &entities.SubscriptionMetadata{Tier: tier, Status: status, PaymentProvider: provider},
+			},
+		}
+	}
+	tenants := []*entities.Tenant{
+		tenant("t-1", "indie", "active", "stripe"),
+		tenant("t-2", "studio", "active", "lemonsqueezy"),
+		tenant("t-3", "scale", "active", "comp"),
+		tenant("t-4", "indie", "active", ""),
+		tenant("t-5", "scale", "canceled", "stripe"),
+	}
+
+	result := CalculateRevenueMetrics(tenants, 1)
+
+	if result.Currency != "USD" || result.Basis != "list_price" {
+		t.Errorf("expected currency=USD basis=list_price, got %q %q", result.Currency, result.Basis)
+	}
+	if result.MRR != 421.99 {
+		t.Errorf("expected MRR=421.99, got %v", result.MRR)
+	}
+	want := map[string]struct {
+		mrr  float64
+		subs int
+	}{
+		"stripe":       {mrr: 24.99, subs: 1},
+		"lemonsqueezy": {mrr: 79, subs: 1},
+		"comp":         {mrr: 299, subs: 1},
+		"unknown":      {mrr: 19, subs: 1},
+	}
+	if len(result.ByProvider) != len(want) {
+		t.Fatalf("expected %d providers, got %d (%v)", len(want), len(result.ByProvider), result.ByProvider)
+	}
+	for provider, w := range want {
+		got, ok := result.ByProvider[provider]
+		if !ok {
+			t.Errorf("missing provider %q", provider)
+			continue
+		}
+		if got.MRR != w.mrr || got.ARR != w.mrr*12 || got.Subscribers != w.subs {
+			t.Errorf("provider %q: got %+v, want mrr=%v subs=%d", provider, got, w.mrr, w.subs)
+		}
+	}
+}
+
+// Asserts that the same tier on Lemon Squeezy and on Stripe contributes different MRR, so one price map
+// cannot serve both providers.
+func TestCalculateRevenueMetrics_SameTierDiffersByProvider(t *testing.T) {
+	now := time.Now()
+	tenant := func(id, provider string) *entities.Tenant {
+		return &entities.Tenant{
+			ID: id, Name: id, Status: entities.TenantStatusActive,
+			CreatedAt: now.AddDate(0, -3, 0), UpdatedAt: now,
+			Metadata: map[string]interface{}{
+				"subscription": &entities.SubscriptionMetadata{Tier: "indie", Status: "active", PaymentProvider: provider},
+			},
+		}
+	}
+	result := CalculateRevenueMetrics([]*entities.Tenant{tenant("t-ls", "lemonsqueezy"), tenant("t-st", "stripe")}, 1)
+
+	if got := result.ByProvider["lemonsqueezy"].MRR; got != 19 {
+		t.Errorf("lemonsqueezy indie MRR = %v, want 19 (pre-Stripe list price)", got)
+	}
+	if got := result.ByProvider["stripe"].MRR; got != 24.99 {
+		t.Errorf("stripe indie MRR = %v, want 24.99 (Stripe catalog)", got)
+	}
+	if result.MRR != 43.99 {
+		t.Errorf("total MRR = %v, want 43.99", result.MRR)
+	}
+}
+
+func TestTenantPlanValuesByProvider(t *testing.T) {
+	ls := &entities.Tenant{Metadata: map[string]interface{}{"subscription": &entities.SubscriptionMetadata{Tier: "studio", Status: "active", PaymentProvider: "lemonsqueezy"}}}
+	st := &entities.Tenant{Metadata: map[string]interface{}{"subscription": &entities.SubscriptionMetadata{Tier: "studio", Status: "active", PaymentProvider: "stripe"}}}
+	if _, _, usd := TenantPlan(ls); usd != 79 {
+		t.Errorf("lemonsqueezy studio usd = %v, want 79", usd)
+	}
+	if _, _, usd := TenantPlan(st); usd != 104.99 {
+		t.Errorf("stripe studio usd = %v, want 104.99", usd)
+	}
+}
+
+func TestCalculateRevenueMetrics_AnnualPlanContributesTwelfth(t *testing.T) {
+	now := time.Now()
+	tenants := []*entities.Tenant{
+		{
+			ID: "t-1", Name: "Annual", Status: entities.TenantStatusActive,
+			CreatedAt: now.AddDate(0, -3, 0), UpdatedAt: now,
+			Metadata: map[string]interface{}{
+				"subscription": &entities.SubscriptionMetadata{Tier: "indie", Status: "active", BillingPeriod: "annual", PaymentProvider: "stripe"},
+			},
+		},
+	}
+
+	result := CalculateRevenueMetrics(tenants, 1)
+
+	if want := 239.99 / 12; math.Abs(result.MRR-want) > 1e-9 {
+		t.Errorf("expected MRR=%v (annual/12), got %v", want, result.MRR)
+	}
+	if math.Abs(result.ByProvider["stripe"].MRR-result.MRR) > 1e-9 {
+		t.Errorf("expected stripe MRR to equal total MRR, got %v vs %v", result.ByProvider["stripe"].MRR, result.MRR)
+	}
+}
+
+func TestAdminRevenueExecute_NoProviderGuard(t *testing.T) {
+	uc := NewAdminRevenueUseCase(persistence.NewMemoryTenantRepository(), persistence.NewMemoryAuditRepository())
+
+	result, err := uc.Execute(context.Background(), dto.AdminRevenueRequest{Range: "30d"}, "admin-1")
+	if err != nil {
+		t.Fatalf("expected no error with Stripe configured, got %v", err)
+	}
+	if result.Currency != "USD" {
+		t.Errorf("expected currency=USD, got %q", result.Currency)
+	}
+}
+
 func TestClassifyRetryStatus(t *testing.T) {
 	tests := []struct {
 		status   string
@@ -304,6 +429,7 @@ func TestClassifyRetryStatus(t *testing.T) {
 		{"past_due", "pending_retry"},
 		{"unpaid", "exhausted"},
 		{"expired", "manual_review"},
+		{"incomplete", "first_payment_failed"},
 		{"active", "unknown"},
 	}
 

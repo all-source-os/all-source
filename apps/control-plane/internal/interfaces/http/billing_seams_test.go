@@ -3,6 +3,7 @@ package http //nolint:revive // package name intentionally matches directory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -304,5 +305,198 @@ func TestSeam_Webhook_SignatureToTierPersisted(t *testing.T) {
 	got := tn.Metadata["subscription"].(*entities.SubscriptionMetadata) //nolint:forcetypeassert,errcheck // a wrong type must fail this test loudly
 	if got.Tier != "studio" || got.SubscriptionID != "sub-777" {
 		t.Errorf("persisted sub = %+v, want studio/sub-777", got)
+	}
+}
+
+type stubStripePortal struct {
+	url, customer, returnURL string
+	err                      error
+}
+
+func (s *stubStripePortal) CreateBillingPortalSession(_ context.Context, customerID, returnURL string) (string, error) {
+	s.customer, s.returnURL = customerID, returnURL
+	return s.url, s.err
+}
+
+type stubStripeCheckout struct{}
+
+func (stubStripeCheckout) Price(context.Context, string, string, string) (int64, error) {
+	return 2299, nil
+}
+func (stubStripeCheckout) Create(context.Context, clients.StripeCheckoutRequest) (*clients.StripeCheckoutSession, error) {
+	return &clients.StripeCheckoutSession{ID: "cs_1", URL: "https://checkout.stripe.com/c/test"}, nil
+}
+
+func seedStripeSub(t *testing.T, repo *persistence.MemoryTenantRepository, id, customerID string) {
+	t.Helper()
+	sub := &entities.SubscriptionMetadata{SubscriptionID: "sub_1", CustomerID: customerID, Status: "active", Tier: "indie", PaymentProvider: "stripe"}
+	if err := repo.Save(&entities.Tenant{ID: id, Name: id, Status: entities.TenantStatusActive, CreatedAt: time.Now(), UpdatedAt: time.Now(), Metadata: map[string]interface{}{"subscription": sub}}); err != nil {
+		t.Fatalf("seed tenant %s: %v", id, err)
+	}
+}
+
+func TestSeam_Portal_StripeSubscriberGetsCustomerPortal(t *testing.T) {
+	repo := persistence.NewMemoryTenantRepository()
+	seedStripeSub(t, repo, "tenant-S", "cus_1")
+	portal := &stubStripePortal{url: "https://billing.stripe.com/p/session/x"}
+	h := NewBillingHandler(nil, nil, usecases.NewGetPortalUseCase(repo, nil).WithStripePortal(portal, "https://example.com/dashboard/billing"), nil, nil, nil, nil)
+	router := gin.New()
+	router.GET("/portal", withAuthTenant("tenant-S"), h.GetPortal)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/portal", http.NoBody)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	var res struct {
+		PortalURL string `json:"portal_url"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s err=%v", w.Code, w.Body.String(), err)
+	}
+	if res.PortalURL != portal.url || portal.customer != "cus_1" || portal.returnURL != "https://example.com/dashboard/billing" {
+		t.Errorf("portal_url=%q customer=%q return=%q", res.PortalURL, portal.customer, portal.returnURL)
+	}
+}
+
+// Asserts that a tenant with no billing subscription gets 404 with a body that does not name the tenant.
+func TestSeam_Portal_NoSubscriptionIs404WithoutTenantID(t *testing.T) {
+	repo := persistence.NewMemoryTenantRepository()
+	if err := repo.Save(&entities.Tenant{ID: "tenant-N", Name: "tenant-N", Status: entities.TenantStatusActive, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	h := NewBillingHandler(nil, nil, usecases.NewGetPortalUseCase(repo, nil), nil, nil, nil, nil)
+	router := gin.New()
+	router.GET("/portal", withAuthTenant("tenant-N"), h.GetPortal)
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/portal", http.NoBody))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("code=%d body=%s, want 404", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "tenant-N") {
+		t.Fatalf("body names the tenant: %s", w.Body.String())
+	}
+}
+
+// Asserts that subscription-currency reports whether the tenant has a billing record the portal can open,
+// including a canceled one, and not only whether it is active.
+func TestSeam_SubscriptionCurrency_ReportsBillingRecord(t *testing.T) {
+	repo := persistence.NewMemoryTenantRepository()
+	if err := repo.Save(&entities.Tenant{ID: "tenant-C", Name: "tenant-C", Status: entities.TenantStatusActive, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		Metadata: map[string]interface{}{"subscription": &entities.SubscriptionMetadata{SubscriptionID: "sub_c", Status: "canceled", PaymentProvider: "lemonsqueezy"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Save(&entities.Tenant{ID: "tenant-B", Name: "tenant-B", Status: entities.TenantStatusActive, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for tenantID, want := range map[string]bool{"tenant-C": true, "tenant-B": false} {
+		h := NewBillingHandler(nil, usecases.NewChangePlanUseCase(repo, nil, nil), nil, nil, nil, nil, nil)
+		router := gin.New()
+		router.GET("/currency", withAuthTenant(tenantID), h.SubscriptionCurrency)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/currency", http.NoBody))
+		var res struct {
+			HasSubscription bool `json:"has_subscription"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: code=%d body=%s err=%v", tenantID, w.Code, w.Body.String(), err)
+		}
+		if res.HasSubscription != want {
+			t.Errorf("%s: has_subscription=%v, want %v", tenantID, res.HasSubscription, want)
+		}
+	}
+}
+
+func TestSeam_Portal_StripeFallsBackToOnelink(t *testing.T) {
+	cases := map[string]struct {
+		customerID string
+		portal     *stubStripePortal
+	}{
+		"no customer id": {customerID: "", portal: &stubStripePortal{url: "https://billing.stripe.com/p/session/x"}},
+		"portal error":   {customerID: "cus_1", portal: &stubStripePortal{err: errStripePortal}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := persistence.NewMemoryTenantRepository()
+			seedStripeSub(t, repo, "tenant-S", tc.customerID)
+			h := NewBillingHandler(nil, nil, usecases.NewGetPortalUseCase(repo, nil).WithStripePortal(tc.portal, "https://example.com/dashboard/billing"), nil, nil, nil, nil)
+			router := gin.New()
+			router.GET("/portal", withAuthTenant("tenant-S"), h.GetPortal)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/portal", http.NoBody)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			if !strings.Contains(w.Body.String(), `"portal_url":"https://link.com"`) {
+				t.Errorf("code=%d body=%s, want Onelink fallback", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+var errStripePortal = errors.New("stripe portal unavailable")
+
+func TestSeam_Checkout_StripeSubscriberDedupeReturnsCustomerPortal(t *testing.T) {
+	repo := persistence.NewMemoryTenantRepository()
+	seedStripeSub(t, repo, "tenant-S", "cus_1")
+	portal := &stubStripePortal{url: "https://billing.stripe.com/p/session/y"}
+	checkout := usecases.NewCreateCheckoutUseCase(repo, &stubLS{}, persistence.NewMemoryAuditRepository()).WithStripePortal(portal, "https://example.com/dashboard/billing")
+	h := NewBillingHandler(checkout, nil, nil, nil, nil, nil, nil)
+	router := gin.New()
+	router.POST("/checkout", withAuthTenant("tenant-S"), h.CreateCheckout)
+
+	w := postJSON(router, "/checkout", `{"tenant_id":"tenant-S","tier":"studio"}`)
+	var res struct {
+		CheckoutURL string `json:"checkout_url"`
+		IsPortal    bool   `json:"is_portal"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s err=%v", w.Code, w.Body.String(), err)
+	}
+	if !res.IsPortal || res.CheckoutURL != portal.url || portal.customer != "cus_1" {
+		t.Errorf("got %+v customer=%q", res, portal.customer)
+	}
+}
+
+func postStripeCheckoutWithAttempt(router *gin.Engine) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/checkout", strings.NewReader(`{"tenant_id":"tenant-S","tier":"studio"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "attempt-0000000000001")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
+}
+
+func TestSeam_Checkout_StripeActiveSubscriptionReturnsConflict(t *testing.T) {
+	repo := persistence.NewMemoryTenantRepository()
+	seedStripeSub(t, repo, "tenant-S", "cus_1")
+	stripeUC := usecases.NewStripeCheckoutUseCase(repo, stubStripeCheckout{}, clients.VariantMap{"studio:monthly": "price_s"}, "https://example.com/success", "https://example.com/cancel")
+	h := newBillingHandler(t, repo, &stubLS{}).WithStripeCheckout(stripeUC)
+	router := gin.New()
+	router.POST("/checkout", withAuthTenant("tenant-S"), h.CreateCheckout)
+
+	w := postStripeCheckoutWithAttempt(router)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "/api/v1/billing/change-plan") {
+		t.Fatalf("code=%d body=%s, want 409 with change-plan hint", w.Code, w.Body.String())
+	}
+}
+
+func TestSeam_Checkout_StripeActiveSubscriptionReturnsPortal(t *testing.T) {
+	repo := persistence.NewMemoryTenantRepository()
+	seedStripeSub(t, repo, "tenant-S", "cus_1")
+	portal := &stubStripePortal{url: "https://billing.stripe.com/p/session/z"}
+	stripeUC := usecases.NewStripeCheckoutUseCase(repo, stubStripeCheckout{}, clients.VariantMap{"studio:monthly": "price_s"}, "https://example.com/success", "https://example.com/cancel").WithStripePortal(portal, "https://example.com/dashboard/billing")
+	h := newBillingHandler(t, repo, &stubLS{}).WithStripeCheckout(stripeUC)
+	router := gin.New()
+	router.POST("/checkout", withAuthTenant("tenant-S"), h.CreateCheckout)
+
+	w := postStripeCheckoutWithAttempt(router)
+	var res struct {
+		CheckoutURL string `json:"checkout_url"`
+		IsPortal    bool   `json:"is_portal"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s err=%v, want 200 portal", w.Code, w.Body.String(), err)
+	}
+	if !res.IsPortal || res.CheckoutURL != portal.url || portal.customer != "cus_1" {
+		t.Errorf("got %+v customer=%q", res, portal.customer)
 	}
 }

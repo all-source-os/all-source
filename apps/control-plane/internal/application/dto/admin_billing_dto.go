@@ -2,6 +2,7 @@ package dto
 
 // AdminInvoiceListRequest contains parameters for listing invoices.
 type AdminInvoiceListRequest struct {
+	Currency string `json:"currency"`
 	TenantID string `json:"tenant_id"`
 	Status   string `json:"status"`
 	Page     int    `json:"page"`
@@ -34,15 +35,26 @@ type AdminRevenueRequest struct {
 	Range string `json:"range"` // 30d, 90d, 1y
 }
 
-// AdminRevenueResponse contains revenue metrics.
+// AdminRevenueResponse contains revenue metrics. MRR and ARR are list-price
+// estimates in Currency, valued from the tier price table across every provider.
 type AdminRevenueResponse struct {
-	MRR        float64              `json:"mrr"`
-	ARR        float64              `json:"arr"`
-	GrowthRate float64              `json:"growth_rate"`
-	ChurnRate  float64              `json:"churn_rate"`
-	Period     string               `json:"period"`
-	Breakdown  []RevenueBreakdown   `json:"breakdown,omitempty"`
-	TierStats  map[string]TierStats `json:"tier_stats,omitempty"`
+	MRR        float64                    `json:"mrr"`
+	ARR        float64                    `json:"arr"`
+	GrowthRate float64                    `json:"growth_rate"`
+	ChurnRate  float64                    `json:"churn_rate"`
+	Period     string                     `json:"period"`
+	Currency   string                     `json:"currency"`
+	Basis      string                     `json:"basis"`
+	ByProvider map[string]ProviderRevenue `json:"by_provider,omitempty"`
+	Breakdown  []RevenueBreakdown         `json:"breakdown,omitempty"`
+	TierStats  map[string]TierStats       `json:"tier_stats,omitempty"`
+}
+
+// ProviderRevenue is the list-price MRR and ARR for one payment provider.
+type ProviderRevenue struct {
+	MRR         float64 `json:"mrr"`
+	ARR         float64 `json:"arr"`
+	Subscribers int     `json:"subscribers"`
 }
 
 // RevenueBreakdown represents revenue for a single period (month).

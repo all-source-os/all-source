@@ -34,9 +34,10 @@ func (uc *AdminDunningUseCase) Execute(adminUserID string) (*dto.AdminDunningRes
 	for _, t := range tenants {
 		sub := extractSubscriptionEntity(t.Metadata)
 
-		// Include tenants with problematic subscription statuses
+		// Include tenants with problematic subscription statuses. Stripe "paused"
+		// is a voluntary pause, not a failed payment, so it is not listed.
 		switch sub.Status {
-		case statusPastDue, "unpaid", "expired":
+		case statusPastDue, "unpaid", "expired", "incomplete":
 			// Determine retry status based on subscription state
 			retryStatus := classifyRetryStatus(sub)
 
@@ -68,8 +69,12 @@ func (uc *AdminDunningUseCase) Execute(adminUserID string) (*dto.AdminDunningRes
 func classifyRetryStatus(sub entities.SubscriptionMetadata) string {
 	switch sub.Status {
 	case statusPastDue:
-		// LemonSqueezy automatically retries failed payments
+		// The provider retries failed payments (Stripe Smart Retries or LemonSqueezy);
+		// the retry schedule is not on the subscription object.
 		return "pending_retry"
+	case "incomplete":
+		// The first invoice failed, so the subscription never became active.
+		return "first_payment_failed"
 	case "unpaid":
 		// Payment retries exhausted
 		return "exhausted"

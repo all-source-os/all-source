@@ -171,7 +171,7 @@ func (uc *RecoveryUseCase) ResolveDunning(ctx context.Context, tenantID string, 
 
 	sub := extractSubscriptionForHealth(t.Metadata)
 	switch normalizeDunningStatus(sub.Status) {
-	case "past_due", "unpaid", "expired":
+	case statusPastDue, unpaidStatus, "expired", "incomplete":
 		// in dunning — proceed
 	default:
 		return nil, errors.Join(domain.ErrInvalidInput, errors.New("tenant is not in a dunning state"))

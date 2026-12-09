@@ -207,3 +207,83 @@ func TestVerifyBillingConfig_EmptyVariantID(t *testing.T) {
 		t.Fatalf("expected variant_empty_id error for scale:annual, got %+v", r)
 	}
 }
+
+func fullStripePriceMap() string {
+	return `{"indie:monthly":"price_1","indie:annual":"price_2","studio:monthly":"price_3",` +
+		`"studio:annual":"price_4","scale:monthly":"price_5","scale:annual":"price_6"}`
+}
+
+func stripeOnlyVerifier(secretKey, webhookSecret, priceMap string) *VerifyBillingConfigUseCase {
+	uc := NewVerifyBillingConfigUseCase(nil, "")
+	uc.WithStripe(secretKey, webhookSecret, priceMap)
+	return uc
+}
+
+func TestVerifyBillingConfig_StripeComplete(t *testing.T) {
+	r := stripeOnlyVerifier("sk_test_1", "whsec_1", fullStripePriceMap()).Execute()
+	if r.Skipped {
+		t.Fatalf("stripe-configured report must not be skipped")
+	}
+	if !r.OK || len(r.Issues) != 0 {
+		t.Fatalf("expected clean Stripe report, got %+v", r)
+	}
+	if got := r.Facts["stripe_prices"]; got != "6/6" {
+		t.Fatalf("expected stripe_prices 6/6, got %q", got)
+	}
+}
+
+func TestVerifyBillingConfig_StripeSecretKeyMissing(t *testing.T) {
+	r := stripeOnlyVerifier("", "whsec_1", fullStripePriceMap()).Execute()
+	if r.OK || !hasCode(r, "stripe_secret_key_missing") {
+		t.Fatalf("expected stripe_secret_key_missing, got %+v", r)
+	}
+}
+
+func TestVerifyBillingConfig_StripeWebhookSecretMissing(t *testing.T) {
+	r := stripeOnlyVerifier("sk_test_1", "", fullStripePriceMap()).Execute()
+	if r.OK || !hasCode(r, "stripe_webhook_secret_missing") {
+		t.Fatalf("expected stripe_webhook_secret_missing, got %+v", r)
+	}
+}
+
+func TestVerifyBillingConfig_StripePriceMapMissing(t *testing.T) {
+	r := stripeOnlyVerifier("sk_test_1", "whsec_1", "").Execute()
+	if r.OK || !hasCode(r, "stripe_price_map_missing") {
+		t.Fatalf("expected stripe_price_map_missing, got %+v", r)
+	}
+}
+
+func TestVerifyBillingConfig_StripePriceMapInvalidJSON(t *testing.T) {
+	r := stripeOnlyVerifier("sk_test_1", "whsec_1", `{"indie:monthly":`).Execute()
+	if r.OK || !hasCode(r, "stripe_price_map_invalid") {
+		t.Fatalf("expected stripe_price_map_invalid, got %+v", r)
+	}
+}
+
+func TestVerifyBillingConfig_StripePriceEntryMissing(t *testing.T) {
+	priceMap := `{"indie:monthly":"price_1","indie:annual":"price_2","studio:monthly":"price_3",` +
+		`"studio:annual":"price_4","scale:monthly":"price_5"}`
+	r := stripeOnlyVerifier("sk_test_1", "whsec_1", priceMap).Execute()
+	if r.OK || !hasCode(r, "stripe_price_missing") {
+		t.Fatalf("expected stripe_price_missing for scale:annual, got %+v", r)
+	}
+	if got := r.Facts["stripe_prices"]; got != "5/6" {
+		t.Fatalf("expected stripe_prices 5/6, got %q", got)
+	}
+}
+
+func TestVerifyBillingConfig_StripePriceIDMalformed(t *testing.T) {
+	priceMap := `{"indie:monthly":"in_123","indie:annual":"price_2","studio:monthly":"price_3",` +
+		`"studio:annual":"price_4","scale:monthly":"price_5","scale:annual":"price_6"}`
+	r := stripeOnlyVerifier("sk_test_1", "whsec_1", priceMap).Execute()
+	if r.OK || !hasCode(r, "stripe_price_malformed") {
+		t.Fatalf("expected stripe_price_malformed for indie:monthly, got %+v", r)
+	}
+}
+
+func TestVerifyBillingConfig_StripeUnsetStaysSkipped(t *testing.T) {
+	r := stripeOnlyVerifier("", "", "").Execute()
+	if !r.Skipped || !r.OK {
+		t.Fatalf("no LS and no Stripe config should skip+ok, got %+v", r)
+	}
+}

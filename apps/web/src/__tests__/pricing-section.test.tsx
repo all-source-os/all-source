@@ -90,7 +90,7 @@ describe("pricing section", () => {
     );
     expect(screen.getByText("£18.99")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Prices last confirmed with Lemon Squeezy 2026-09-01. Checkout shows the current total before payment."
+      "Prices last confirmed 2026-09-01. Checkout shows the current total before payment."
     );
     expect(screen.queryByText("Save 20%")).not.toBeInTheDocument();
   });

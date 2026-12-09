@@ -9,7 +9,6 @@ import (
 	"github.com/allsource/control-plane/internal/application/dto"
 	"github.com/allsource/control-plane/internal/domain/entities"
 	"github.com/allsource/control-plane/internal/domain/repositories"
-	"github.com/allsource/control-plane/internal/infrastructure/clients"
 )
 
 // Subscription status and tier constants used across billing logic.
@@ -18,22 +17,82 @@ const (
 	tierFree      = "free"
 )
 
-// TierPriceMap maps subscription tiers to their monthly price in cents. Keyed
-// by canonical 011 tiers (the values stored after ingest canonicalization) plus
-// retired aliases for historical rows that predate the cutover — otherwise a
-// tenant on a canonical tier (indie/studio/scale) was valued at $0.
+// Revenue is valued from TierPriceMap in USD for every provider; subscriptions
+// are not converted from their billing currency, so the response says so.
+const (
+	revenueCurrency    = "USD"
+	revenueBasisList   = "list_price"
+	unknownProviderKey = "unknown"
+)
+
+// TierPriceMap maps Stripe subscription tiers to their monthly USD list price in
+// cents (approved Stripe catalog, docs/runbooks/STRIPE_BILLING_MIGRATION.md).
+// Keyed by canonical tiers plus retired aliases for historical rows.
 var TierPriceMap = map[string]int{
 	tierFree:     0,
 	"self-host":  0,
-	"indie":      1900,  // $19/mo (011)
-	"studio":     7900,  // $79/mo (011)
-	"scale":      29900, // $299/mo (011)
+	"indie":      2499,  // $24.99/mo
+	"studio":     10499, // $104.99/mo
+	"scale":      39999, // $399.99/mo
 	"enterprise": 0,     // negotiated; not derivable from a flat price
 	// Retired 010 tiers — kept for historical revenue rows.
 	"starter": 1900,
 	"pro":     2900, // $29/mo
 	"growth":  7900,
 	"team":    9900, // $99/mo
+}
+
+// TierAnnualPriceMap maps Stripe canonical tiers to their USD list price per year
+// in cents. An annual subscription contributes one twelfth of this to MRR.
+var TierAnnualPriceMap = map[string]int{
+	"indie":  23999,  // $239.99/yr
+	"studio": 100799, // $1,007.99/yr
+	"scale":  383999, // $3,839.99/yr
+}
+
+// lemonSqueezyTierPriceMap holds the pre-Stripe list prices that Lemon Squeezy
+// subscribers are still billed at. Every provider other than Stripe is valued here.
+var lemonSqueezyTierPriceMap = map[string]int{
+	tierFree:     0,
+	"self-host":  0,
+	"indie":      1900,  // $19/mo
+	"studio":     7900,  // $79/mo
+	"scale":      29900, // $299/mo
+	"enterprise": 0,
+	"starter":    1900,
+	"pro":        2900,
+	"growth":     7900,
+	"team":       9900,
+}
+
+const stripeRevenueProvider = "stripe"
+
+// monthlyEquivalentCents is the MRR contribution of one subscription in cents.
+// Stripe subscribers use the Stripe catalog; Lemon Squeezy subscribers keep the
+// list price they were sold at. Lemon Squeezy has no annual price here, so an
+// annual subscription on it counts at the monthly price, as before the split.
+func monthlyEquivalentCents(tier, billingPeriod, provider string) float64 {
+	if provider != stripeRevenueProvider {
+		return float64(lemonSqueezyTierPriceMap[tier])
+	}
+	if isAnnualPeriod(billingPeriod) {
+		if annual, ok := TierAnnualPriceMap[tier]; ok {
+			return float64(annual) / 12
+		}
+	}
+	return float64(TierPriceMap[tier])
+}
+
+// monthlyPriceCents is the monthly list price in cents of tier on provider.
+func monthlyPriceCents(tier, provider string) int {
+	if provider == stripeRevenueProvider {
+		return TierPriceMap[tier]
+	}
+	return lemonSqueezyTierPriceMap[tier]
+}
+
+func isAnnualPeriod(period string) bool {
+	return period == "annual" || period == "yearly" || period == "year"
 }
 
 // TenantPlan returns a tenant's subscription tier, status and list price in
@@ -44,31 +103,38 @@ func TenantPlan(t *entities.Tenant) (tier, status string, monthlyUSD float64) {
 	if tier == "" {
 		tier = tierFree
 	}
-	return tier, sub.Status, float64(TierPriceMap[tier]) / 100.0
+	return tier, sub.Status, float64(monthlyPriceCents(tier, sub.PaymentProvider)) / 100.0
 }
 
 // AdminRevenueUseCase computes revenue metrics from subscription data.
 type AdminRevenueUseCase struct {
-	tenantRepo repositories.TenantRepository
-	auditRepo  repositories.AuditRepository
-	lsClient   clients.LemonSqueezyClient
+	tenantRepo    repositories.TenantRepository
+	auditRepo     repositories.AuditRepository
+	multiCurrency bool
+}
+
+// WithMultiCurrency disables USD-only estimates when multiple currencies may exist.
+func (uc *AdminRevenueUseCase) WithMultiCurrency(enabled bool) *AdminRevenueUseCase {
+	uc.multiCurrency = enabled
+	return uc
 }
 
 // NewAdminRevenueUseCase creates a new AdminRevenueUseCase.
 func NewAdminRevenueUseCase(
 	tenantRepo repositories.TenantRepository,
 	auditRepo repositories.AuditRepository,
-	lsClient clients.LemonSqueezyClient,
 ) *AdminRevenueUseCase {
 	return &AdminRevenueUseCase{
 		tenantRepo: tenantRepo,
 		auditRepo:  auditRepo,
-		lsClient:   lsClient,
 	}
 }
 
 // Execute computes revenue metrics for the given time range.
 func (uc *AdminRevenueUseCase) Execute(ctx context.Context, req dto.AdminRevenueRequest, adminUserID string) (*dto.AdminRevenueResponse, error) {
+	if uc.multiCurrency {
+		return nil, fmt.Errorf("multi-currency revenue reporting is unavailable")
+	}
 	months := rangeToMonths(req.Range)
 
 	tenants, err := uc.tenantRepo.FindAll()
@@ -102,8 +168,10 @@ func CalculateRevenueMetrics(tenants []*entities.Tenant, months int) *dto.AdminR
 
 	// Current active subscriptions for MRR
 	var activeCount int
-	var mrrCents int
+	var mrrCents float64
 	tierStats := make(map[string]dto.TierStats)
+	byProviderCents := make(map[string]float64)
+	byProviderSubs := make(map[string]int)
 	var canceledInPeriod int
 	var totalAtPeriodStart int
 
@@ -114,7 +182,7 @@ func CalculateRevenueMetrics(tenants []*entities.Tenant, months int) *dto.AdminR
 			tier = tierFree
 		}
 
-		price := TierPriceMap[tier]
+		price := monthlyEquivalentCents(tier, sub.BillingPeriod, sub.PaymentProvider)
 
 		// Track tier stats for currently active/past_due subs
 		switch sub.Status {
@@ -123,8 +191,15 @@ func CalculateRevenueMetrics(tenants []*entities.Tenant, months int) *dto.AdminR
 			mrrCents += price
 			stats := tierStats[tier]
 			stats.Count++
-			stats.Revenue += float64(price) / 100.0
+			stats.Revenue += price / 100.0
 			tierStats[tier] = stats
+
+			provider := sub.PaymentProvider
+			if provider == "" {
+				provider = unknownProviderKey
+			}
+			byProviderCents[provider] += price
+			byProviderSubs[provider]++
 		}
 
 		// Count churn: subscriptions that ended/canceled within the period
@@ -143,8 +218,18 @@ func CalculateRevenueMetrics(tenants []*entities.Tenant, months int) *dto.AdminR
 		}
 	}
 
-	mrr := float64(mrrCents) / 100.0
+	mrr := mrrCents / 100.0
 	arr := mrr * 12.0
+
+	byProvider := make(map[string]dto.ProviderRevenue, len(byProviderCents))
+	for provider, cents := range byProviderCents {
+		providerMRR := cents / 100.0
+		byProvider[provider] = dto.ProviderRevenue{
+			MRR:         providerMRR,
+			ARR:         providerMRR * 12.0,
+			Subscribers: byProviderSubs[provider],
+		}
+	}
 
 	// Growth rate: (current - start) / start * 100
 	var growthRate float64
@@ -166,6 +251,9 @@ func CalculateRevenueMetrics(tenants []*entities.Tenant, months int) *dto.AdminR
 		ARR:        arr,
 		GrowthRate: growthRate,
 		ChurnRate:  churnRate,
+		Currency:   revenueCurrency,
+		Basis:      revenueBasisList,
+		ByProvider: byProvider,
 		Breakdown:  breakdown,
 		TierStats:  tierStats,
 	}
@@ -198,8 +286,8 @@ func buildMonthlyBreakdown(tenants []*entities.Tenant, months int) []dto.Revenue
 			notEndedYet := sub.SubscriptionEndsAt == nil || sub.SubscriptionEndsAt.After(monthStart)
 
 			if createdBefore && notEndedYet {
-				price := TierPriceMap[tier]
-				revenue += float64(price) / 100.0
+				price := monthlyEquivalentCents(tier, sub.BillingPeriod, sub.PaymentProvider)
+				revenue += price / 100.0
 				subscribers++
 			}
 

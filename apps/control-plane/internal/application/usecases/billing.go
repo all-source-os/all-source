@@ -2,9 +2,12 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/allsource/control-plane/internal/domain/entities"
 	"github.com/allsource/control-plane/internal/domain/repositories"
@@ -14,6 +17,12 @@ import (
 // Payment provider constants.
 const (
 	providerLemonSqueezy = "lemonsqueezy"
+	providerStripe       = "stripe"
+	yearlyPeriodAlias    = "yearly"
+	intervalMonth        = "month"
+	intervalYear         = "year"
+	stripeStatusActive   = "active"
+	statusPastDue        = "past_due"
 
 	// monthlyBillingPeriod and annualBillingPeriod are the two canonical billing
 	// period values — the suffix of a LEMON_SQUEEZY_VARIANT_MAP key
@@ -24,6 +33,27 @@ const (
 	// defaultBillingPeriod is used when a checkout request omits the period.
 	defaultBillingPeriod = monthlyBillingPeriod
 )
+
+// stripeOnelinkURL is where Managed Payments customers manage their orders when no
+// Stripe Customer Portal session is available (https://docs.stripe.com/payments/managed-payments/how-it-works).
+const stripeOnelinkURL = "https://link.com"
+
+// StripePortalCreator opens a Stripe Billing Portal session for a customer.
+type StripePortalCreator interface {
+	CreateBillingPortalSession(ctx context.Context, customerID, returnURL string) (string, error)
+}
+
+func stripeManageURL(ctx context.Context, portal StripePortalCreator, returnURL, customerID string) string {
+	if portal == nil || customerID == "" {
+		return stripeOnelinkURL
+	}
+	portalURL, err := portal.CreateBillingPortalSession(ctx, customerID, returnURL)
+	if err != nil {
+		log.Printf("Stripe billing portal unavailable, falling back to Onelink: %v", err)
+		return stripeOnelinkURL
+	}
+	return portalURL
+}
 
 // --- Billing DTOs (handler-facing) ---
 
@@ -36,6 +66,7 @@ type CheckoutRequest struct {
 	Email         string `json:"email,omitempty"`
 	Name          string `json:"name,omitempty"`
 	RedirectURL   string `json:"redirect_url,omitempty"`
+	Currency      string `json:"currency,omitempty"`
 }
 
 // CheckoutResult is the output of creating a billing checkout.
@@ -91,9 +122,25 @@ type ProjectedCharges struct {
 
 // CreateCheckoutUseCase creates a checkout for a tenant via LemonSqueezy.
 type CreateCheckoutUseCase struct {
-	tenantRepo repositories.TenantRepository
-	lsClient   clients.LemonSqueezyClient
-	auditRepo  repositories.AuditRepository
+	tenantRepo   repositories.TenantRepository
+	lsClient     clients.LemonSqueezyClient
+	auditRepo    repositories.AuditRepository
+	regional     clients.RegionalStores
+	stripePortal StripePortalCreator
+	stripeReturn string
+}
+
+// WithStripePortal routes Stripe subscribers to the Billing Portal instead of the Onelink fallback.
+func (uc *CreateCheckoutUseCase) WithStripePortal(portal StripePortalCreator, returnURL string) *CreateCheckoutUseCase {
+	uc.stripePortal = portal
+	uc.stripeReturn = returnURL
+	return uc
+}
+
+// WithRegionalStores selects the store matching the requested currency.
+func (uc *CreateCheckoutUseCase) WithRegionalStores(stores clients.RegionalStores) *CreateCheckoutUseCase {
+	uc.regional = stores
+	return uc
 }
 
 // NewCreateCheckoutUseCase creates a new CreateCheckoutUseCase.
@@ -114,9 +161,96 @@ func NewCreateCheckoutUseCase(
 // (prorated, works across products) and optimistically applies the new tier;
 // the subscription_updated webhook later confirms.
 type ChangePlanUseCase struct {
-	tenantRepo  repositories.TenantRepository
-	lsClient    clients.LemonSqueezyClient
-	updateSubUC *UpdateSubscriptionMetadataUseCase
+	tenantRepo   repositories.TenantRepository
+	lsClient     clients.LemonSqueezyClient
+	updateSubUC  *UpdateSubscriptionMetadataUseCase
+	regional     clients.RegionalStores
+	stripe       StripeSubscriptionReader
+	stripePrices clients.VariantMap
+}
+
+// StripePlanManager verifies currency before changing a subscription.
+type StripePlanManager interface {
+	StripeSubscriptionReader
+	Price(context.Context, string, string, string) (int64, error)
+	ChangeSubscriptionPrice(context.Context, string, string, string) error
+}
+
+// WithStripe retains provider-specific handling for migrated subscriptions.
+func (uc *ChangePlanUseCase) WithStripe(reader StripeSubscriptionReader, prices clients.VariantMap) *ChangePlanUseCase {
+	uc.stripe = reader
+	uc.stripePrices = prices
+	return uc
+}
+
+// WithRegionalStores resolves existing subscriptions to their original store.
+func (uc *ChangePlanUseCase) WithRegionalStores(stores clients.RegionalStores) *ChangePlanUseCase {
+	uc.regional = stores
+	return uc
+}
+
+// SubscriptionProvider returns an empty provider for tenants without an active subscription.
+func (uc *ChangePlanUseCase) SubscriptionProvider(tenantID string) (string, error) {
+	tenant, err := uc.tenantRepo.FindByID(tenantID)
+	if err != nil {
+		return "", err
+	}
+	sub := extractSubscription(tenant.Metadata)
+	if !entities.SubscriptionIsActive(sub.Status) || sub.SubscriptionID == "" {
+		return "", nil
+	}
+	if sub.PaymentProvider == "" {
+		return providerLemonSqueezy, nil
+	}
+	return sub.PaymentProvider, nil
+}
+
+// HasSubscription reports whether the tenant has a provider subscription or customer, the same condition
+// under which GetPortal can open a billing portal. A canceled subscription still counts.
+func (uc *ChangePlanUseCase) HasSubscription(tenantID string) (bool, error) {
+	tenant, err := uc.tenantRepo.FindByID(tenantID)
+	if err != nil {
+		return false, err
+	}
+	sub := extractSubscription(tenant.Metadata)
+	return sub.SubscriptionID != "" || sub.CustomerID != "", nil
+}
+
+// SubscriptionCurrency follows the existing subscription rather than the visitor's location.
+func (uc *ChangePlanUseCase) SubscriptionCurrency(ctx context.Context, tenantID string) (string, error) {
+	tenant, err := uc.tenantRepo.FindByID(tenantID)
+	if err != nil {
+		return "", err
+	}
+	sub := extractSubscription(tenant.Metadata)
+	if !entities.SubscriptionIsActive(sub.Status) || sub.SubscriptionID == "" {
+		return "", nil
+	}
+	if sub.PaymentProvider == providerStripe {
+		if uc.stripe == nil {
+			return "", fmt.Errorf("stripe subscription unavailable")
+		}
+		current, err := uc.stripe.Subscription(ctx, sub.SubscriptionID)
+		if err != nil || current == nil {
+			return "", fmt.Errorf("stripe subscription unavailable")
+		}
+		currency := strings.ToUpper(current.Currency)
+		if currency != currencyGBP && currency != currencyEUR && currency != currencyUSD {
+			return "", fmt.Errorf("stripe currency unavailable")
+		}
+		return currency, nil
+	}
+	if uc.regional == nil {
+		return uc.lsClient.GetStoreCurrency(ctx)
+	}
+	current, err := uc.lsClient.GetSubscription(ctx, sub.SubscriptionID)
+	if err != nil {
+		return "", err
+	}
+	if current == nil {
+		return "", fmt.Errorf("subscription unavailable")
+	}
+	return uc.regional.CurrencyForSubscription(current)
 }
 
 // NewChangePlanUseCase constructs the change-plan use case.
@@ -143,9 +277,6 @@ type ChangePlanResult struct {
 
 // Execute swaps the tenant's active subscription to the requested tier+period.
 func (uc *ChangePlanUseCase) Execute(ctx context.Context, req ChangePlanRequest) (*ChangePlanResult, error) {
-	if uc.lsClient == nil {
-		return nil, fmt.Errorf("lemonsqueezy payment provider is not configured")
-	}
 	tenant, err := uc.tenantRepo.FindByID(req.TenantID)
 	if err != nil {
 		return nil, err
@@ -154,9 +285,33 @@ func (uc *ChangePlanUseCase) Execute(ctx context.Context, req ChangePlanRequest)
 	if !entities.SubscriptionIsActive(sub.Status) || sub.SubscriptionID == "" {
 		return nil, fmt.Errorf("no active subscription to change — start one via checkout")
 	}
+	if sub.PaymentProvider == providerStripe {
+		return uc.changeStripePlan(ctx, req, sub)
+	}
+	if uc.lsClient == nil {
+		return nil, fmt.Errorf("lemonsqueezy payment provider is not configured")
+	}
 
 	canonical := entities.MapRetiredTier(req.Tier)
-	variantStr, err := uc.lsClient.LookupVariantID(canonical, req.BillingPeriod)
+	store := uc.lsClient
+	if len(uc.regional) > 1 {
+		current, fetchErr := uc.lsClient.GetSubscription(ctx, sub.SubscriptionID)
+		if fetchErr != nil {
+			return nil, fmt.Errorf("read subscription for plan change: %w", fetchErr)
+		}
+		if current == nil {
+			return nil, fmt.Errorf("subscription unavailable for plan change")
+		}
+		var currency string
+		currency, err = uc.regional.CurrencyForSubscription(current)
+		if err == nil {
+			store, err = uc.regional.ForCurrency(currency)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	variantStr, err := store.LookupVariantID(canonical, req.BillingPeriod)
 	if err != nil {
 		return nil, fmt.Errorf("resolve variant for tier %q period %q: %w", req.Tier, req.BillingPeriod, err)
 	}
@@ -175,13 +330,13 @@ func (uc *ChangePlanUseCase) Execute(ctx context.Context, req ChangePlanRequest)
 	switch period {
 	case "", monthlyBillingPeriod:
 		period = monthlyBillingPeriod
-	case "yearly", annualBillingPeriod:
+	case yearlyPeriodAlias, annualBillingPeriod:
 		period = annualBillingPeriod
 	}
 	// Atomic per-tenant upsert + bubble-up (race-safe; see UpsertSubscription).
 	effective, _, err := uc.updateSubUC.UpsertSubscription(req.TenantID, sub.SubscriptionID, entities.SubscriptionRef{
 		Tier:            canonical,
-		Status:          "active",
+		Status:          stripeStatusActive,
 		CustomerID:      strconv.Itoa(lsSub.CustomerID),
 		BillingPeriod:   period,
 		PaymentProvider: providerLemonSqueezy,
@@ -193,7 +348,57 @@ func (uc *ChangePlanUseCase) Execute(ctx context.Context, req ChangePlanRequest)
 	return &ChangePlanResult{Tier: effective, SubscriptionID: sub.SubscriptionID}, nil
 }
 
-// Execute creates a checkout URL for the given tenant and tier.
+func (uc *ChangePlanUseCase) changeStripePlan(ctx context.Context, req ChangePlanRequest, sub entities.SubscriptionMetadata) (*ChangePlanResult, error) {
+	manager, ok := uc.stripe.(StripePlanManager)
+	if !ok {
+		return nil, fmt.Errorf("stripe plan changes unavailable")
+	}
+	current, err := manager.Subscription(ctx, sub.SubscriptionID)
+	if err != nil || current == nil || current.Metadata["tenant_id"] != req.TenantID {
+		return nil, fmt.Errorf("stripe subscription unavailable")
+	}
+	licensedItemID, err := stripeLicensedItemID(current, uc.stripePrices)
+	if err != nil {
+		return nil, fmt.Errorf("stripe subscription unavailable")
+	}
+	period := req.BillingPeriod
+	if period == "" {
+		period = monthlyBillingPeriod
+	}
+	if period == yearlyPeriodAlias {
+		period = annualBillingPeriod
+	}
+	interval := intervalMonth
+	if period == annualBillingPeriod {
+		interval = intervalYear
+	} else if period != monthlyBillingPeriod {
+		return nil, fmt.Errorf("unsupported billing period")
+	}
+	tier := entities.MapRetiredTier(req.Tier)
+	price := uc.stripePrices[tier+":"+period]
+	if price == "" {
+		return nil, fmt.Errorf("stripe price unavailable")
+	}
+	if _, err := manager.Price(ctx, price, current.Currency, interval); err != nil {
+		return nil, fmt.Errorf("verify Stripe plan price: %w", err)
+	}
+	if err := manager.ChangeSubscriptionPrice(ctx, sub.SubscriptionID, licensedItemID, price); err != nil {
+		return nil, fmt.Errorf("change Stripe plan: %w", err)
+	}
+	effective, _, err := uc.updateSubUC.UpsertSubscription(req.TenantID, sub.SubscriptionID, entities.SubscriptionRef{
+		Tier:            tier,
+		Status:          current.Status,
+		CustomerID:      current.Customer,
+		BillingPeriod:   period,
+		PaymentProvider: "stripe",
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &ChangePlanResult{Tier: effective, SubscriptionID: sub.SubscriptionID}, nil
+}
+
+// Execute prevents a second checkout while an active subscription exists.
 func (uc *CreateCheckoutUseCase) Execute(ctx context.Context, req CheckoutRequest) (*CheckoutResult, error) {
 	// Verify tenant exists
 	tenant, err := uc.tenantRepo.FindByID(req.TenantID)
@@ -206,6 +411,9 @@ func (uc *CreateCheckoutUseCase) Execute(ctx context.Context, req CheckoutReques
 	// not create a second checkout. Return the portal URL instead.
 	if uc.lsClient != nil {
 		if sub := extractSubscription(tenant.Metadata); entities.SubscriptionIsActive(sub.Status) && sub.SubscriptionID != "" {
+			if sub.PaymentProvider == providerStripe {
+				return &CheckoutResult{TenantID: req.TenantID, Tier: sub.Tier, Provider: providerStripe, CheckoutURL: stripeManageURL(ctx, uc.stripePortal, uc.stripeReturn, sub.CustomerID), IsPortal: true}, nil
+			}
 			if portalURL, perr := uc.lsClient.GetCustomerPortalURL(ctx, sub.SubscriptionID); perr == nil && portalURL != "" {
 				return &CheckoutResult{
 					TenantID:    req.TenantID,
@@ -215,6 +423,7 @@ func (uc *CreateCheckoutUseCase) Execute(ctx context.Context, req CheckoutReques
 					IsPortal:    true,
 				}, nil
 			}
+			return nil, fmt.Errorf("existing subscription portal unavailable")
 		}
 	}
 
@@ -238,7 +447,21 @@ func (uc *CreateCheckoutUseCase) executeLemonSqueezy(ctx context.Context, req Ch
 	// to a live 011 variant during cutover, and resolve the right variant for
 	// the requested billing period (monthly vs annual).
 	canonicalTier := entities.MapRetiredTier(req.Tier)
-	variantID, err := uc.lsClient.LookupVariantID(canonicalTier, req.BillingPeriod)
+	store := uc.lsClient
+	if req.Currency != "" && uc.regional != nil {
+		var err error
+		store, err = uc.regional.ForCurrency(req.Currency)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if req.Currency != "" {
+		currency, err := store.GetStoreCurrency(ctx)
+		if err != nil || currency != req.Currency {
+			return nil, fmt.Errorf("selected billing currency unavailable")
+		}
+	}
+	variantID, err := store.LookupVariantID(canonicalTier, req.BillingPeriod)
 	if err != nil {
 		return nil, fmt.Errorf("resolve variant for tier %q period %q: %w", req.Tier, req.BillingPeriod, err)
 	}
@@ -260,7 +483,7 @@ func (uc *CreateCheckoutUseCase) executeLemonSqueezy(ctx context.Context, req Ch
 		RedirectURL: req.RedirectURL,
 	}
 
-	checkout, err := uc.lsClient.CreateCheckout(ctx, checkoutReq)
+	checkout, err := store.CreateCheckout(ctx, checkoutReq)
 	if err != nil {
 		return nil, fmt.Errorf("create checkout: %w", err)
 	}
@@ -283,10 +506,22 @@ func (uc *CreateCheckoutUseCase) logCheckoutAudit(tenantID, provider string) {
 	_ = uc.auditRepo.Log(auditEvent) //nolint:errcheck
 }
 
+// ErrNoPortalSubscription reports a tenant with neither a subscription nor a customer, so there is no portal to open.
+var ErrNoPortalSubscription = errors.New("no billing subscription to manage")
+
 // GetPortalUseCase retrieves the customer portal URL for a tenant.
 type GetPortalUseCase struct {
-	tenantRepo repositories.TenantRepository
-	lsClient   clients.LemonSqueezyClient
+	tenantRepo   repositories.TenantRepository
+	lsClient     clients.LemonSqueezyClient
+	stripePortal StripePortalCreator
+	stripeReturn string
+}
+
+// WithStripePortal routes Stripe subscribers to the Billing Portal instead of the Onelink fallback.
+func (uc *GetPortalUseCase) WithStripePortal(portal StripePortalCreator, returnURL string) *GetPortalUseCase {
+	uc.stripePortal = portal
+	uc.stripeReturn = returnURL
+	return uc
 }
 
 // NewGetPortalUseCase creates a new GetPortalUseCase.
@@ -309,7 +544,10 @@ func (uc *GetPortalUseCase) Execute(ctx context.Context, tenantID string) (*Port
 
 	sub := extractSubscription(tenant.Metadata)
 	if sub.SubscriptionID == "" && sub.CustomerID == "" {
-		return nil, fmt.Errorf("tenant %s has no active subscription", tenantID)
+		return nil, ErrNoPortalSubscription
+	}
+	if sub.PaymentProvider == providerStripe {
+		return &PortalResult{PortalURL: stripeManageURL(ctx, uc.stripePortal, uc.stripeReturn, sub.CustomerID), TenantID: tenantID}, nil
 	}
 
 	if uc.lsClient == nil {
@@ -360,10 +598,25 @@ func (uc *GetOverageSummaryUseCase) Execute(tenantID string) (*OverageSummary, e
 	}, nil
 }
 
+// StripeOverageManager adds and removes the metered overage item on a Stripe subscription.
+type StripeOverageManager interface {
+	AddSubscriptionItem(ctx context.Context, subID, priceID string) (string, error)
+	RemoveSubscriptionItem(ctx context.Context, itemID string) error
+}
+
 // SetOverageEnabledUseCase enables or disables hybrid pricing for a tenant.
 type SetOverageEnabledUseCase struct {
-	tenantRepo repositories.TenantRepository
-	auditRepo  repositories.AuditRepository
+	tenantRepo    repositories.TenantRepository
+	auditRepo     repositories.AuditRepository
+	stripe        StripeOverageManager
+	stripePriceID string
+}
+
+// WithStripeOverage attaches the metered overage price used for Stripe subscriptions.
+func (uc *SetOverageEnabledUseCase) WithStripeOverage(manager StripeOverageManager, priceID string) *SetOverageEnabledUseCase {
+	uc.stripe = manager
+	uc.stripePriceID = priceID
+	return uc
 }
 
 // NewSetOverageEnabledUseCase creates a new SetOverageEnabledUseCase.
@@ -377,8 +630,9 @@ func NewSetOverageEnabledUseCase(
 	}
 }
 
-// Execute enables or disables overage for the given tenant.
-func (uc *SetOverageEnabledUseCase) Execute(tenantID string, enabled bool) (*OverageSummary, error) {
+// Execute enables or disables overage for the given tenant. For a Stripe subscription
+// the metered item is added or removed first; the flag is stored only if that succeeds.
+func (uc *SetOverageEnabledUseCase) Execute(ctx context.Context, tenantID string, enabled bool) (*OverageSummary, error) {
 	tenant, err := uc.tenantRepo.FindByID(tenantID)
 	if err != nil {
 		return nil, err
@@ -389,10 +643,41 @@ func (uc *SetOverageEnabledUseCase) Execute(tenantID string, enabled bool) (*Ove
 	}
 
 	overage := extractOverage(tenant.Metadata)
+	sub := extractSubscription(tenant.Metadata)
+	var addedItemID string
+	if enabled && sub.PaymentProvider == providerStripe && overage.StripeMeteredItemID == "" {
+		if uc.stripe == nil || uc.stripePriceID == "" {
+			return nil, fmt.Errorf("stripe overage is not configured")
+		}
+		if !entities.SubscriptionIsActive(sub.Status) || sub.SubscriptionID == "" {
+			return nil, fmt.Errorf("no active Stripe subscription for overage")
+		}
+		addedItemID, err = uc.stripe.AddSubscriptionItem(ctx, sub.SubscriptionID, uc.stripePriceID)
+		if err != nil {
+			return nil, fmt.Errorf("add Stripe overage item: %w", err)
+		}
+		overage.StripeMeteredItemID = addedItemID
+	}
+	if !enabled && overage.StripeMeteredItemID != "" {
+		if uc.stripe == nil {
+			return nil, fmt.Errorf("stripe overage is not configured")
+		}
+		if err := uc.stripe.RemoveSubscriptionItem(ctx, overage.StripeMeteredItemID); err != nil {
+			return nil, fmt.Errorf("remove Stripe overage item: %w", err)
+		}
+		overage.StripeMeteredItemID = ""
+	}
+
 	overage.Enabled = enabled
 	tenant.Metadata["overage"] = &overage
 
 	if err := uc.tenantRepo.Update(tenant); err != nil {
+		if addedItemID != "" {
+			// Best-effort rollback: a leftover item would be added again on retry.
+			if rbErr := uc.stripe.RemoveSubscriptionItem(ctx, addedItemID); rbErr != nil {
+				log.Printf("billing: tenant %s: rollback of Stripe overage item %s failed, item left on subscription: %v", tenantID, addedItemID, rbErr)
+			}
+		}
 		return nil, err
 	}
 
@@ -597,6 +882,9 @@ func subscriptionFromMap(m map[string]interface{}) entities.SubscriptionMetadata
 	}
 	if v, ok := m["payment_provider"].(string); ok {
 		s.PaymentProvider = v
+	}
+	if v, ok := m["billing_period"].(string); ok {
+		s.BillingPeriod = v
 	}
 	return s
 }

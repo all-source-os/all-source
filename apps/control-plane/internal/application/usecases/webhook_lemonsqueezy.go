@@ -210,7 +210,7 @@ func (uc *ProcessLemonSqueezyWebhookUseCase) handlePaymentFailed(tenantID string
 	// past_due keeps access during the dunning grace window (no suspend yet).
 	attrs := event.Data.Attributes
 	_, err := uc.applySubscriptionEvent(tenantID, event.Data.ID,
-		uc.resolveTier(attrs.VariantName, attrs.VariantID), "past_due",
+		uc.resolveTier(attrs.VariantName, attrs.VariantID), statusPastDue,
 		customDataField(event, "billing_period"), fmt.Sprintf("%d", attrs.CustomerID))
 	return err
 }

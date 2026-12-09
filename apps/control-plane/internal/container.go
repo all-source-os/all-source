@@ -200,6 +200,8 @@ type Container struct {
 	EarlyAdopterMigrationHandler *httphandlers.EarlyAdopterMigrationHandler
 	BackfillUsageHandler         *httphandlers.BackfillUsageHandler
 	WebhookHandler               *httphandlers.WebhookHandler
+	StripeWebhookHandler         *httphandlers.StripeWebhookHandler
+	StripeLinkHandler            *httphandlers.StripeSubscriptionLinkHandler
 	ResendWebhookHandler         *httphandlers.ResendWebhookHandler
 	InboxAdminHandler            *httphandlers.InboxAdminHandler
 	AgentHandler                 *httphandlers.AgentHandler
@@ -220,11 +222,21 @@ type Container struct {
 
 // ContainerConfig holds configuration for dependency injection.
 type ContainerConfig struct {
-	CoreClient  clients.CoreClient
-	LSClient    clients.LemonSqueezyClient
-	EmailClient clients.EmailClient
-	KeySigner   usecases.KeySignerFunc
-	CDPClient   clients.CDPClient
+	CoreClient            clients.CoreClient
+	LSClient              clients.LemonSqueezyClient
+	RegionalStores        clients.RegionalStores
+	StripeCatalogs        map[string]*clients.StripeCatalog
+	StripeClient          *clients.StripeManagedCheckout
+	StripePrices          clients.VariantMap
+	StripeWebhookSecret   string
+	StripeOverageMeter    string
+	StripeOveragePriceID  string
+	StripeCheckoutEnabled bool
+	StripeSuccessURL      string
+	StripeCancelURL       string
+	EmailClient           clients.EmailClient
+	KeySigner             usecases.KeySignerFunc
+	CDPClient             clients.CDPClient
 	// JWTSecret is the shared HMAC secret. The fleet-recovery guard reuses it to
 	// mint/verify dry-run confirm tokens (no new secret, no DB).
 	JWTSecret string
@@ -395,10 +407,27 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	var getPortalUC *usecases.GetPortalUseCase
 	if cfg.LSClient != nil {
 		createCheckoutUC = usecases.NewCreateCheckoutUseCase(tenantRepo, cfg.LSClient, auditRepo)
+		if cfg.RegionalStores != nil {
+			createCheckoutUC.WithRegionalStores(cfg.RegionalStores)
+		}
 		getPortalUC = usecases.NewGetPortalUseCase(tenantRepo, cfg.LSClient)
+	}
+	if getPortalUC == nil && cfg.StripeClient != nil {
+		getPortalUC = usecases.NewGetPortalUseCase(tenantRepo, nil)
+	}
+	if cfg.StripeClient != nil {
+		if createCheckoutUC != nil {
+			createCheckoutUC.WithStripePortal(cfg.StripeClient, cfg.StripeCancelURL)
+		}
+		if getPortalUC != nil {
+			getPortalUC.WithStripePortal(cfg.StripeClient, cfg.StripeCancelURL)
+		}
 	}
 	getOverageSummaryUC := usecases.NewGetOverageSummaryUseCase(tenantRepo)
 	setOverageEnabledUC := usecases.NewSetOverageEnabledUseCase(tenantRepo, auditRepo)
+	if cfg.StripeClient != nil && cfg.StripeOveragePriceID != "" {
+		setOverageEnabledUC = setOverageEnabledUC.WithStripeOverage(cfg.StripeClient, cfg.StripeOveragePriceID)
+	}
 	getProjectedChargesUC := usecases.NewGetProjectedChargesUseCase(tenantRepo)
 	// Provider-confirmed public prices survive process restarts in Core config.
 	// nil LS client yields an empty paid catalog; no static paid-price fallback.
@@ -420,22 +449,43 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	updateSubscriptionUC := usecases.NewUpdateSubscriptionMetadataUseCase(tenantRepo, auditRepo).WithCoreClient(cfg.CoreClient)
 	migrateEarlyAdoptersUC := usecases.NewMigrateEarlyAdoptersUseCase(tenantRepo, updateSubscriptionUC, auditRepo)
 	var changePlanUC *usecases.ChangePlanUseCase
-	if cfg.LSClient != nil {
+	if cfg.LSClient != nil || cfg.StripeClient != nil {
 		changePlanUC = usecases.NewChangePlanUseCase(tenantRepo, cfg.LSClient, updateSubscriptionUC)
+		if cfg.StripeClient != nil {
+			changePlanUC.WithStripe(cfg.StripeClient, cfg.StripePrices)
+		}
+		if cfg.RegionalStores != nil {
+			changePlanUC.WithRegionalStores(cfg.RegionalStores)
+		}
 	}
 	// Build reverse variant map (tier→variantID becomes variantName→tier) for webhook tier resolution
 	var variantTierMap usecases.VariantTierMap
 	if cfg.LSClient != nil {
 		// Parse LEMON_SQUEEZY_VARIANT_MAP and build reverse lookup
 		variantTierMap = buildVariantTierMap()
+		for _, store := range cfg.RegionalStores {
+			if store == nil {
+				continue
+			}
+			for key, id := range store.VariantMap() {
+				tier := strings.SplitN(key, ":", 2)[0]
+				if variantTierMap == nil {
+					variantTierMap = make(usecases.VariantTierMap)
+				}
+				variantTierMap[id] = tier
+			}
+		}
 	}
 	processLSWebhookUC := usecases.NewProcessLemonSqueezyWebhookUseCase(tenantRepo, auditRepo, updateSubscriptionUC, suspendTenantUC, variantTierMap, cfg.CoreClient)
 
 	// Initialize use cases — Billing (overage reporting)
 	calculateOverageUC := billing.NewCalculateOverageUseCase(tenantRepo)
 	var reportUsageUC *billing.ReportUsageUseCase
-	if cfg.LSClient != nil {
+	if cfg.LSClient != nil || cfg.StripeOverageMeter != "" {
 		reportUsageUC = billing.NewReportUsageUseCase(tenantRepo, auditRepo, cfg.LSClient, calculateOverageUC)
+		if cfg.StripeClient != nil && cfg.StripeOverageMeter != "" {
+			reportUsageUC = reportUsageUC.WithStripeMeter(cfg.StripeClient, cfg.StripeOverageMeter)
+		}
 	}
 
 	// Initialize use cases — Billing (usage warnings)
@@ -477,8 +527,16 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	// Initialize use cases — Billing (subscription reconciliation, t-f23d2a).
 	// Self-heals tier from LemonSqueezy when a webhook is missed/rejected.
 	var syncSubsUC *usecases.SyncSubscriptionsUseCase
-	if cfg.LSClient != nil {
-		syncSubsUC = usecases.NewSyncSubscriptionsUseCase(tenantRepo, cfg.LSClient, updateSubscriptionUC, variantTierMap)
+	var stripeSubscriptionUC *usecases.StripeSubscriptionUseCase
+	if cfg.StripeClient != nil && len(cfg.StripePrices) != 0 {
+		stripeSubscriptionUC = usecases.NewStripeSubscriptionUseCase(cfg.StripeClient, updateSubscriptionUC, cfg.StripePrices).WithOveragePrice(cfg.StripeOveragePriceID)
+	}
+	if cfg.LSClient != nil || stripeSubscriptionUC != nil {
+		syncSubsUC = usecases.NewSyncSubscriptionsUseCase(tenantRepo, cfg.LSClient, updateSubscriptionUC, variantTierMap).WithStripe(stripeSubscriptionUC)
+	}
+	var stripeLinkUC *usecases.StripeSubscriptionLinkUseCase
+	if stripeSubscriptionUC != nil {
+		stripeLinkUC = usecases.NewStripeSubscriptionLinkUseCase(cfg.StripeClient, cfg.StripeClient, tenantRepo, stripeSubscriptionUC, auditRepo)
 	}
 
 	// Initialize use cases — Admin Billing
@@ -486,9 +544,12 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	var adminRevenueUC *billing.AdminRevenueUseCase
 	var adminRefundUC *billing.AdminRefundUseCase
 	adminDunningUC := billing.NewAdminDunningUseCase(tenantRepo, auditRepo)
-	adminRevenueUC = billing.NewAdminRevenueUseCase(tenantRepo, auditRepo, cfg.LSClient)
+	adminRevenueUC = billing.NewAdminRevenueUseCase(tenantRepo, auditRepo)
 	if cfg.LSClient != nil {
 		adminListInvoicesUC = billing.NewAdminListInvoicesUseCase(tenantRepo, auditRepo, cfg.LSClient)
+		if cfg.RegionalStores != nil {
+			adminListInvoicesUC.WithRegionalStores(cfg.RegionalStores)
+		}
 		adminRefundUC = billing.NewAdminRefundUseCase(auditRepo, cfg.LSClient)
 	}
 
@@ -576,6 +637,7 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	// analysis and /billing/config-check can't disagree). Constructed here so the
 	// analyze use case can take it as a dependency.
 	verifyBillingConfigUC := usecases.NewVerifyBillingConfigUseCase(cfg.LSClient, os.Getenv("LEMON_SQUEEZY_WEBHOOK_SECRET"))
+	verifyBillingConfigUC.WithStripe(os.Getenv("STRIPE_SECRET_KEY"), os.Getenv("STRIPE_WEBHOOK_SECRET"), os.Getenv("STRIPE_PRICE_MAP"))
 
 	// Read-only tenant-data analysis (prompt 046). Reuses the SAME fleet-health
 	// assessment and billing-config verifier the live pages use; cross-checks
@@ -610,6 +672,28 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	billingHandler := httphandlers.NewBillingHandler(
 		createCheckoutUC, changePlanUC, getPortalUC, getOverageSummaryUC, setOverageEnabledUC, getProjectedChargesUC, getCatalogUC,
 	)
+	if cfg.StripeClient != nil {
+		billingHandler.WithStripeInvoices(billing.NewStripeInvoicesUseCase(cfg.StripeClient, auditRepo))
+	}
+	if cfg.RegionalStores != nil {
+		catalogs := map[string]*usecases.GetCatalogUseCase{"GBP": getCatalogUC}
+		for currency, store := range cfg.RegionalStores {
+			if currency != "GBP" && store != nil {
+				catalogs[currency] = usecases.NewGetCatalogUseCase(store, cfg.CoreClient).WithStoreKey("billing:lemon_squeezy:catalog:v1:" + currency)
+			}
+		}
+		billingHandler.WithRegionalCatalogs(catalogs)
+	}
+	if len(cfg.StripeCatalogs) > 0 {
+		catalogs := make(map[string]*usecases.GetCatalogUseCase, len(cfg.StripeCatalogs))
+		for currency, provider := range cfg.StripeCatalogs {
+			catalogs[currency] = usecases.NewGetCatalogUseCase(provider, cfg.CoreClient).WithStoreKey("billing:stripe:catalog:v1:" + currency)
+		}
+		billingHandler.WithStripeCatalogs(catalogs)
+		if cfg.StripeCheckoutEnabled {
+			billingHandler.WithStripeCheckout(usecases.NewStripeCheckoutUseCase(tenantRepo, cfg.StripeClient, cfg.StripePrices, cfg.StripeSuccessURL, cfg.StripeCancelURL).WithStripePortal(cfg.StripeClient, cfg.StripeCancelURL))
+		}
+	}
 	ipRuleHandler := httphandlers.NewIPRuleHandler(createIPRuleUC, listIPRulesUC, deleteIPRuleUC)
 	adminBillingHandler := httphandlers.NewAdminBillingHandler(adminListInvoicesUC, adminRevenueUC, adminRefundUC, adminDunningUC)
 	// verifyBillingConfigUC is constructed above (reused by the analyze use case).
@@ -617,6 +701,10 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	earlyAdopterMigrationHandler := httphandlers.NewEarlyAdopterMigrationHandler(migrateEarlyAdoptersUC)
 	backfillUsageHandler := httphandlers.NewBackfillUsageHandler(backfillEventsUsedUC)
 	webhookHandler := httphandlers.NewWebhookHandler(processLSWebhookUC)
+	var stripeWebhookHandler *httphandlers.StripeWebhookHandler
+	if stripeWebhookRegistered(cfg.StripeClient != nil, cfg.StripeWebhookSecret) {
+		stripeWebhookHandler = httphandlers.NewStripeWebhookHandler(cfg.StripeWebhookSecret, stripeSubscriptionUC)
+	}
 	// Email inbox connector — Resend is the sole provider (send + a Svix-verified
 	// inbound webhook + the engagement webhook). A connection is a verified
 	// receiving address (grant_id ≡ the address); no OAuth.
@@ -772,6 +860,8 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 		EarlyAdopterMigrationHandler: earlyAdopterMigrationHandler,
 		BackfillUsageHandler:         backfillUsageHandler,
 		WebhookHandler:               webhookHandler,
+		StripeWebhookHandler:         stripeWebhookHandler,
+		StripeLinkHandler:            httphandlers.NewStripeSubscriptionLinkHandler(stripeLinkUC),
 		ResendWebhookHandler:         resendWebhookHandler,
 		InboxAdminHandler:            inboxAdminHandler,
 		AgentHandler:                 agentHandler,

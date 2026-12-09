@@ -31,7 +31,7 @@ func tenantPlanSeries(t *testing.T) map[string]float64 {
 func TestTenantPlanGaugeCarriesListPriceAndDropsDeletedTenants(t *testing.T) {
 	plan := func(id, tier, status string) *entities.Tenant {
 		return &entities.Tenant{ID: id, Metadata: map[string]interface{}{
-			"subscription": map[string]interface{}{"tier": tier, "status": status},
+			"subscription": map[string]interface{}{"tier": tier, "status": status, "payment_provider": "stripe"},
 		}}
 	}
 	recordTenantPlans([]*entities.Tenant{
@@ -42,8 +42,8 @@ func TestTenantPlanGaugeCarriesListPriceAndDropsDeletedTenants(t *testing.T) {
 	})
 	got := tenantPlanSeries(t)
 	for key, want := range map[string]float64{
-		"plan-indie|indie|active":           19,
-		"plan-scale|scale|past_due":         299,
+		"plan-indie|indie|active":           24.99,
+		"plan-scale|scale|past_due":         399.99,
 		"plan-enterprise|enterprise|active": 0,
 		"plan-unset|free|active":            0,
 	} {
