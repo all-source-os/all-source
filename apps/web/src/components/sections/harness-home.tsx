@@ -19,7 +19,7 @@ function Starter() {
       <ol className={styles.steps}>
         <li><h3>Run the release workflow</h3>
           <p>Start in the download directory with Git, Node 22+ and Rust installed.</p>
-          <pre><code>{"cargo install allsource-prime --version 0.30.2 --locked\nnode checkout-release.mjs"}</code></pre>
+          <pre><code>{"cargo install allsource-prime --version 0.31.0 --locked\nnode checkout-release.mjs"}</code></pre>
           <p>The runner prints the project path and both releases. Open the <code>repo</code> directory
             inside that project to inspect the lockfile, review skill and Git history.</p>
         </li>

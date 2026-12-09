@@ -1,4 +1,4 @@
-// Run with Node 22+, Git and allsource-prime 0.30.2 in PATH.
+// Run with Node 22+, Git and allsource-prime 0.31.0 in PATH.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
