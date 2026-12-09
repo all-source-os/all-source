@@ -1,0 +1,19 @@
+scene type=sequence
+participant Engineer "Engineer"
+participant Agent "Claude or Codex"
+participant Ritual "ritual skill"
+participant Tasks "AllSource tasks"
+participant Board "cn tui"
+beat plan "1. Plan":
+  Engineer -> Agent "plan this feature"
+  Agent -> Ritual "Think, Spec, Plan"
+  Ritual -> Tasks "create epic"
+  Ritual -> Tasks "cut beads"
+beat build "2. Build":
+  Agent -> Tasks "what's ready?"
+  Agent -> Tasks "claim bead"
+  Agent -> Tasks "bead done"
+beat watch "3. Watch":
+  Engineer -> Board "open the board"
+  Board -> Tasks "read the epic"
+  Engineer <- Board "status of every bead"

@@ -1,0 +1,17 @@
+scene type=sequence
+participant Engineer "Engineer"
+participant Mon "Monday session"
+participant Tue "Tuesday session"
+participant Memory "AllSource memory"
+participant Panel "AllSource web panel"
+beat learn "1. Monday":
+  Engineer -> Mon "we chose Postgres"
+  Mon -> Memory "remember decision"
+  Memory ~> Panel "synced"
+beat recall "2. Tuesday":
+  Engineer -> Tue "which DB did we pick?"
+  Tue -> Memory "recall"
+  Tue <- Memory "Postgres, and why"
+  Engineer <- Tue "answer with reason"
+beat browse "3. Any time":
+  Engineer -> Panel "browse Memory tab"

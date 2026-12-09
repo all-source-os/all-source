@@ -1,0 +1,27 @@
+scene type=architecture
+layout LR
+user Dev "Developer"
+runtime Codex "Codex session"
+service Cn "chronis (cn)"
+service Prime "Prime (MCP stdio)"
+service PrimeHttp "Prime (--mode http)"
+database CnStore "AllSource: .chronis/"
+database PrimeStore "AllSource: ~/.prime"
+database Core "AllSource Core"
+browser Panel "AllSource web panel"
+group laptop "Embedded AllSource, this laptop": CnStore PrimeStore
+group cloud "all-source.xyz, your tenant": Core Panel
+beat reveal "Containers":
+  show $nodes stagger=50ms
+beat local "Local writes":
+  Dev -> Codex "asks"
+  Codex -> Cn "shell: cn --toon"
+  Codex -> Prime "MCP stdio"
+  Codex ~> PrimeHttp "or HTTP :3905"
+  Cn -> CnStore "task events"
+  Prime -> PrimeStore "memory events"
+  PrimeHttp -> PrimeStore "sole writer"
+beat sync "Sync up":
+  CnStore ~> Core "cn sync"
+  PrimeStore ~> Core "--sync-to"
+  Core -> Panel "Memory, tasks"
