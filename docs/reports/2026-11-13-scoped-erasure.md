@@ -40,8 +40,9 @@ endpoint or automatic production execution path.
   and the manifest have a 1 MiB limit. WAL segments have an 80 MiB limit: the
   default 64 MiB rotation size plus 16 MiB for the final line. A store configured
   with a larger rotation size, a single event above 16 MiB, or a segment that grew
-  after a failed rotation is refused, not truncated. Archives have a 128 MiB
-  declared decoded limit.
+  after a failed rotation is refused, not truncated. Archives have a 256 MiB
+  declared decoded limit; production compaction snapshots exceed 128 MiB
+  ([2026-12-09 dry run](2026-12-09-longhand-snapshot-erasure-dry-run.md)).
   Archive rewrites keep the source file's Parquet compression codec.
   Every operation takes one caller-owned deadline.
 
