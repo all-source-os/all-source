@@ -6,6 +6,44 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.31.0] — 2026-12-09
+
+Work queues on Core views, behind the new `queue` feature. Each item is its own
+entity (`queue:<name>:item:<ulid>`) written by conditional appends, and the open
+set is the declarative view `queue_<name>`, folded by the Query Service. Design:
+`docs/plans/2026-12-05-sdk-work-queues-design.md`.
+
+### Added
+
+- `queue` feature (adds `getrandom`): `QueryClient::queue(name, QueueOptions)`
+  and `CoreClient::queue` return a `Queue`. `QueueOptions` sets `lanes`, `lease`,
+  `max_age`, `max_attempts`, `retry_backoff`, `clock_skew`, `define_view`,
+  `page_limit` and `max_pages_per_scan`.
+- `Queue::enqueue(NewItem)`, `list(ListOptions)` (with `if_none_match`),
+  `sweep()`, `dismiss(&QueueRow, DismissOptions)` and
+  `migrate_view(expected_generation)`.
+- `Queue::work(WorkOptions)` returns a `JobStream` of `Job`s. Claims use the
+  item's `expected_version`, so two racing workers get one claim and one 409;
+  an idle worker holds one changes long-poll per client per queue. A held
+  job's lease is extended every `lease / 2`.
+- `Job::data`, `complete(CompleteOptions)`, `fail(FailOptions)`, `release`,
+  `extend(ExtendOptions)` and `progress`.
+- Queue errors: `Error::InvalidQueueInput`, `PayloadTooLarge` (4,096-byte cap),
+  `AlreadyEnqueued`, `QueueDefinitionMismatch`, `ViewsDisabled`,
+  `ViewNotDefined`, `LeaseLost`, `ItemNotOpen`, `OutcomeUnknown`,
+  `QuotaExceeded` and `EventRejected`.
+
+### Behaviour
+
+- Queue requests bypass the client's retries, restart ride-through, rate-limit
+  gate and circuit breaker. A `402` or `429 quota_exceeded` ends `work()`; named
+  `503` refusals are resent at most three times; any other `5xx` or no answer is
+  settled by one strong-consistency read of the item.
+- Queue requests carry `X-Allsource-Caller: queue.<name>`, so the name lands in
+  tenant metrics labels and must not contain personal data.
+- The suite consumes the 46 queue fixtures in `sdks/contract` and fails on an
+  unconsumed one.
+
 ## [0.30.0] — 2026-11-24
 
 Read attribution. A caller names itself on each read, and each response reports
