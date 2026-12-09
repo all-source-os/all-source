@@ -6,6 +6,43 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-09
+
+Work queues on Core views, sync and async. Each item is its own entity
+(`queue:<name>:item:<ulid>`) written by conditional appends, and the open set is
+the declarative view `queue_<name>`, folded by the Query Service. Design:
+`docs/plans/2026-12-05-sdk-work-queues-design.md`.
+
+### Added
+
+- `AllSourceClient.queue(name, **options)` returns a `Queue`;
+  `AllSourceAsyncClient.queue` returns an `AsyncQueue`. Options: `lanes`,
+  `lease`, `max_age`, `max_attempts`, `retry_backoff`, `clock_skew`,
+  `define_view`, `page_limit`, `max_pages_per_scan`.
+- `enqueue`, `list`, `sweep`, `dismiss` and `migrate_view` on both queues.
+- `work(worker=..., stop=...)` yields `Job` (or `AsyncJob`) values. Claims use
+  the item's `expected_version`, so two racing workers get one claim and one
+  409; an idle worker holds one changes long-poll per client per queue.
+- `Job.data`, `complete`, `fail`, `release`, `extend` and `progress`.
+- Result types `QueueEnqueued`, `QueuePage`, `QueueRow`, `SweepResult`.
+- Queue errors: `QueueError` and its subclasses `InvalidQueueInput`,
+  `PayloadTooLarge` (4,096-byte cap), `AlreadyEnqueued`,
+  `QueueDefinitionMismatch`, `ViewsDisabled`, `ViewNotDefined`, `LeaseLost`,
+  `ItemNotOpen`, `OutcomeUnknown`, `QuotaExceeded` and `EventRejected`.
+- `ingest(..., expected_version=, caller=)` on both clients: a conditional
+  append that raises `VersionConflictError` and is never retried, and
+  `X-Allsource-Caller` for one request.
+
+### Behaviour
+
+- Queue requests are sent once, outside the client's retries. A `402` or
+  `429 quota_exceeded` ends `work()`; named `503` refusals are resent at most
+  three times; any other `5xx` or no answer is settled by one
+  strong-consistency read of the item.
+- Queue requests carry `X-Allsource-Caller: queue.<name>`, so the name lands in
+  tenant metrics labels and must not contain personal data.
+- The suite consumes the 46 queue fixtures in `sdks/contract`.
+
 ## [0.25.0] - 2026-11-07
 
 Registered client keys. A tenant client can authenticate to the hosted gateway
