@@ -11,6 +11,7 @@
     "format": "biome format --write .",
     "type-check": "tsc --noEmit",
     "test:e2e": "playwright test",
+    "test:e2e:regional": "CONTROL_PLANE_INTERNAL_URL=http://127.0.0.1:3987 playwright test e2e/regional-pricing.spec.ts --workers=1",
     "test:e2e:headed": "playwright test --headed",
     "test:e2e:real": "playwright test --config=e2e/real/playwright.config.ts",
     "test:e2e:real:headed": "playwright test --config=e2e/real/playwright.config.ts --headed",

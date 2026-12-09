@@ -73,7 +73,7 @@ type SubscriptionMetadata struct {
 	Status             string     `json:"status,omitempty"`               // active, past_due, canceled, trialing, expired
 	Tier               string     `json:"tier"`
 	BillingPeriod      string     `json:"billing_period,omitempty"`   // "monthly" or "annual" — set by 011 checkout
-	PaymentProvider    string     `json:"payment_provider,omitempty"` // "lemonsqueezy" (or "comp" for vouchers)
+	PaymentProvider    string     `json:"payment_provider,omitempty"` // "lemonsqueezy", "stripe", or "comp"
 	TrialEndsAt        *time.Time `json:"trial_ends_at,omitempty"`
 	SubscriptionEndsAt *time.Time `json:"subscription_ends_at,omitempty"`
 	// GrandfatherUntil, when set, marks a tenant whose access is preserved past
@@ -139,6 +139,11 @@ type OverageMetadata struct {
 	QueriesOverage      int64   `json:"queries_overage"`
 	LastReportedEvents  int64   `json:"last_reported_events,omitempty"`  // last reported overage to prevent double-reporting
 	LastReportedQueries int64   `json:"last_reported_queries,omitempty"` // last reported overage to prevent double-reporting
+	// LastReportedPeriod is the period start the LastReported counters belong to;
+	// Stripe reporting zeroes them when the period changes.
+	LastReportedPeriod string `json:"last_reported_period,omitempty"`
+	// StripeMeteredItemID is the metered overage subscription item, set while overage is enabled on Stripe.
+	StripeMeteredItemID string `json:"stripe_metered_item_id,omitempty"`
 }
 
 // TenantBillingMetadata is the top-level structure for all billing-related
@@ -209,7 +214,7 @@ func HighestActiveTier(subs map[string]SubscriptionRef) (tier, subscriptionID st
 		if !SubscriptionIsActive(s.Status) {
 			continue
 		}
-		if r := tierRank(s.Tier); r > bestRank {
+		if r := tierRank(s.Tier); r > bestRank || (r == bestRank && (bestID == "" || id < bestID)) {
 			bestRank, bestTier, bestID = r, s.Tier, id
 		}
 	}
@@ -233,6 +238,9 @@ func PrimarySubscriptionFor(subs map[string]SubscriptionRef, defaultProvider str
 		primary.BillingPeriod = p.BillingPeriod
 		if p.PaymentProvider != "" {
 			primary.PaymentProvider = p.PaymentProvider
+		}
+		if p.PaymentProvider == "stripe" && p.Status != "" {
+			primary.Status = p.Status
 		}
 	} else {
 		primary.Status = "canceled" // no active subscriptions remain

@@ -28,7 +28,17 @@ export interface RevenueSummary {
   arr: number;
   growth_rate: number;
   churn_rate: number;
+  // MRR and ARR are list-price estimates valued in `currency`, not billed amounts.
+  currency: string;
+  basis: string;
+  by_provider?: Record<string, ProviderRevenue>;
   trend: RevenueTrendPoint[];
+}
+
+export interface ProviderRevenue {
+  mrr: number;
+  arr: number;
+  subscribers: number;
 }
 
 export interface RevenueTrendPoint {
@@ -93,10 +103,9 @@ function asList<T>(data: unknown, ...keys: string[]): T[] {
 }
 
 export async function fetchRevenue(range: RevenueRange): Promise<RevenueSummary> {
-  const res = await fetch(
-    `${getApiUrl()}/api/v1/admin/billing/revenue?range=${range}`,
-    { credentials: "include" }
-  );
+  const res = await fetch(`${getApiUrl()}/api/v1/admin/billing/revenue?range=${range}`, {
+    credentials: "include",
+  });
   if (!res.ok) {
     throw new Error(`Failed to fetch revenue: ${res.status}`);
   }
@@ -108,11 +117,13 @@ export async function fetchRevenue(range: RevenueRange): Promise<RevenueSummary>
 // ---------------------------------------------------------------------------
 
 export async function fetchInvoices(params: {
+  currency?: "GBP" | "EUR" | "USD";
   tenant_id?: string;
   status?: InvoiceStatus;
   page?: number;
 }): Promise<InvoicesResponse> {
   const searchParams = new URLSearchParams();
+  if (params.currency) searchParams.set("currency", params.currency);
   if (params.tenant_id) searchParams.set("tenant_id", params.tenant_id);
   if (params.status) searchParams.set("status", params.status);
   if (params.page) searchParams.set("page", String(params.page));
@@ -125,7 +136,20 @@ export async function fetchInvoices(params: {
     throw new Error(`Failed to fetch invoices: ${res.status}`);
   }
   const data = (await res.json()) ?? {};
-  return { ...data, invoices: asList<Invoice>(data, "invoices") };
+  const invoices = asList<{
+    id: string;
+    tenant_id?: string;
+    total: number;
+    currency: string;
+    status: InvoiceStatus;
+    created_at: string;
+  }>(data, "invoices").map((invoice) => ({
+    ...invoice,
+    tenant_id: invoice.tenant_id ?? "",
+    tenant_name: invoice.tenant_id ?? "Unknown tenant",
+    amount: invoice.total / 100,
+  }));
+  return { ...data, invoices };
 }
 
 // ---------------------------------------------------------------------------
@@ -206,4 +230,21 @@ export function formatCurrency(amount: number, currency = "USD"): string {
 
 export function formatPercent(value: number): string {
   return `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  stripe: "Stripe",
+  lemonsqueezy: "Lemon Squeezy",
+  comp: "Comp",
+  unknown: "Unknown provider",
+};
+
+/** One "Provider $MRR" entry per payment provider, in the revenue's own currency. */
+export function formatProviderRevenue(revenue: RevenueSummary): string[] {
+  return Object.entries(revenue.by_provider ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(
+      ([provider, row]) =>
+        `${PROVIDER_LABELS[provider] ?? provider} ${formatCurrency(row.mrr, revenue.currency)}`
+    );
 }

@@ -187,6 +187,12 @@ func overageFromMap(m map[string]interface{}) entities.OverageMetadata {
 	if v, ok := m["last_reported_queries"].(float64); ok {
 		o.LastReportedQueries = int64(v)
 	}
+	if v, ok := m["last_reported_period"].(string); ok {
+		o.LastReportedPeriod = v
+	}
+	if v, ok := m["stripe_metered_item_id"].(string); ok {
+		o.StripeMeteredItemID = v
+	}
 	return o
 }
 

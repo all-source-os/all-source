@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -231,11 +232,44 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 
 	// Initialize LemonSqueezy client (optional — billing features require it)
 	var lsClient clients.LemonSqueezyClient
+	var regionalStores clients.RegionalStores
+	var stripeCatalogs map[string]*clients.StripeCatalog
+	var stripeClient *clients.StripeManagedCheckout
+	var stripePrices clients.VariantMap
+	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
+		stripeClient = clients.NewStripeManagedCheckout(key)
+	}
+	if raw := os.Getenv("STRIPE_PRICE_MAP"); stripeClient != nil && raw != "" {
+		prices, err := clients.ParseStripePriceMap(raw)
+		if err != nil {
+			return nil, fmt.Errorf("stripe pricing configuration: %w", err)
+		}
+		stripeCatalogs = make(map[string]*clients.StripeCatalog)
+		stripePrices = prices
+		for _, currency := range []string{"GBP", "EUR", "USD"} {
+			catalog, err := clients.NewStripeCatalog(stripeClient, currency, prices)
+			if err != nil {
+				return nil, fmt.Errorf("stripe pricing configuration: %w", err)
+			}
+			stripeCatalogs[currency] = catalog
+		}
+	}
+	if err := stripeEgressWebhookConfigError(os.Getenv("STRIPE_EGRESS_PACK_PRICE_MAP"), os.Getenv("STRIPE_WEBHOOK_SECRET")); err != nil {
+		return nil, err
+	}
+	if err := stripeOverageConfigError(os.Getenv("STRIPE_OVERAGE_METER_EVENT_NAME"), os.Getenv("STRIPE_OVERAGE_PRICE_ID"), stripeClient != nil); err != nil {
+		return nil, err
+	}
 	if os.Getenv("LEMON_SQUEEZY_API_KEY") != "" {
 		var lsErr error
 		lsClient, lsErr = clients.NewLemonSqueezyClient()
 		if lsErr != nil {
 			log.Printf("LemonSqueezy client initialization failed: %v (billing endpoints will be unavailable)", lsErr)
+		} else if os.Getenv("LEMON_SQUEEZY_REGIONAL_STORES") != "" {
+			regionalStores, lsErr = clients.NewRegionalStores(lsClient)
+			if lsErr != nil {
+				log.Fatalf("invalid regional billing configuration: %v", lsErr)
+			}
 		}
 	}
 
@@ -279,16 +313,32 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 		queryHealthURL = queryServiceBase + "/health"
 	}
 
+	if os.Getenv("STRIPE_CHECKOUT_ENABLED") == envValueTrue {
+		frontend, err := url.Parse(os.Getenv("FRONTEND_URL"))
+		if err != nil || frontend.Scheme != "https" || frontend.Host == "" || frontend.User != nil || len(stripeCatalogs) != 3 || os.Getenv("STRIPE_WEBHOOK_SECRET") == "" { //nolint:goconst // HTTPS is required for checkout redirects.
+			return nil, fmt.Errorf("stripe checkout requires pricing, webhook secret, and HTTPS frontend URL")
+		}
+	}
 	// Initialize Clean Architecture container (Core-backed repos, no PostgreSQL)
 	containerCfg := internal.ContainerConfig{
-		CoreClient:      coreClient,
-		LSClient:        lsClient,
-		EmailClient:     emailClient,
-		KeySigner:       authClient.SignAPIKey,
-		CDPClient:       cdpClient,
-		JWTSecret:       jwtSecret,
-		QueryHealthURL:  queryHealthURL,
-		QueryServiceURL: queryServiceBase,
+		CoreClient:            coreClient,
+		LSClient:              lsClient,
+		RegionalStores:        regionalStores,
+		StripeCatalogs:        stripeCatalogs,
+		StripeClient:          stripeClient,
+		StripePrices:          stripePrices,
+		StripeWebhookSecret:   os.Getenv("STRIPE_WEBHOOK_SECRET"),
+		StripeOverageMeter:    os.Getenv("STRIPE_OVERAGE_METER_EVENT_NAME"),
+		StripeOveragePriceID:  os.Getenv("STRIPE_OVERAGE_PRICE_ID"),
+		StripeCheckoutEnabled: os.Getenv("STRIPE_CHECKOUT_ENABLED") == envValueTrue,
+		StripeSuccessURL:      strings.TrimRight(os.Getenv("FRONTEND_URL"), "/") + "/dashboard/billing?checkout=success",
+		StripeCancelURL:       strings.TrimRight(os.Getenv("FRONTEND_URL"), "/") + "/dashboard/billing",
+		EmailClient:           emailClient,
+		KeySigner:             authClient.SignAPIKey,
+		CDPClient:             cdpClient,
+		JWTSecret:             jwtSecret,
+		QueryHealthURL:        queryHealthURL,
+		QueryServiceURL:       queryServiceBase,
 		// The admin metrics passthrough authenticates to the QS with the CP's
 		// own service JWT (the same long-lived admin/system token cp.client uses
 		// for Core) — the admin's cookie never leaves the BFF→CP hop. A pooled
@@ -439,8 +489,23 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 	if err != nil {
 		return nil, err
 	}
+	cp.egressPrepaid = cp.egressPrepaid.WithTenantFinder(cp.container.TenantRepo)
 	cp.queryMeter = newQueryUsageMeter(cp.persistQueryUsage)
 	cp.container.ProcessLSWebhookUC.Prepaid = cp.egressPrepaid
+	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
+		frontendURL := strings.TrimRight(os.Getenv("FRONTEND_URL"), "/")
+		cp.egressPrepaid, err = cp.egressPrepaid.WithStripe(usecases.StripePackConfig{
+			Tenants: cp.container.TenantRepo, Provider: clients.NewStripeOneTimeCheckout(key), PricesJSON: os.Getenv("STRIPE_EGRESS_PACK_PRICE_MAP"),
+			NewTenantsOnStripe: os.Getenv("STRIPE_CHECKOUT_ENABLED") == envValueTrue,
+			SuccessURL:         frontendURL + "/dashboard/billing?checkout=success", CancelURL: frontendURL + "/dashboard/billing",
+		})
+		if err != nil {
+			return nil, err
+		}
+		if cp.container.StripeWebhookHandler != nil {
+			cp.container.StripeWebhookHandler.WithEgressPrepaid(cp.egressPrepaid)
+		}
+	}
 	cp.setupMiddleware()
 	cp.setupRoutes()
 
@@ -755,6 +820,7 @@ func (cp *ControlPlane) setupRoutes() {
 	billing.POST("/egress/checkout", MaxBodySize(2*1024), RequirePermission(entities.PermissionWrite), IPRateLimitMiddleware(NewIPRateLimiter(10, time.Hour)), cp.egressCheckout)
 	billing.POST("/checkout", RequirePermission(entities.PermissionWrite), cp.container.BillingHandler.CreateCheckout)
 	billing.POST("/change-plan", RequirePermission(entities.PermissionWrite), cp.container.BillingHandler.ChangePlan)
+	billing.GET("/subscription-currency", RequirePermission(entities.PermissionRead), cp.container.BillingHandler.SubscriptionCurrency)
 	billing.GET("/portal", RequirePermission(entities.PermissionWrite), cp.container.BillingHandler.GetPortal)
 	billing.GET("/overage", RequirePermission(entities.PermissionRead), cp.container.BillingHandler.GetOverage)
 	billing.POST("/overage/enable", RequirePermission(entities.PermissionManageTenants), cp.container.BillingHandler.EnableOverage)
@@ -772,6 +838,9 @@ func (cp *ControlPlane) setupRoutes() {
 
 	// Webhooks (public — no JWT auth, signature verification instead)
 	api.POST("/webhooks/lemonsqueezy", cp.container.WebhookHandler.LemonSqueezy)
+	if cp.container.StripeWebhookHandler != nil {
+		api.POST("/webhooks/stripe", cp.container.StripeWebhookHandler.Handle)
+	}
 	// Resend inbound webhook (Svix-verified). Registered only when Resend is configured.
 	if cp.container.ResendWebhookHandler != nil {
 		api.POST("/webhooks/resend/inbound", cp.container.ResendWebhookHandler.Inbound)
@@ -952,8 +1021,11 @@ func (cp *ControlPlane) setupRoutes() {
 	// Admin billing management
 	adminBilling := admin.Group("/billing")
 	adminBilling.GET("/invoices", cp.container.AdminBillingHandler.ListInvoices)
+	adminBilling.GET("/stripe-catalog", cp.container.BillingHandler.GetStripeCatalog)
+	adminBilling.GET("/stripe-invoices", cp.container.BillingHandler.GetStripeInvoices)
 	adminBilling.GET("/revenue", cp.container.AdminBillingHandler.GetRevenue)
 	adminBilling.POST("/refund", cp.container.AdminBillingHandler.ProcessRefund)
+	adminBilling.POST("/stripe-subscriptions/link", cp.container.StripeLinkHandler.Link)
 	adminBilling.GET("/dunning", cp.container.AdminBillingHandler.GetDunning)
 	adminBilling.GET("/config-check", cp.container.BillingConfigHandler.ConfigCheck)
 	adminBilling.POST("/migrate-early-adopters", cp.container.EarlyAdopterMigrationHandler.Run)

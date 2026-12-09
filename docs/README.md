@@ -197,6 +197,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Customer replay approval](runbooks/CUSTOMER_REPLAY_APPROVAL.md): the default-off replay approval gate.
 - [Hosted extraction metering](runbooks/HOSTED_EXTRACTION_METERING.md): metering and hard gate for hosted Hound extraction; code-complete, parked, not live.
 - [Pricing and billing cutover](runbooks/PRICING_BILLING_CUTOVER.md): cutover from the legacy four-tier model.
+- [Stripe billing migration](runbooks/STRIPE_BILLING_MIGRATION.md): regional prices and migration from Lemon Squeezy.
 - [Retire the free plan](runbooks/RETIRE_FREE_PLAN.md): the operator procedure for migrating existing free tenants.
 - [SEO evidence setup](runbooks/SEO_EVIDENCE_SETUP.md): every measurement source behind `tooling/seo-evidence` and what unblocks each one.
 - [GEO measurement](runbooks/GEO_MEASUREMENT.md): the four built layers of GEO measurement.

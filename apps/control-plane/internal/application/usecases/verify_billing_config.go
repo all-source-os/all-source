@@ -81,8 +81,18 @@ type BillingConfigReport struct {
 // dashboard signing secret EQUALS the Fly secret — LS never returns the secret
 // value — so that one check is surfaced under Manual with the reconcile recipe.
 type VerifyBillingConfigUseCase struct {
-	lsClient      clients.LemonSqueezyClient
-	webhookSecret string
+	lsClient            clients.LemonSqueezyClient
+	webhookSecret       string
+	stripeSecretKey     string
+	stripeWebhookSecret string
+	stripePriceMap      string
+}
+
+func (r *BillingConfigReport) add(sev, code, msg string) {
+	r.Issues = append(r.Issues, BillingConfigIssue{Severity: sev, Code: code, Message: msg})
+	if sev == SeverityError {
+		r.OK = false
+	}
 }
 
 // NewVerifyBillingConfigUseCase constructs the verifier. lsClient may be nil
@@ -91,24 +101,71 @@ func NewVerifyBillingConfigUseCase(lsClient clients.LemonSqueezyClient, webhookS
 	return &VerifyBillingConfigUseCase{lsClient: lsClient, webhookSecret: webhookSecret}
 }
 
+// WithStripe sets the raw Stripe env values to verify. Once any is set, the gaps
+// in the rest are reported as errors rather than skipped.
+func (uc *VerifyBillingConfigUseCase) WithStripe(secretKey, webhookSecret, priceMapRaw string) {
+	uc.stripeSecretKey = secretKey
+	uc.stripeWebhookSecret = webhookSecret
+	uc.stripePriceMap = priceMapRaw
+}
+
+func (uc *VerifyBillingConfigUseCase) stripeConfigured() bool {
+	return uc.stripeSecretKey != "" || uc.stripeWebhookSecret != "" || uc.stripePriceMap != ""
+}
+
+// verifyStripe checks the Stripe env values without calling Stripe, so the boot
+// self-test does not depend on Stripe being reachable.
+func (uc *VerifyBillingConfigUseCase) verifyStripe(report *BillingConfigReport) {
+	add := report.add
+	if uc.stripeSecretKey == "" {
+		add(SeverityError, "stripe_secret_key_missing", "STRIPE_SECRET_KEY is empty; Stripe checkout and the billing portal cannot reach Stripe")
+	}
+	if uc.stripeWebhookSecret == "" {
+		add(SeverityError, "stripe_webhook_secret_missing", "STRIPE_WEBHOOK_SECRET is empty; every Stripe webhook fails signature verification and subscription state never syncs")
+	}
+	if strings.TrimSpace(uc.stripePriceMap) == "" {
+		add(SeverityError, "stripe_price_map_missing", "STRIPE_PRICE_MAP is empty; checkout cannot select a Stripe price")
+	} else if prices, err := clients.ParseStripePriceMap(uc.stripePriceMap); err != nil {
+		add(SeverityError, "stripe_price_map_invalid", fmt.Sprintf("STRIPE_PRICE_MAP is not valid JSON: %v", err))
+	} else {
+		resolved := 0
+		for _, tier := range requiredCatalogTiers {
+			for _, period := range requiredCatalogPeriods {
+				key := tier + ":" + period
+				id := prices[key]
+				switch {
+				case id == "":
+					add(SeverityError, "stripe_price_missing", fmt.Sprintf("STRIPE_PRICE_MAP has no %q entry; that tier/interval checkout cannot start", key))
+				case !strings.HasPrefix(id, "price_") || strings.ContainsAny(id, "/?#"):
+					add(SeverityError, "stripe_price_malformed", fmt.Sprintf("STRIPE_PRICE_MAP key %q is not a Stripe price id (price_...)", key))
+				default:
+					resolved++
+				}
+			}
+		}
+		report.Facts["stripe_prices"] = fmt.Sprintf("%d/%d", resolved, len(requiredCatalogTiers)*len(requiredCatalogPeriods))
+	}
+	report.Manual = append(report.Manual,
+		"Stripe Billing Portal configuration and the webhook endpoint's event list are set in the Stripe dashboard. See docs/runbooks/STRIPE_BILLING_MIGRATION.md.")
+}
+
 // Execute runs every check and returns a structured report.
 func (uc *VerifyBillingConfigUseCase) Execute() BillingConfigReport {
 	report := BillingConfigReport{
 		OK:    true,
 		Facts: map[string]string{},
 	}
+	add := report.add
 
-	if uc.lsClient == nil {
-		report.Skipped = true
-		report.Facts["billing"] = "not configured (no LemonSqueezy client)"
-		return report
+	if uc.stripeConfigured() {
+		uc.verifyStripe(&report)
 	}
-
-	add := func(sev, code, msg string) {
-		report.Issues = append(report.Issues, BillingConfigIssue{Severity: sev, Code: code, Message: msg})
-		if sev == SeverityError {
-			report.OK = false
+	if uc.lsClient == nil {
+		if !uc.stripeConfigured() {
+			report.Skipped = true
+			report.Facts["billing"] = "not configured (no LemonSqueezy or Stripe config)"
 		}
+		return report
 	}
 
 	// 1. Store ID present.

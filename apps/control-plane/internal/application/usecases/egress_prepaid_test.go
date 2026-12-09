@@ -8,13 +8,19 @@ import (
 	"github.com/allsource/control-plane/internal/infrastructure/clients"
 )
 
+// prepaidTestCore models Core's egress ledger for payments: a credit adds bytes to prepaid,
+// a refund reverses a whole payment once, and available is prepaid minus reversed.
 type prepaidTestCore struct {
 	clients.CoreClient
 	values   map[string]any
 	credited map[string]uint64
 	refunded map[string]bool
 	tenant   string
+	prepaid  uint64
+	reversed uint64
 }
+
+func (c *prepaidTestCore) available() uint64 { return c.prepaid - c.reversed }
 
 func (c *prepaidTestCore) SetConfig(_ context.Context, request clients.SetConfigRequest) error {
 	c.values[request.Key] = request.Value
@@ -23,21 +29,48 @@ func (c *prepaidTestCore) SetConfig(_ context.Context, request clients.SetConfig
 func (c *prepaidTestCore) GetConfig(_ context.Context, key string) (*clients.ConfigEntryResponse, error) {
 	v, ok := c.values[key]
 	if !ok {
-		return nil, fmt.Errorf("missing binding")
+		return nil, clients.ErrConfigNotFound
 	}
 	return &clients.ConfigEntryResponse{Value: v}, nil
 }
 func (c *prepaidTestCore) ChangeEgress(_ context.Context, tenant string, command map[string]any) error {
 	c.tenant = tenant
 	id, validID := command["payment_id"].(string)
-	bytes, validBytes := command["bytes"].(uint64)
-	refunded, validRefund := command["refunded"].(bool)
-	if !validID || !validBytes || !validRefund {
+	if !validID {
 		return fmt.Errorf("invalid ledger command")
 	}
-	c.credited[id] = bytes
-	c.refunded[id] = c.refunded[id] || refunded
+	if command["operation"] == "refund" {
+		if _, ok := c.credited[id]; !ok {
+			return fmt.Errorf("refund of unknown payment %s", id)
+		}
+		c.reverse(id)
+		return nil
+	}
+	bytes, validBytes := command["bytes"].(uint64)
+	refunded, validRefund := command["refunded"].(bool)
+	if !validBytes || !validRefund {
+		return fmt.Errorf("invalid ledger command")
+	}
+	if prior, ok := c.credited[id]; ok {
+		if prior != bytes {
+			return fmt.Errorf("payment %s already credited with other bytes", id)
+		}
+	} else {
+		c.credited[id] = bytes
+		c.prepaid += bytes
+	}
+	if refunded {
+		c.reverse(id)
+	}
 	return nil
+}
+
+func (c *prepaidTestCore) reverse(id string) {
+	if c.refunded[id] {
+		return
+	}
+	c.refunded[id] = true
+	c.reversed += c.credited[id]
 }
 
 type prepaidTestProvider struct {

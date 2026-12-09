@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/allsource/control-plane/internal/application/usecases"
+	"github.com/allsource/control-plane/internal/application/usecases/billing"
 	"github.com/allsource/control-plane/internal/domain"
 	"github.com/allsource/control-plane/internal/domain/entities"
 )
@@ -84,6 +85,73 @@ type BillingHandler struct {
 	setOverageEnabledUC   *usecases.SetOverageEnabledUseCase
 	getProjectedChargesUC *usecases.GetProjectedChargesUseCase
 	getCatalogUC          *usecases.GetCatalogUseCase
+	regionalCatalogs      map[string]*usecases.GetCatalogUseCase
+	stripeCatalogs        map[string]*usecases.GetCatalogUseCase
+	stripeCheckoutUC      *usecases.StripeCheckoutUseCase
+	stripeDefaultCatalog  *usecases.GetCatalogUseCase
+	stripeInvoices        *billing.StripeInvoicesUseCase
+}
+
+// WithStripeInvoices enables audited provider invoice reads for administrators.
+func (h *BillingHandler) WithStripeInvoices(uc *billing.StripeInvoicesUseCase) *BillingHandler {
+	h.stripeInvoices = uc
+	return h
+}
+
+// GetStripeInvoices requires an administrator and retains Stripe cursor pagination.
+func (h *BillingHandler) GetStripeInvoices(c *gin.Context) {
+	if h.stripeInvoices == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Stripe invoices unavailable"})
+		return
+	}
+	admin, err := GetAdminAuthContext(c)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "admin authentication required"})
+		return
+	}
+	page, err := h.stripeInvoices.Execute(c.Request.Context(), c.Query("starting_after"), admin.UserID)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Stripe invoices unavailable"})
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, page)
+}
+
+// WithStripeCheckout switches new checkouts and the default catalog together.
+func (h *BillingHandler) WithStripeCheckout(uc *usecases.StripeCheckoutUseCase) *BillingHandler {
+	h.stripeCheckoutUC = uc
+	h.stripeDefaultCatalog = h.stripeCatalogs["GBP"]
+	return h
+}
+
+// WithStripeCatalogs provides a separate verification surface before cutover.
+func (h *BillingHandler) WithStripeCatalogs(catalogs map[string]*usecases.GetCatalogUseCase) *BillingHandler {
+	h.stripeCatalogs = catalogs
+	return h
+}
+
+// GetStripeCatalog never falls back to Lemon Squeezy when Stripe is unavailable.
+func (h *BillingHandler) GetStripeCatalog(c *gin.Context) {
+	currency := c.Query("currency")
+	uc := h.stripeCatalogs[currency]
+	if uc == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Stripe pricing unavailable"})
+		return
+	}
+	cat, err := uc.Execute(c.Request.Context(), time.Now())
+	if err != nil || cat.Currency != currency {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Stripe pricing unavailable"})
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, cat)
+}
+
+// WithRegionalCatalogs selects independently cached prices by currency.
+func (h *BillingHandler) WithRegionalCatalogs(catalogs map[string]*usecases.GetCatalogUseCase) *BillingHandler {
+	h.regionalCatalogs = catalogs
+	return h
 }
 
 // NewBillingHandler creates a new BillingHandler.
@@ -130,6 +198,30 @@ func (h *BillingHandler) ChangePlan(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+// SubscriptionCurrency uses the authenticated tenant's existing subscription.
+func (h *BillingHandler) SubscriptionCurrency(c *gin.Context) {
+	if h.changePlanUC == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "billing unavailable"})
+		return
+	}
+	currency, err := h.changePlanUC.SubscriptionCurrency(c.Request.Context(), c.GetString("auth_tenant_id"))
+	if err != nil {
+		h.handleBillingError(c, err)
+		return
+	}
+	provider, err := h.changePlanUC.SubscriptionProvider(c.GetString("auth_tenant_id"))
+	if err != nil {
+		h.handleBillingError(c, err)
+		return
+	}
+	hasSubscription, err := h.changePlanUC.HasSubscription(c.GetString("auth_tenant_id"))
+	if err != nil {
+		h.handleBillingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"currency": currency, "provider": provider, "has_subscription": hasSubscription})
+}
+
 // GetCatalog handles GET /api/v1/billing/catalog — public pricing catalog read
 // live from LemonSqueezy (the source of truth for charged prices). No auth: it
 // only exposes public list prices. Returns an empty catalog if LS isn't
@@ -139,7 +231,27 @@ func (h *BillingHandler) GetCatalog(c *gin.Context) {
 		c.JSON(http.StatusOK, usecases.Catalog{Currency: "USD", Tiers: nil})
 		return
 	}
-	cat, err := h.getCatalogUC.Execute(c.Request.Context(), time.Now())
+	provider, currency := c.Query("provider"), c.Query("currency")
+	uc, catalogs := h.getCatalogUC, h.regionalCatalogs
+	if provider == "stripe" || (provider == "" && h.stripeDefaultCatalog != nil) {
+		uc, catalogs = h.stripeCatalogs["GBP"], h.stripeCatalogs
+	}
+	if currency != "" && catalogs != nil {
+		uc = catalogs[currency]
+		if uc == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "pricing unavailable for currency"})
+			return
+		}
+	}
+	if uc == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "pricing unavailable"})
+		return
+	}
+	cat, err := uc.Execute(c.Request.Context(), time.Now())
+	if err == nil && c.Query("currency") != "" && cat.Currency != "" && cat.Currency != c.Query("currency") {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "pricing currency mismatch"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -161,7 +273,17 @@ func (h *BillingHandler) CreateCheckout(c *gin.Context) {
 		req.TenantID = tid
 	}
 
-	result, err := h.createCheckoutUC.Execute(c.Request.Context(), req)
+	var result *usecases.CheckoutResult
+	var err error
+	switch {
+	case h.stripeCheckoutUC != nil:
+		result, err = h.stripeCheckoutUC.Execute(c.Request.Context(), req, c.GetHeader("Idempotency-Key"))
+	case h.createCheckoutUC != nil:
+		result, err = h.createCheckoutUC.Execute(c.Request.Context(), req)
+	default:
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "billing unavailable"})
+		return
+	}
 	if err != nil {
 		h.handleBillingError(c, err)
 		return
@@ -186,6 +308,10 @@ func (h *BillingHandler) GetPortal(c *gin.Context) {
 	}
 
 	result, err := h.getPortalUC.Execute(c.Request.Context(), tenantID)
+	if errors.Is(err, usecases.ErrNoPortalSubscription) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no billing subscription to manage"})
+		return
+	}
 	if err != nil {
 		h.handleBillingError(c, err)
 		return
@@ -237,7 +363,7 @@ func (h *BillingHandler) EnableOverage(c *gin.Context) {
 		return
 	}
 
-	result, err := h.setOverageEnabledUC.Execute(tenantID, true)
+	result, err := h.setOverageEnabledUC.Execute(c.Request.Context(), tenantID, true)
 	if err != nil {
 		h.handleBillingError(c, err)
 		return
@@ -257,7 +383,7 @@ func (h *BillingHandler) DisableOverage(c *gin.Context) {
 		return
 	}
 
-	result, err := h.setOverageEnabledUC.Execute(tenantID, false)
+	result, err := h.setOverageEnabledUC.Execute(c.Request.Context(), tenantID, false)
 	if err != nil {
 		h.handleBillingError(c, err)
 		return
@@ -294,6 +420,8 @@ func (h *BillingHandler) handleBillingError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, domain.ErrTenantNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, usecases.ErrActiveSubscription):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "hint": "change the plan with POST /api/v1/billing/change-plan or open GET /api/v1/billing/portal"})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	}

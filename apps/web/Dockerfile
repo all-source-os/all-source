@@ -24,7 +24,7 @@ ARG NEXT_PUBLIC_POSTHOG_KEY=
 ARG NEXT_PUBLIC_POSTHOG_HOST=https://eu.i.posthog.com
 ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY=
 
-RUN apk add --no-cache libc6-compat
+RUN apk add --no-cache libc6-compat nodejs
 
 WORKDIR /app
 
@@ -43,6 +43,11 @@ COPY apps/web/package.json apps/web/
 
 # Install dependencies (cached layer if package.jsons unchanged)
 RUN bun install
+
+RUN ILA_IP_LOCATION_DB=user ILA_DATA_DIR=/app/geoip-data ILA_TMP_DATA_DIR=/tmp/geoip-update \
+    ILA_AUTO_UPDATE=false ILA_SKIP_INITIAL_RELOAD=true \
+    timeout -k 15 240 node --input-type=module -e 'const { update } = await import("./node_modules/ip-location-api/src/db.mjs"); await update();' \
+    && for f in 4-1 4-2 4-3 6-1 6-2 6-3; do test -s "/app/geoip-data/g/$f.dat" || exit 1; done
 
 # Copy tooling configs (shared across packages)
 COPY tooling/typescript tooling/typescript
@@ -119,6 +124,7 @@ RUN apk add --no-cache tini wget && \
 # Standalone preserves monorepo structure, so paths must match
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
 COPY --from=builder /app/apps/web/public ./apps/web/public
+COPY --from=builder /app/geoip-data ./geoip-data
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
 
 USER nextjs

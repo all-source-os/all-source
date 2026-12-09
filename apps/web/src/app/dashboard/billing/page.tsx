@@ -18,6 +18,7 @@ import { UsageChart } from "@/components/billing/usage-chart";
 import { FadeIn } from "@/components/ui/fade-in";
 import { useDashboardStats } from "@/hooks/use-dashboard-stats";
 import { apiClient } from "@/lib/api/client";
+import { openBillingPortal } from "@/lib/billing-portal";
 import { siteConfig } from "@/lib/config";
 import {
   type Catalog,
@@ -41,11 +42,20 @@ const paidTierIds = siteConfig.pricing
   .filter((plan) => !plan.isEnterprise && !plan.isSelfHost)
   .map((plan) => plan.tier);
 
-async function loadBillingCatalog(): Promise<Catalog | null> {
-  const response = await fetch("/api/billing/catalog");
-  if (!response.ok) return null;
-  const catalog = (await response.json()) as Catalog;
-  return catalog?.tiers?.length ? catalog : null;
+type BillingState = {
+  catalog: Catalog | null;
+  // True when the tenant has a provider subscription or customer the portal can open.
+  hasBillingRecord: boolean;
+};
+
+async function loadBillingState(): Promise<BillingState> {
+  const response = await fetch("/api/billing/catalog?subscriber=1");
+  if (!response.ok) return { catalog: null, hasBillingRecord: false };
+  const body = (await response.json()) as Catalog & { has_subscription?: boolean };
+  return {
+    catalog: body?.tiers?.length ? body : null,
+    hasBillingRecord: body?.has_subscription === true,
+  };
 }
 
 export default function BillingPage() {
@@ -54,6 +64,7 @@ export default function BillingPage() {
   const [isYearly, setIsYearly] = useState(false);
   const [requestedTier, setRequestedTier] = useState<string | null>(null);
   const [isLoadingPortal, setIsLoadingPortal] = useState(false);
+  const [portalError, setPortalError] = useState<string | null>(null);
   // The tier whose checkout is currently being created (button shows a spinner).
   const [upgradingTier, setUpgradingTier] = useState<string | null>(null);
   // Set after returning from checkout / an in-place plan change.
@@ -77,11 +88,13 @@ export default function BillingPage() {
     }
   }, []);
   // Live LemonSqueezy prices (source of truth) fetched via the catalog proxy.
-  const { data: catalog = null } = useSWR("/api/billing/catalog", loadBillingCatalog, {
+  const { data: billing } = useSWR("/api/billing/catalog?subscriber=1", loadBillingState, {
     dedupingInterval: 2_000,
-    refreshInterval: (latest) => (latest?.tiers?.length ? 300_000 : 5_000),
+    refreshInterval: (latest) => (latest?.catalog ? 300_000 : 5_000),
     revalidateOnFocus: false,
   });
+  const catalog = billing?.catalog ?? null;
+  const hasBillingRecord = billing?.hasBillingRecord ?? false;
   const yearlySavings = minimumAnnualSavingsPercent(catalog, paidTierIds);
 
   // Canonical tier id (self-host | indie | studio | scale | enterprise) — the
@@ -110,16 +123,15 @@ export default function BillingPage() {
 
   const handleManageSubscription = async () => {
     setIsLoadingPortal(true);
-    try {
-      const response = await apiClient.getBillingPortal(tenant?.id);
-      if (response.data?.portal_url) {
-        window.open(response.data.portal_url, "_blank");
-      }
-    } catch (error) {
-      console.error("Failed to get billing portal:", error);
-    } finally {
-      setIsLoadingPortal(false);
-    }
+    setPortalError(null);
+    const tab = window.open("", "_blank");
+    const error = await openBillingPortal(
+      () => apiClient.getBillingPortal(),
+      tab,
+      (url) => window.location.assign(url)
+    );
+    setPortalError(error);
+    setIsLoadingPortal(false);
   };
 
   // Only the self-serve paid tiers (indie/studio/scale) have a real LemonSqueezy
@@ -138,6 +150,13 @@ export default function BillingPage() {
   ) => {
     if (planTier === "enterprise") {
       window.open("mailto:sales@wolventech.com?subject=Enterprise%20Plan%20Inquiry", "_blank");
+      return;
+    }
+    if (
+      !catalog?.currency ||
+      !catalog.tiers.some((tier) => tier.tier === planTier && tier[billingPeriod])
+    ) {
+      setPlanError("Current price is unavailable. Refresh pricing before choosing a plan.");
       return;
     }
     setUpgradingTier(planTier);
@@ -168,6 +187,7 @@ export default function BillingPage() {
         tenantId: tenant?.id,
         email: user?.email,
         redirectUrl: `${window.location.origin}/dashboard/billing?checkout=success`,
+        currency: catalog.currency,
       });
       if (response.data?.checkout_url) {
         window.location.href = response.data.checkout_url;
@@ -244,16 +264,27 @@ export default function BillingPage() {
             <h1 className="text-2xl font-bold tracking-tight md:text-3xl">Billing & Usage</h1>
             <p className="mt-1 text-muted-foreground">Manage your subscription and monitor usage</p>
           </div>
-          {currentTier !== "self-host" && (
-            <Button variant="outline" onClick={handleManageSubscription} disabled={isLoadingPortal}>
-              {isLoadingPortal ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <CreditCard className="mr-2 h-4 w-4" />
+          {hasBillingRecord && (
+            <div className="flex flex-col items-start gap-2 sm:items-end">
+              <Button
+                variant="outline"
+                onClick={handleManageSubscription}
+                disabled={isLoadingPortal}
+              >
+                {isLoadingPortal ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <CreditCard className="mr-2 h-4 w-4" />
+                )}
+                Manage Subscription
+                <ExternalLink className="ml-2 h-4 w-4" />
+              </Button>
+              {portalError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {portalError}
+                </p>
               )}
-              Manage Subscription
-              <ExternalLink className="ml-2 h-4 w-4" />
-            </Button>
+            </div>
           )}
         </div>
       </FadeIn>
@@ -437,8 +468,8 @@ export default function BillingPage() {
           />
           {catalog?.stale && catalog.fetched_at && (
             <p className="text-sm text-muted-foreground" role="status">
-              Prices last confirmed with Lemon Squeezy {catalog.fetched_at.slice(0, 10)}. Checkout
-              shows the current total before payment.
+              Prices last confirmed {catalog.fetched_at.slice(0, 10)}. Checkout shows the current
+              total before payment.
             </p>
           )}
         </div>
@@ -461,8 +492,9 @@ export default function BillingPage() {
             <div>
               <h3 className="font-medium">Can I downgrade my plan?</h3>
               <p className="text-sm text-muted-foreground">
-                Yes, you can downgrade at any time. The change will take effect at the end of your
-                current billing period.
+                Yes, you can change plans at any time. Plan changes on an active subscription apply
+                immediately; your payment provider prorates the difference. Starting a paid plan
+                from the free tier opens checkout.
               </p>
             </div>
             <div>

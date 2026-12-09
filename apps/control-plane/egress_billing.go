@@ -48,7 +48,7 @@ func (cp *ControlPlane) egressCheckout(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "prepaid_checkout_unavailable"})
 		return
 	}
-	result, err := cp.egressPrepaid.Checkout(c.Request.Context(), tenant, request.Pack, "")
+	result, err := cp.egressPrepaid.PackCheckout(c.Request.Context(), tenant, request.Pack)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "prepaid_checkout_unavailable", "message": "Prepaid checkout is not configured or its live product could not be verified. Contact your workspace owner."})
 		return

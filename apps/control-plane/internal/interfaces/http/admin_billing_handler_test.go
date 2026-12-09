@@ -20,8 +20,7 @@ func setupAdminBillingHandler(t *testing.T) (*AdminBillingHandler, *persistence.
 	repo := persistence.NewMemoryTenantRepository()
 	auditRepo := persistence.NewMemoryAuditRepository()
 
-	// Revenue and dunning use cases don't require LSClient
-	revenueUC := billing.NewAdminRevenueUseCase(repo, auditRepo, nil)
+	revenueUC := billing.NewAdminRevenueUseCase(repo, auditRepo)
 	dunningUC := billing.NewAdminDunningUseCase(repo, auditRepo)
 
 	// Invoices and refund use cases require LSClient — nil for these tests
@@ -94,6 +93,50 @@ func TestAdminBillingGetRevenue_Basic(t *testing.T) {
 	}
 	if _, ok := links["invoices"]; !ok {
 		t.Error("missing invoices link")
+	}
+}
+
+func TestAdminBillingGetRevenue_ReportsCurrencyAndProvider(t *testing.T) {
+	handler, repo := setupAdminBillingHandler(t)
+
+	now := time.Now()
+	seedTenants(t, repo, []*entities.Tenant{
+		{
+			ID: "t-1", Name: "Stripe Corp", Status: entities.TenantStatusActive,
+			CreatedAt: now.AddDate(0, -3, 0), UpdatedAt: now,
+			Metadata: map[string]interface{}{
+				"subscription": &entities.SubscriptionMetadata{Tier: "indie", Status: "active", PaymentProvider: "stripe"},
+			},
+		},
+	})
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/admin/billing/revenue?range=30d", http.NoBody)
+	setAdminAuth(c)
+
+	handler.GetRevenue(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (body: %s)", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		Currency   string `json:"currency"`
+		Basis      string `json:"basis"`
+		ByProvider map[string]struct {
+			MRR float64 `json:"mrr"`
+		} `json:"by_provider"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal error: %v", err)
+	}
+	if resp.Currency != "USD" || resp.Basis != "list_price" {
+		t.Errorf("expected currency=USD basis=list_price, got %q %q", resp.Currency, resp.Basis)
+	}
+	if got := resp.ByProvider["stripe"].MRR; got != 24.99 {
+		t.Errorf("expected by_provider.stripe.mrr=24.99, got %v", got)
 	}
 }
 

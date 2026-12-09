@@ -436,7 +436,7 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
         feature: "Multi-tenancy / RBAC / billing",
         allsource: "yes (Control Plane)",
         competitor: "no",
-        note: "Tenants, RBAC, LemonSqueezy billing, and x402 are built in for AllSource. For a library like stoolap, tenancy and billing are your app's job.",
+        note: "Tenants, RBAC, built-in billing, and x402 are built in for AllSource. For a library like stoolap, tenancy and billing are your app's job.",
       },
       {
         feature: "x402 per-call agent payments",

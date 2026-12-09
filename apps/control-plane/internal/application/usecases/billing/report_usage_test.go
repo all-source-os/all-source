@@ -264,6 +264,53 @@ func TestReportUsage_NoSubscriptionItemID(t *testing.T) {
 	}
 }
 
+// failSecondReport fails the second ReportUsage call only.
+type failSecondReport struct {
+	mockLSClient
+	calls int
+}
+
+func (m *failSecondReport) ReportUsage(ctx context.Context, req clients.ReportUsageRequest) error {
+	m.calls++
+	if m.calls == 2 {
+		return fmt.Errorf("ls unavailable")
+	}
+	return m.mockLSClient.ReportUsage(ctx, req)
+}
+
+// Asserts a failed queries report leaves the events delta stored, so a retry reports only the queries delta.
+func TestReportUsage_PartialFailureNeverReportsTwice(t *testing.T) {
+	repo := persistence.NewMemoryTenantRepository()
+	auditRepo := persistence.NewMemoryAuditRepository()
+	if err := repo.Save(&entities.Tenant{
+		ID:     "t1",
+		Name:   "test-tenant",
+		Status: entities.TenantStatusActive,
+		Metadata: map[string]interface{}{
+			"overage":      &entities.OverageMetadata{Enabled: true, EventRate: 0.001, QueryRate: 0.002},
+			"quotas":       &entities.QuotaMetadata{EventsQuota: 10000, QueriesQuota: 5000, EventsUsed: 12000, QueriesUsed: 7000},
+			"subscription": &entities.SubscriptionMetadata{Tier: "pro", SubscriptionItemID: "si_1"},
+		},
+	}); err != nil {
+		t.Fatalf("save tenant: %v", err)
+	}
+	lsClient := &failSecondReport{}
+	uc := NewReportUsageUseCase(repo, auditRepo, lsClient, NewCalculateOverageUseCase(repo))
+
+	if _, err := uc.Execute(context.Background(), "t1"); err == nil {
+		t.Fatal("queries failure not returned")
+	}
+	if _, err := uc.Execute(context.Background(), "t1"); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(lsClient.reportedUsages) != 2 {
+		t.Fatalf("reports=%d, want events once and queries once", len(lsClient.reportedUsages))
+	}
+	if lsClient.reportedUsages[0].Quantity != 2000 || lsClient.reportedUsages[1].Quantity != 2000 {
+		t.Fatalf("reported quantities=%v", lsClient.reportedUsages)
+	}
+}
+
 func TestReportUsage_BothOverage(t *testing.T) {
 	repo := persistence.NewMemoryTenantRepository()
 	auditRepo := persistence.NewMemoryAuditRepository()

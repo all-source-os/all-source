@@ -23,6 +23,9 @@ import (
 // dedupe, see docs/contracts/email-events §Dedupe).
 var ErrVersionConflict = errors.New("core: version conflict")
 
+// ErrConfigNotFound is returned by GetConfig when Core answers 404 for the key.
+var ErrConfigNotFound = errors.New("core: config entry not found")
+
 // CoreClient defines typed methods for communicating with the Core service (Rust, port 3900).
 type CoreClient interface {
 	// Tenant management
@@ -971,6 +974,9 @@ func (c *coreClient) GetConfig(ctx context.Context, key string) (*ConfigEntryRes
 		SetResult(&result).
 		Get("/api/v1/config/" + key)
 
+	if err == nil && resp != nil && resp.StatusCode() == http.StatusNotFound {
+		return nil, ErrConfigNotFound
+	}
 	if err := c.handleError(span, resp, err); err != nil {
 		return nil, err
 	}

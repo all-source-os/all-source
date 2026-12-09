@@ -108,6 +108,38 @@ func (uc *UpdateSubscriptionMetadataUseCase) UpsertSubscription(
 	return primary.Tier, primary.SubscriptionID, nil
 }
 
+// UpsertSubscriptionIfChanged is UpsertSubscription that writes nothing when
+// subID already stores ref: no tenant update and no audit row. changed reports
+// whether a write happened.
+func (uc *UpdateSubscriptionMetadataUseCase) UpsertSubscriptionIfChanged(
+	tenantID, subID string, ref entities.SubscriptionRef,
+) (effectiveTier string, changed bool, err error) {
+	unlock := uc.locks.lock(tenantID)
+	defer unlock()
+
+	tenant, err := uc.tenantRepo.FindByID(tenantID)
+	if err != nil {
+		return "", false, err
+	}
+	subs := extractSubscriptionsMap(tenant.Metadata)
+	if subs == nil {
+		subs = map[string]entities.SubscriptionRef{}
+	}
+	if stored, ok := subs[subID]; ok && stored == ref {
+		return entities.PrimarySubscriptionFor(subs, providerLemonSqueezy).Tier, false, nil
+	}
+	subs[subID] = ref
+
+	primary := entities.PrimarySubscriptionFor(subs, providerLemonSqueezy)
+	if _, err := uc.applyLocked(tenant, &entities.TenantBillingMetadata{
+		Subscription:  primary,
+		Subscriptions: subs,
+	}); err != nil {
+		return "", false, err
+	}
+	return primary.Tier, true, nil
+}
+
 // Execute updates the subscription, quotas, and overage metadata for a tenant.
 // It merges billing fields into the existing metadata without overwriting
 // non-billing fields.

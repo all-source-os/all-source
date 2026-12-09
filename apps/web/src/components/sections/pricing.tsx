@@ -107,8 +107,8 @@ export default function PricingSection({
           className="mx-auto mb-6 max-w-3xl text-center text-sm text-muted-foreground"
           role="status"
         >
-          Prices last confirmed with Lemon Squeezy {activeCatalog.fetched_at.slice(0, 10)}. Checkout
-          shows the current total before payment.
+          Prices last confirmed {activeCatalog.fetched_at.slice(0, 10)}. Checkout shows the current
+          total before payment.
         </p>
       )}
 

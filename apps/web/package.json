@@ -29,6 +29,7 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
+    "ip-location-api": "5.0.2",
     "lucide-react": "^1.8.0",
     "motion": "^12.29.2",
     "next": "16.3.5",
