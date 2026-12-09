@@ -1,0 +1,21 @@
+scene type=sequence
+participant Curator "Hub curator"
+participant Engineer "Engineer"
+participant Agent "Claude or Codex"
+participant Router "howl router"
+participant Pack "wolf-pack (pack)"
+participant Store "AllSource"
+beat curate "1. Build the hub":
+  Curator -> Pack "pack submit, review"
+  Pack -> Store "hub.entry events"
+  Curator -> Pack "pack index"
+  Pack -> Store "embed in Prime"
+beat ask "2. Engineer asks":
+  Engineer -> Agent "write up this meeting"
+  Agent -> Router "find a skill"
+  Router -> Pack "pack route"
+  Pack -> Store "rank by meaning"
+  Router <- Pack "use trail-notes"
+beat use "3. Install and use":
+  Agent -> Agent "install trail-pack"
+  Engineer <- Agent "notes, owners, dates"

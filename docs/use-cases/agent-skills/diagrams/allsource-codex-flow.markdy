@@ -1,0 +1,25 @@
+scene type=sequence
+participant Codex "Codex session"
+participant Cn "chronis (cn)"
+participant CnStore ".chronis/"
+participant Prime "Prime (MCP)"
+participant PrimeStore "~/.prime"
+participant Core "AllSource Core"
+beat pick "1. Pick work":
+  Codex -> Cn "cn ready --toon"
+  Cn -> CnStore "fold task events"
+  Codex <- Cn "ready table"
+  Codex -> Cn "cn claim <id>"
+  Cn -> CnStore "append claimed"
+beat recall "2. Recall context":
+  Codex -> Prime "prime_recall"
+  Prime -> PrimeStore "read graph"
+  Codex <- Prime "nodes + edges"
+beat learn "3. Remember":
+  Codex -> Prime "prime_add_node"
+  Prime -> PrimeStore "append event"
+  PrimeStore ~> Core "push every 1s"
+beat finish "4. Finish":
+  Codex -> Cn "cn done <id>"
+  Cn -> CnStore "append done"
+  CnStore ~> Core "cn sync"

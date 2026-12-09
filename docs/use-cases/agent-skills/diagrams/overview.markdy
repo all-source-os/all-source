@@ -1,0 +1,25 @@
+scene type=architecture
+layout LR
+user Engineer "Engineer"
+user Curator "Hub curator"
+runtime Agents "Claude or Codex"
+service Pack "wolf-pack (pack)"
+service Router "Find a skill: router"
+service Ritual "Plan and ship: ritual"
+service Recall "Remember: Prime"
+database AllSource "AllSource on laptop"
+browser Panel "AllSource web panel"
+beat reveal "Overview":
+  show $nodes stagger=50ms
+beat work "Everyday work":
+  Engineer -> Agents "asks"
+  Agents -> Router "which skill?"
+  Agents -> Ritual "build feature"
+  Agents -> Recall "what did we decide?"
+  Curator -> Pack "submit, review"
+  Pack -> AllSource "catalogue events"
+  Router -> AllSource "pack route"
+  Ritual -> AllSource "tasks"
+  Recall -> AllSource "memory"
+beat share "Shared":
+  AllSource ~> Panel "sync"

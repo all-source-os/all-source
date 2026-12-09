@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1472 1184" width="1472" height="1184">
+  <defs>
+    <!-- Embedded Typography & Anti-Aliasing -->
+    <style>
+      text {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+        text-rendering: geometricPrecision;
+        -webkit-font-smoothing: antialiased;
+      }
+      .markdy-svg-text {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+        text-rendering: geometricPrecision;
+        -webkit-font-smoothing: antialiased;
+      }
+      .markdy-svg-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        text-rendering: geometricPrecision;
+        -webkit-font-smoothing: antialiased;
+      }
+    </style>
+
+    <!-- Drop Shadow Filter -->
+    <filter id="markdy-node-shadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#020617" flood-opacity="0.12"/>
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#020617" flood-opacity="0.08"/>
+    </filter>
+
+    <!-- Grid Patterns -->
+    <pattern id="markdy-grid-minor" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(15, 23, 42, 0.06)" stroke-width="1" stroke-opacity="0.5"/>
+    </pattern>
+    <pattern id="markdy-grid-major" width="160" height="160" patternUnits="userSpaceOnUse">
+      <path d="M 160 0 L 0 0 0 160" fill="none" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1.2" stroke-opacity="0.6"/>
+    </pattern>
+
+    <!-- Arrowhead Markers -->
+    <marker id="arrow-request" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1.5 1.6 L 9 5 L 1.5 8.4 L 3.4 5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrow-response" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1.5 1.6 L 9 5 L 1.5 8.4" fill="none" stroke="#a78bfa" stroke-width="1.4"/>
+    </marker>
+    <marker id="arrow-event" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <circle cx="5" cy="5" r="3" fill="#f59e0b"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  
+  <rect width="100%" height="100%" fill="#f6f8fc"/>
+  <rect width="100%" height="100%" fill="url(#markdy-grid-minor)"/>
+  <rect width="100%" height="100%" fill="url(#markdy-grid-major)"/>
+  
+  <!-- Main Scene Content -->
+  <g class="markdy-camera-layer">
+  <!-- Sequence Layer -->
+  <g class="markdy-sequence-layer">
+    <line class="markdy-sequence-lifeline" x1="164" y1="128" x2="164" y2="1148" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.85"/>
+    <circle class="markdy-sequence-lifeline-cap" cx="164" cy="1148" r="2.5" fill="#64748b" opacity="0.85"/>
+    <line class="markdy-sequence-lifeline" x1="394" y1="128" x2="394" y2="1148" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.85"/>
+    <circle class="markdy-sequence-lifeline-cap" cx="394" cy="1148" r="2.5" fill="#64748b" opacity="0.85"/>
+    <line class="markdy-sequence-lifeline" x1="622" y1="128" x2="622" y2="1148" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.85"/>
+    <circle class="markdy-sequence-lifeline-cap" cx="622" cy="1148" r="2.5" fill="#64748b" opacity="0.85"/>
+    <line class="markdy-sequence-lifeline" x1="850" y1="128" x2="850" y2="1148" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.85"/>
+    <circle class="markdy-sequence-lifeline-cap" cx="850" cy="1148" r="2.5" fill="#64748b" opacity="0.85"/>
+    <line class="markdy-sequence-lifeline" x1="1082" y1="128" x2="1082" y2="1148" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.85"/>
+    <circle class="markdy-sequence-lifeline-cap" cx="1082" cy="1148" r="2.5" fill="#64748b" opacity="0.85"/>
+    <line class="markdy-sequence-lifeline" x1="1308" y1="128" x2="1308" y2="1148" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.85"/>
+    <circle class="markdy-sequence-lifeline-cap" cx="1308" cy="1148" r="2.5" fill="#64748b" opacity="0.85"/>
+    <rect class="markdy-sequence-activation" x="158" y="230" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="388" y="230" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="388" y="290" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="616" y="290" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="388" y="354" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="158" y="354" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="158" y="418" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="388" y="418" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="388" y="478" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="616" y="478" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="158" y="542" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="844" y="542" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="844" y="602" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="1076" y="602" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="844" y="666" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="158" y="666" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="158" y="726" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="844" y="726" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="844" y="790" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="1076" y="790" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="1076" y="854" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="1302" y="854" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="158" y="914" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="388" y="914" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="388" y="978" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="616" y="978" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="616" y="1038" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <rect class="markdy-sequence-activation" x="1302" y="1038" width="12" height="36" rx="4" fill="#0284c7" opacity="0.9"/>
+    <g class="markdy-sequence-message" data-message="sequence_1" >
+      <line x1="164" y1="248" x2="394" y2="248" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="220" y="236" width="118" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="279" y="248" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">cn ready --toon</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_2" >
+      <line x1="394" y1="308" x2="622" y2="308" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="445.6" y="296" width="124.8" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="508" y="308" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">fold task events</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_3" >
+      <line x1="394" y1="372" x2="164" y2="372" stroke="#a78bfa" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 4" marker-end="url(#arrow-response)"/>
+      <rect x="233.6" y="360" width="90.8" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="279" y="372" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">ready table</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_4" >
+      <line x1="164" y1="436" x2="394" y2="436" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="226.8" y="424" width="104.39999999999999" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="279" y="436" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">cn claim &lt;id&gt;</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_5" >
+      <line x1="394" y1="496" x2="622" y2="496" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="452.4" y="484" width="111.2" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="508" y="496" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">append claimed</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_6" >
+      <line x1="164" y1="560" x2="850" y2="560" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="458.2" y="548" width="97.6" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="507" y="560" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">prime_recall</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_7" >
+      <line x1="850" y1="620" x2="1082" y2="620" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="924" y="608" width="84" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="966" y="620" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">read graph</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_8" >
+      <line x1="850" y1="684" x2="164" y2="684" stroke="#a78bfa" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 4" marker-end="url(#arrow-response)"/>
+      <rect x="454.8" y="672" width="104.39999999999999" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="507" y="684" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">nodes + edges</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_9" >
+      <line x1="164" y1="744" x2="850" y2="744" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="451.4" y="732" width="111.2" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="507" y="744" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">prime_add_node</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_10" >
+      <line x1="850" y1="808" x2="1082" y2="808" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="917.2" y="796" width="97.6" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="966" y="808" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">append event</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_11" >
+      <line x1="1082" y1="872" x2="1308" y2="872" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 6" marker-end="url(#arrow-request)"/>
+      <rect x="1142.8" y="860" width="104.39999999999999" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="1195" y="872" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">push every 1s</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_12" >
+      <line x1="164" y1="932" x2="394" y2="932" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="230.2" y="920" width="97.6" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="279" y="932" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">cn done &lt;id&gt;</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_13" >
+      <line x1="394" y1="996" x2="622" y2="996" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"  marker-end="url(#arrow-request)"/>
+      <rect x="462.6" y="984" width="90.8" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="508" y="996" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">append done</text>
+    </g>
+    <g class="markdy-sequence-message" data-message="sequence_14" >
+      <line x1="622" y1="1056" x2="1308" y2="1056" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 6" marker-end="url(#arrow-request)"/>
+      <rect x="933.2" y="1044" width="63.6" height="24" rx="6" fill="#ffffff" fill-opacity="0.96" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1"/>
+      <text x="965" y="1056" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">cn sync</text>
+    </g>
+  </g>
+  <!-- Node Cards -->
+  <g class="markdy-nodes-layer">
+    <g id="node-Codex" transform="translate(72, 52)" >
+      <rect width="184" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="183" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">Codex session</text>
+    </g>
+    <g id="node-Cn" transform="translate(304, 52)" >
+      <rect width="180" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="179" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">chronis (cn)</text>
+    </g>
+    <g id="node-CnStore" transform="translate(532, 52)" >
+      <rect width="180" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="179" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">.chronis/</text>
+    </g>
+    <g id="node-Prime" transform="translate(760, 52)" >
+      <rect width="180" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="179" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">Prime (MCP)</text>
+    </g>
+    <g id="node-PrimeStore" transform="translate(992, 52)" >
+      <rect width="180" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="179" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">~/.prime</text>
+    </g>
+    <g id="node-Core" transform="translate(1212, 52)" >
+      <rect width="192" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="191" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">AllSource Core</text>
+    </g>
+  </g>
+  </g>
+
+</svg>
