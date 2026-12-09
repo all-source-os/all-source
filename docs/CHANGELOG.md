@@ -4,6 +4,79 @@ All notable changes to AllSource Chronos are documented here.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-09
+
+### Added
+
+- **Work queues on Core views in all four SDKs** (#456): `enqueue`, `list`,
+  `work` (claim, extend, progress, complete, fail, release), `sweep` and
+  `dismiss` in TypeScript, Rust (feature `queue`), Go and Python (sync and
+  async). Each item is its own entity (`queue:<name>:item:<ulid>`) folded into
+  one view per queue by the Query Service; claims use `expected_version`, so two
+  racing workers get one claim and one 409. 46 shared contract fixtures in
+  `sdks/contract`.
+- View validator accepts `status.initial` (which statuses may create a row) and
+  `status.on_reject` (`apply_rest` | `skip_event`).
+- Read-model commits take an atomic `prune` that drops version entries with no
+  row; the Query Service view folder sends one once tombstones pass
+  `ALLSOURCE_VIEW_PRUNE_TOMBSTONES` (default 20000).
+- **Read-model commit retention** (#455): with `ALLSOURCE_READ_MODEL_TRIM`, a
+  trim pass on the leader's compaction tick drops archived commits below each
+  model's newest reset. Restore folds from that reset. Metrics
+  `allsource_read_model_trim_*`, including
+  `allsource_read_model_trim_errors_total{stage}`.
+- `allsource-inspect` gains `text-storage` and `read-models` (`--check-trim`,
+  `--trim-acceptance`).
+- Operators can issue and revoke a managed key for an existing tenant:
+  `POST /api/v1/admin/tenants/:id/api-keys` and
+  `DELETE /api/v1/admin/tenants/:id/api-keys/:key_id` on the control plane.
+- Prime renders a filtered tenant dataset as HTML over MCP in one call.
+- `better-auth-allsource` sends `x-allsource-caller: better_auth.<entity>` on
+  every read and revalidates with ETags; `with_read_ttl` is opt-in.
+- Monitoring: `CoreHydrationRefused` alert on
+  `allsource_hydration_refusals_total`.
+
+### Changed
+
+- Read-model commits (`allsource.read_model.committed`) stay out of Core's
+  resident event set, its indexes, projections and pipelines (#469). Plain
+  ingest refuses them and `read-model:` entities; consumer replay and poll no
+  longer return them.
+- Query Service: view folding runs in production (`VIEWS_FOLD_ENABLED`) and
+  signs its four folding calls with `VIEWS_CORE_API_KEY`, falling back to
+  `CORE_API_KEY`.
+- Hydration admission also counts Parquet footer rows (rows x 2,048,
+  overridable with `ALLSOURCE_RESIDENT_BYTES_PER_EVENT`), so tenants of many
+  small events are refused instead of OOM-killing Core.
+- Core runs on Fly shared-cpu-6x with 12 GB.
+- `auth` supports better-auth core 0.10.
+
+### Fixed
+
+- Entity versions are scoped to the tenant: one tenant's writes no longer move
+  another's `expected_version` or show in its 409 `current_version`.
+- `allsource_compactions_total` and `allsource_compaction_duration_seconds`
+  count every sweep, including `POST /api/v1/compaction/trigger` (#467).
+- Control plane writes audit lines to stdout when `AUDIT_LOG_PATH` is unset,
+  instead of filling the root filesystem with `audit.log` (#467).
+- Grafana plan revenue counts each tenant's plan price once.
+- Offline erasure (`allsource-erase`) accepts archives declaring up to 256 MiB
+  decoded, up from 128 MiB.
+
+### Security
+
+- `GET /api/v1/billing/overage` and `/api/v1/billing/projected-charges` answer
+  for the caller's own tenant; only an admin may name another with
+  `?tenant_id`. Before, any signed-in user could read another tenant's overage
+  settings, quotas and projected charges.
+
+- Alpine runtime images run `apk upgrade` (busybox, OpenSSL HIGH findings).
+- `serde_json` 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
+## [0.30.2] - 2026-11-26
+
+Covers 0.30.0 to 0.30.2.
+
 ### Added
 
 - **Read-cost attribution**: reads are attributed to their source and the cost of

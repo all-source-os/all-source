@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "allsource-core"
-version = "0.30.2"
+version = "0.31.0"
 dependencies = [
  "allsource-prime-models",
  "anyhow",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "allsource-prime"
-version = "0.30.2"
+version = "0.31.0"
 dependencies = [
  "allsource",
  "allsource-core",

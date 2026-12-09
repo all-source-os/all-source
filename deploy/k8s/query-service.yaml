@@ -37,7 +37,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: query-service
-          image: allsource/query-service:0.30.2
+          image: allsource/query-service:0.31.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

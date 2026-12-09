@@ -2,7 +2,7 @@
 title: "AllSource Event Store - Monorepo"
 status: CURRENT
 last_updated: 2026-11-24
-version: "0.30.2"
+version: "0.31.0"
 ---
 
 <div align="center">
