@@ -3,12 +3,18 @@ use allsource_core::{
     domain::entities::Event,
     infrastructure::persistence::{
         ParquetStorage, WALConfig, WriteAheadLog,
+        archive_budget::MAX_DECODED_BYTES_PER_FILE,
         erasure::{ErasureScope, erase_parquet_file, erase_wal_segment},
+        erasure_redaction::{EventRedaction, content_sha256},
         wal::CoveredSegment,
     },
     store::{EventStore, EventStoreConfig},
 };
-use parquet::{arrow::arrow_reader::ParquetRecordBatchReaderBuilder, basic::Compression};
+use parquet::{
+    arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder},
+    basic::Compression,
+    file::properties::WriterProperties,
+};
 use std::{
     fs,
     io::Write,
@@ -18,6 +24,16 @@ use std::{
 
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(10)
+}
+
+fn declared(path: &Path) -> u64 {
+    ParquetRecordBatchReaderBuilder::try_new(fs::File::open(path).unwrap())
+        .unwrap()
+        .metadata()
+        .row_groups()
+        .iter()
+        .map(|group| u64::try_from(group.total_byte_size()).unwrap())
+        .sum()
 }
 
 fn scope() -> ErasureScope {
@@ -88,15 +104,27 @@ fn wal_archives_and_snapshots_stay_erased_across_repeated_restarts() {
 
     for path in &files {
         assert!(
-            erase_parquet_file(&storage_root, path, &scope(), deadline())
-                .unwrap()
-                .removed
+            erase_parquet_file(
+                &storage_root,
+                path,
+                &scope(),
+                MAX_DECODED_BYTES_PER_FILE,
+                deadline()
+            )
+            .unwrap()
+            .removed
                 > 0
         );
         assert_eq!(
-            erase_parquet_file(&storage_root, path, &scope(), deadline())
-                .unwrap()
-                .removed,
+            erase_parquet_file(
+                &storage_root,
+                path,
+                &scope(),
+                MAX_DECODED_BYTES_PER_FILE,
+                deadline()
+            )
+            .unwrap()
+            .removed,
             0
         );
     }
@@ -266,9 +294,15 @@ fn erased_archive_keeps_its_source_codec() {
     let source = codec(&path);
     assert_eq!(source, Compression::SNAPPY);
     assert_eq!(
-        erase_parquet_file(&root, &path, &scope(), deadline())
-            .unwrap()
-            .removed,
+        erase_parquet_file(
+            &root,
+            &path,
+            &scope(),
+            MAX_DECODED_BYTES_PER_FILE,
+            deadline()
+        )
+        .unwrap()
+        .removed,
         1
     );
     assert_eq!(codec(&path), source);
@@ -310,17 +344,154 @@ fn archive_declaring_more_than_128_mib_is_erased() {
     assert!(before > 128 * 1024 * 1024 && before <= 256 * 1024 * 1024);
     let deadline = || Instant::now() + Duration::from_secs(120);
     assert_eq!(
-        erase_parquet_file(&root, &path, &scope(), deadline())
-            .unwrap()
-            .removed,
+        erase_parquet_file(
+            &root,
+            &path,
+            &scope(),
+            MAX_DECODED_BYTES_PER_FILE,
+            deadline()
+        )
+        .unwrap()
+        .removed,
         1
     );
     assert_eq!(
-        erase_parquet_file(&root, &path, &scope(), deadline())
-            .unwrap()
-            .removed,
+        erase_parquet_file(
+            &root,
+            &path,
+            &scope(),
+            MAX_DECODED_BYTES_PER_FILE,
+            deadline()
+        )
+        .unwrap()
+        .removed,
         0
     );
+}
+
+#[test]
+fn erasure_whose_output_declares_over_the_decoded_limit_is_refused() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let storage = ParquetStorage::new(&root).unwrap();
+    let source = event("alpha", "shared");
+    let path = storage
+        .write_atomic_parquet(
+            "alpha",
+            "snapshot.redaction.limit",
+            std::slice::from_ref(&source),
+        )
+        .unwrap();
+    drop(storage);
+    let original = fs::read(&path).unwrap();
+    let redaction = EventRedaction {
+        event_id: source.id,
+        entity_id: "shared".into(),
+        expected_content_sha256: content_sha256(&source.payload, source.metadata.as_ref()).unwrap(),
+        payload: serde_json::json!({"notes": "x".repeat(512 * 1024)}),
+        metadata: None,
+    };
+    let scope = ErasureScope::with_redactions(
+        "alpha".into(),
+        vec!["trainee-private".into()],
+        vec![redaction],
+    )
+    .unwrap();
+    let limit: u64 = 64 * 1024;
+    assert!(declared(&path) <= limit);
+    let error = erase_parquet_file(&root, &path, &scope, limit, deadline()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("erased archive exceeds decoded byte limit"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(fs::read_dir(path.parent().unwrap()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".pending")
+    }));
+}
+
+#[test]
+fn untouched_file_is_not_refused_for_its_reencoded_size() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let storage = ParquetStorage::new(&root).unwrap();
+    let events = (0..4096)
+        .map(|n| {
+            Event::from_strings(
+                "workout.logged".into(),
+                format!("entity-{n}"),
+                "alpha".into(),
+                serde_json::json!({"notes": format!("{}{}", n % 256, "x".repeat(8 * 1024))}),
+                None,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let path = storage
+        .write_atomic_parquet("alpha", "snapshot.untouched.limit", &events)
+        .unwrap();
+    drop((storage, events));
+    // The source keeps a 2 MiB payload dictionary; erasure's writer, at the
+    // default 1 MiB dictionary limit, falls back to plain encoding and declares
+    // far more, so the limit below sits between the two.
+    let reader = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&path).unwrap()).unwrap();
+    let schema = reader.schema().clone();
+    let batches = reader
+        .with_batch_size(64)
+        .build()
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let write = |path: &Path, properties: WriterProperties| {
+        let mut writer = ArrowWriter::try_new(
+            fs::File::create(path).unwrap(),
+            schema.clone(),
+            Some(properties),
+        )
+        .unwrap();
+        for batch in &batches {
+            writer.write(batch).unwrap();
+        }
+        writer.close().unwrap();
+    };
+    write(
+        &path,
+        WriterProperties::builder()
+            .set_compression(Compression::SNAPPY)
+            .set_dictionary_page_size_limit(64 * 1024 * 1024)
+            .build(),
+    );
+    let reencoded = temporary.path().join("reencoded.parquet");
+    write(
+        &reencoded,
+        WriterProperties::builder()
+            .set_compression(Compression::SNAPPY)
+            .build(),
+    );
+    let batch_memory = batches
+        .iter()
+        .map(|batch| batch.get_array_memory_size() as u64)
+        .max()
+        .unwrap();
+    let limit = declared(&path).max(batch_memory);
+    assert!(
+        declared(&reencoded) > limit,
+        "re-encode {} source {} batch {batch_memory}",
+        declared(&reencoded),
+        declared(&path)
+    );
+    let original = fs::read(&path).unwrap();
+
+    let report = erase_parquet_file(&root, &path, &scope(), limit, deadline()).unwrap();
+
+    assert_eq!((report.removed, report.redacted), (0, 0));
+    assert_eq!(fs::read(&path).unwrap(), original);
 }
 
 #[test]
@@ -364,9 +535,27 @@ fn expired_deadline_and_wrong_tenant_leave_archive_unchanged() {
         .unwrap();
     drop(storage);
     let original = fs::read(&path).unwrap();
-    assert!(erase_parquet_file(&root, &path, &scope(), deadline()).is_err());
+    assert!(
+        erase_parquet_file(
+            &root,
+            &path,
+            &scope(),
+            MAX_DECODED_BYTES_PER_FILE,
+            deadline()
+        )
+        .is_err()
+    );
     let beta_scope = ErasureScope::new("beta".into(), vec!["trainee-private".into()]).unwrap();
-    assert!(erase_parquet_file(&root, &path, &beta_scope, Instant::now()).is_err());
+    assert!(
+        erase_parquet_file(
+            &root,
+            &path,
+            &beta_scope,
+            MAX_DECODED_BYTES_PER_FILE,
+            Instant::now()
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(&path).unwrap(), original);
 }
 
@@ -392,9 +581,15 @@ fn an_entirely_erased_snapshot_remains_a_readable_empty_archive() {
         .unwrap();
     drop(storage);
     assert_eq!(
-        erase_parquet_file(&root, &path, &scope(), deadline())
-            .unwrap()
-            .removed,
+        erase_parquet_file(
+            &root,
+            &path,
+            &scope(),
+            MAX_DECODED_BYTES_PER_FILE,
+            deadline()
+        )
+        .unwrap()
+        .removed,
         1
     );
     let reopened = ParquetStorage::new(&root).unwrap();
@@ -405,9 +600,15 @@ fn an_entirely_erased_snapshot_remains_a_readable_empty_archive() {
             .is_empty()
     );
     assert_eq!(
-        erase_parquet_file(&root, &path, &scope(), deadline())
-            .unwrap()
-            .removed,
+        erase_parquet_file(
+            &root,
+            &path,
+            &scope(),
+            MAX_DECODED_BYTES_PER_FILE,
+            deadline()
+        )
+        .unwrap()
+        .removed,
         0
     );
 }
@@ -420,7 +621,16 @@ fn corrupt_archive_and_sequence_floor_fail_closed() {
     fs::create_dir_all(&partition).unwrap();
     let path = partition.join("events.synthetic.parquet");
     fs::write(&path, b"corrupt synthetic archive").unwrap();
-    assert!(erase_parquet_file(&root, &path, &scope(), deadline()).is_err());
+    assert!(
+        erase_parquet_file(
+            &root,
+            &path,
+            &scope(),
+            MAX_DECODED_BYTES_PER_FILE,
+            deadline()
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(&path).unwrap(), b"corrupt synthetic archive");
 
     let wal = WriteAheadLog::new(root.join("wal"), WALConfig::default()).unwrap();

@@ -1,3 +1,4 @@
+use super::archive_budget::declared_bytes;
 use crate::error::{AllSourceError, Result};
 use arrow::record_batch::RecordBatch;
 use parquet::{
@@ -25,6 +26,7 @@ pub(crate) struct ArchiveOutput {
     stem: String,
     compression: Compression,
     max_bytes: u64,
+    max_decoded_bytes: u64,
     split: bool,
     failed: bool,
     parts: Vec<StagedPart>,
@@ -39,6 +41,7 @@ impl ArchiveOutput {
         stem: &str,
         compression: Compression,
         max_bytes: u64,
+        max_decoded_bytes: u64,
         split: bool,
     ) -> Result<Self> {
         let mut components = Path::new(stem).components();
@@ -59,6 +62,7 @@ impl ArchiveOutput {
             },
             compression,
             max_bytes,
+            max_decoded_bytes,
             split,
             failed: false,
             parts: Vec::new(),
@@ -103,14 +107,20 @@ impl ArchiveOutput {
         let metadata = writer.close()?;
         let file = File::open(&temporary).map_err(io_error)?;
         let bytes = file.metadata().map_err(io_error)?.len();
-        if bytes > self.max_bytes {
+        let over_decoded =
+            self.split && declared_bytes(metadata.row_groups())? > self.max_decoded_bytes;
+        if bytes > self.max_bytes || over_decoded {
             drop(file);
             fs::remove_file(&temporary).map_err(io_error)?;
             if !self.split || batch.num_rows() == 1 {
-                return Err(AllSourceError::StorageError(format!(
-                    "Archive output exceeds {} byte file limit",
-                    self.max_bytes
-                )));
+                return Err(AllSourceError::StorageError(if bytes > self.max_bytes {
+                    format!("Archive output exceeds {} byte file limit", self.max_bytes)
+                } else {
+                    format!(
+                        "Archive output exceeds {} decoded byte limit",
+                        self.max_decoded_bytes
+                    )
+                }));
             }
             let middle = batch.num_rows() / 2;
             self.stage_batch(&batch.slice(0, middle))?;

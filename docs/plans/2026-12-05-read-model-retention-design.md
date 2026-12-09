@@ -81,7 +81,7 @@ part is small, step 1 ships alone and step 2 is not bet.
   fsyncs the partition directory (`:249-252`), and returns without renaming when nothing was removed
   (`:238-243`). A crash leaves the temporary; boot cleanup removes only `.parquet.tmp` (`storage.rs:771`).
   `erase_parquet_file` passes `MAX_FILE_BYTES` = 64 MiB (`:31, 352`), refuses files declaring more than
-  `MAX_DECODED_BYTES` = 128 MiB (`:35, 374-376`), streams 64-row batches (`:394`), builds on `ErasureScope`,
+  `MAX_DECODED_BYTES_PER_FILE` = 256 MiB (`archive_budget.rs`), streams 64-row batches, builds on `ErasureScope`,
   which refuses `.` in a tenant id that storage allows (`erasure.rs:64-66`, `storage.rs:1749-1775`), and
   writes with default `WriterProperties` apart from compression (`:389`). The module doc says it is
   offline-only, with writers, replicas and backup jobs stopped (`erasure.rs:1-4`). The offline erasure
@@ -318,7 +318,7 @@ today; `--check-trim` measures the index's and the rewrite's peak RSS.
      leave that repack unresumable (`archive_repack.rs:254-269, 368-369`). Outputs of completed repacks are
      trimmed. The next sweep completes a pending repack, which renames its source out of the listing and so
      changes the digest; a later pass trims its outputs.
-   - `on_disk` (over 64 MiB), `decoded` (over 128 MiB declared), `hard_link`: properties of the file itself.
+   - `on_disk` (over 64 MiB), `decoded` (over 256 MiB declared, `MAX_DECODED_BYTES_PER_FILE`), `hard_link`: properties of the file itself.
    - `layout`: a legacy flat file `<root>/events-*.parquet`, which belongs to tenant `default`
      (`storage.rs:1845-1866`) and which `trim_parquet_file`'s layout check refuses.
      Removing an extra link changes only `nlink`, not the fingerprint, so the skip check in step 3 also
@@ -432,7 +432,7 @@ Estimates, replaced by `--check-trim`'s measurements in Acceptance 1:
   have a record; their first index reads their predicate columns once.
 - **Rewrite:** per file, two SHA-256 passes and one source row group at a time in 64-row batches, under the
   mutation guard; memory about one encoded output row group (at most the file's 64 MiB on disk) plus one
-  decoded 64-row input batch, which `scan_parquet` bounds only at 128 MiB (`erasure.rs:394-398`).
+  decoded 64-row input batch, which `scan_parquet` bounds at `MAX_DECODED_BYTES_PER_FILE`, 256 MiB.
 - **Feed reads during a pass:** up to 4 whole-tenant `scan_feed_keys` per feed read (step 7).
 
 ### Effect on memory
@@ -513,7 +513,7 @@ tenant against less memory.
 - **Raise erasure's file limits for the trim:** the limits bound the rewrite's memory. Legacy files over
   32 MiB are repacked by the sweep into outputs of at most 32 MiB (`archive_repack.rs:71, 131-135`), but repack
   also refuses a source over 256 MiB on disk, 600,000 rows or 128 MiB of decoded text
-  (`archive_repack.rs:113-129, 151`; `archive_budget.rs:40, 44`), and files over 128 MiB declared decoded have
+  (`archive_repack.rs:113-129, 151`; `archive_budget.rs:40, 44`), and files over 256 MiB declared decoded (`MAX_DECODED_BYTES_PER_FILE`) have
   no path to reachability. A streaming rewrite with bounded memory, as repack does, would reach them; it is bet
   only if `--check-trim` shows a large unreachable share.
 - **Delete files whose rows are all candidates:** certified history requires every covered file key to exist.
@@ -612,7 +612,7 @@ directory whose name is `_read_model_trim.json.`, a UUID and `.tmp`.
 | a file over 256 MiB | tenant, file | file recorded `unindexed`; gauge; the rest of the tenant indexed and trimmed |
 | cold tier configured | — | pass does not start; skipped `cold_tier` |
 | file changed between index and rewrite | file | `rewrite_locked` refuses; entities stay incomplete; next pass |
-| file over 64 MiB, over 128 MiB decoded, hard-linked, or part of a pending repack | file, fingerprint, reason | not rewritten; recorded `unreachable`; `read_model_trim_skipped_total{reason}` |
+| file over 64 MiB, over 256 MiB decoded, hard-linked, or part of a pending repack | file, fingerprint, reason | not rewritten; recorded `unreachable`; `read_model_trim_skipped_total{reason}` |
 | too little free disk | file | not rewritten; skipped `disk`; not recorded unreachable; entities stay incomplete; next pass |
 | a dropped row fails the transform's check | file, id | file not rewritten; every entity with candidates in it stays incomplete, not refused; `read_model_trim_skipped_total{reason="transform"}` once per file per digest |
 | rename error, or a write or fsync error before it | file, error | original kept; generation made even; `complete` unset; next pass |
@@ -689,7 +689,7 @@ directory whose name is `_read_model_trim.json.`, a UUID and `.tmp`.
 | a rename lands between the feed's remap and re-read | generation odd or moved; remaps again; no index drop |
 | rename fails after the generation turns odd | generation even again; feed reads succeed |
 | a file whose rows are all candidates | rewritten as a valid zero-row file; hydration and the feed read it; a later sweep keeps it or merges it, never fails |
-| a file over 64 MiB or 128 MiB decoded, or hard-linked | not rewritten; recorded unreachable with reason; no refusal |
+| a file over 64 MiB or 256 MiB decoded, or hard-linked | not rewritten; recorded unreachable with reason; no refusal |
 | early candidates in an unreachable file, later ones trimmed; next pass | candidates below R ignored by continuity; no refusal |
 | two passes, a new reset arriving between them | second pass trims to the new reset |
 | crash after rewriting one of two files, restart | `complete` unset; next pass completes; no refusal |

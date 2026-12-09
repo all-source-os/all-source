@@ -1,5 +1,5 @@
 use super::{
-    archive_budget::{ArchiveReadBudget, ArchiveReadLimits},
+    archive_budget::{ArchiveReadBudget, ArchiveReadLimits, MAX_DECODED_BYTES_PER_FILE},
     archive_output::{ArchiveOutput, clear_pending_output},
     erasure::open_lock_file,
     storage::decoded_text_bytes,
@@ -191,6 +191,7 @@ fn repack_locked(path: &Path, deadline: Option<Instant>, max_bytes: u64) -> Resu
         &format!("{output_kind}.repacked.{id}"),
         Compression::SNAPPY,
         max_bytes,
+        MAX_DECODED_BYTES_PER_FILE,
         true,
     )?;
     let mut buffered = Vec::<RecordBatch>::new();

@@ -93,6 +93,22 @@ fn finalized_bytes(batch: &RecordBatch) -> u64 {
     file.as_file().metadata().expect("physical file size").len()
 }
 
+fn declared_bytes_of(path: &Path) -> u64 {
+    ParquetRecordBatchReaderBuilder::try_new(File::open(path).expect("published file"))
+        .expect("published parquet metadata")
+        .metadata()
+        .row_groups()
+        .iter()
+        .map(|group| u64::try_from(group.total_byte_size()).expect("declared size"))
+        .sum()
+}
+
+fn declared_bytes(batch: &RecordBatch) -> u64 {
+    let file = NamedTempFile::new().expect("measurement file");
+    write_parquet(file.reopen().expect("measurement writer"), batch);
+    declared_bytes_of(file.path())
+}
+
 fn read_rows(path: &Path) -> Vec<Row> {
     let reader =
         ParquetRecordBatchReaderBuilder::try_new(File::open(path).expect("published file"))
@@ -149,6 +165,7 @@ fn interrupted_publication(directory: &Path) -> std::path::PathBuf {
         "replacement",
         Compression::SNAPPY,
         finalized_bytes(&batch(&expected)),
+        u64::MAX,
         true,
     )
     .expect("interrupted replacement output");
@@ -201,6 +218,7 @@ fn split_parts_obey_physical_byte_cap_and_preserve_values_and_revisions() {
         "snapshot",
         Compression::SNAPPY,
         limit,
+        u64::MAX,
         true,
     )
     .expect("split archive output");
@@ -243,6 +261,7 @@ fn finalized_footer_can_trigger_splitting_when_values_fit_byte_cap() {
         "snapshot",
         Compression::SNAPPY,
         limit,
+        u64::MAX,
         true,
     )
     .expect("split archive output");
@@ -263,6 +282,80 @@ fn finalized_footer_can_trigger_splitting_when_values_fit_byte_cap() {
 }
 
 #[test]
+fn split_parts_obey_declared_byte_cap_when_physical_size_fits() {
+    let directory = TempDir::new().expect("archive directory");
+    let expected = rows(24, 2_048);
+    let input = batch(&expected);
+    let decoded_limit = declared_bytes(&batch(&expected[..3]));
+    assert!(declared_bytes(&input) > decoded_limit);
+
+    let mut output = ArchiveOutput::new(
+        directory.path(),
+        "snapshot",
+        Compression::SNAPPY,
+        u64::MAX,
+        decoded_limit,
+        true,
+    )
+    .expect("split archive output");
+    output.stage(&input).expect("stage declared-bounded batch");
+    let parts = output.publish().expect("publish declared-bounded parts");
+
+    assert!(parts.len() > 1);
+    for part in &parts {
+        assert!(declared_bytes_of(&part.path) <= decoded_limit);
+    }
+    let restored = parts
+        .iter()
+        .flat_map(|part| read_rows(&part.path))
+        .collect::<Vec<_>>();
+    assert_eq!(restored, expected);
+}
+
+#[test]
+fn single_row_over_declared_byte_cap_is_refused() {
+    let directory = TempDir::new().expect("archive directory");
+    let oversized = rows(1, 32_768);
+    let decoded_limit = declared_bytes(&batch(&oversized)) - 1;
+    let mut output = ArchiveOutput::new(
+        directory.path(),
+        "snapshot",
+        Compression::SNAPPY,
+        u64::MAX,
+        decoded_limit,
+        true,
+    )
+    .expect("split archive output");
+
+    let error = output
+        .stage(&batch(&oversized))
+        .expect_err("one row cannot be split below the decoded limit");
+    assert!(error.to_string().contains("decoded byte limit"));
+    drop(output);
+    assert!(entries(directory.path()).is_empty());
+}
+
+#[test]
+fn singular_output_ignores_declared_byte_cap() {
+    let directory = TempDir::new().expect("archive directory");
+    let expected = rows(8, 1_024);
+    let mut output = ArchiveOutput::new(
+        directory.path(),
+        "export",
+        Compression::SNAPPY,
+        u64::MAX,
+        1,
+        false,
+    )
+    .expect("singular archive output");
+
+    output.stage(&batch(&expected)).expect("stage whole batch");
+    let parts = output.publish().expect("publish whole batch");
+    assert_eq!(parts.len(), 1);
+    assert_eq!(read_rows(&parts[0].path), expected);
+}
+
+#[test]
 fn failed_stage_refuses_publication_and_removes_partial_prefix() {
     let directory = TempDir::new().expect("archive directory");
     let accepted = rows(2, 128);
@@ -276,6 +369,7 @@ fn failed_stage_refuses_publication_and_removes_partial_prefix() {
             "snapshot",
             Compression::SNAPPY,
             limit,
+            u64::MAX,
             true,
         )
         .expect("split archive output");
@@ -306,6 +400,7 @@ fn singular_output_refuses_oversized_finalized_file() {
         "export",
         Compression::SNAPPY,
         limit,
+        u64::MAX,
         false,
     )
     .expect("singular archive output");
@@ -333,6 +428,7 @@ fn failed_publication_preserves_source_archive() {
         "replacement",
         Compression::SNAPPY,
         limit,
+        u64::MAX,
         true,
     )
     .expect("replacement archive output");
@@ -460,8 +556,15 @@ fn read_only_attachment_preserves_active_staged_and_pending_output() {
     let partition = directory.path().join(tenant).join("2026-01");
     fs::create_dir_all(&partition).expect("tenant partition");
     let expected = rows(2, 128);
-    let mut output = ArchiveOutput::new(&partition, "active", Compression::SNAPPY, 1_000_000, true)
-        .expect("active output");
+    let mut output = ArchiveOutput::new(
+        &partition,
+        "active",
+        Compression::SNAPPY,
+        1_000_000,
+        u64::MAX,
+        true,
+    )
+    .expect("active output");
     output.stage(&batch(&expected)).expect("active staged rows");
     let staged = output
         .staged_files()

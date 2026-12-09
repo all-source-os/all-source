@@ -62,6 +62,10 @@
 // Clean Architecture Layers
 // =============================================================================
 
+#[cfg(all(test, feature = "dhat-heap"))]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
+
 /// Layer 1: Domain Layer - Enterprise Business Rules
 ///
 /// Contains pure business entities, value objects, and repository traits.

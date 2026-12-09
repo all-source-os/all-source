@@ -3,6 +3,7 @@
 //! values, order and row group; the file keeps its codec and permission mode.
 
 use super::{
+    archive_budget::{MAX_DECODED_BYTES_PER_FILE, declared_bytes},
     archive_repack::{MutationGuard, try_archive_directory_guard},
     erasure::{ErasureReport, RewriteOptions, check_deadline, failure, io_error, rewrite_locked},
     storage_model_journal::{Fingerprint, fingerprint},
@@ -68,7 +69,7 @@ impl Default for TrimLimits {
     fn default() -> Self {
         Self {
             max_file_bytes: 64 * 1024 * 1024,
-            max_decoded_bytes: 128 * 1024 * 1024,
+            max_decoded_bytes: MAX_DECODED_BYTES_PER_FILE,
             free_space: |path| fs4::available_space(path),
         }
     }
@@ -187,12 +188,7 @@ fn hard_linked(_: &fs::Metadata) -> bool {
 
 fn declared_decoded_bytes(path: &Path) -> Result<u64> {
     let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path).map_err(io_error)?)?;
-    Ok(builder
-        .metadata()
-        .row_groups()
-        .iter()
-        .map(|group| u64::try_from(group.total_byte_size()).unwrap_or(u64::MAX))
-        .fold(0u64, u64::saturating_add))
+    Ok(declared_bytes(builder.metadata().row_groups()).unwrap_or(u64::MAX))
 }
 
 #[derive(Deserialize)]
