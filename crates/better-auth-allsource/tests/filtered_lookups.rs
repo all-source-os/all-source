@@ -301,7 +301,7 @@ async fn independent_adapters_can_only_consume_a_legacy_nonce_once() {
             return if claimed.swap(true, Ordering::SeqCst) {
                 http_response("409 Conflict", "", "{}")
             } else {
-                http_response("200 OK", "", "{}")
+                http_response("200 OK", "", r#"{"version":2}"#)
             };
         }
         if query_param(&request.target, "entity_id").is_some()
@@ -370,9 +370,31 @@ async fn an_expired_verification_does_not_resolve() {
     assert!(lookup(&recorded).await.is_none());
 }
 
+/// Serves each verification entity as created at version 1 and confirms a
+/// conditional append at version 2.
+async fn serve_live_verifications() -> Recorded {
+    serve_exchange(|request| {
+        if request.method == "POST" {
+            let write: Value = serde_json::from_str(&request.body).unwrap();
+            return if write.get("expected_version").is_some() {
+                http_response("200 OK", "", r#"{"version":2}"#)
+            } else {
+                http_response("200 OK", "", "{}")
+            };
+        }
+        match query_param(&request.target, "entity_id")
+            .and_then(|entity| entity.strip_prefix("auth-verification:").map(str::to_owned))
+        {
+            Some(id) => ok(vec![created(1, &id, live())]),
+            None => ok(vec![]),
+        }
+    })
+    .await
+}
+
 #[tokio::test]
 async fn created_ids_name_their_identifier_and_tombstones_carry_it() {
-    let recorded = serve_with(|_| ok(vec![])).await;
+    let recorded = serve_live_verifications().await;
     let adapter = recorded.adapter();
 
     let v = adapter
@@ -389,10 +411,81 @@ async fn created_ids_name_their_identifier_and_tombstones_carry_it() {
     let writes = recorded.writes();
     assert_eq!(writes.len(), 2);
     assert_eq!(writes[1]["event_type"], "auth.verification.deleted");
+    assert_eq!(writes[1]["expected_version"], 1);
     assert_eq!(
         writes[1]["payload"],
         json!({"_deleted": true, "id": v.id, "identifier": STATE})
     );
+}
+
+/// The OAuth callback looks its state up, then deletes it. Of two callbacks
+/// holding the same state, only the one whose delete lands may sign in.
+#[tokio::test]
+async fn of_two_callbacks_deleting_one_state_exactly_one_succeeds() {
+    let claimed = AtomicBool::new(false);
+    let reads = AtomicUsize::new(0);
+    let recorded = serve_exchange(move |request| {
+        if request.method == "POST" {
+            let write: Value = serde_json::from_str(&request.body).unwrap();
+            assert_eq!(write["event_type"], "auth.verification.deleted");
+            assert_eq!(write["expected_version"], 1);
+            return if claimed.swap(true, Ordering::SeqCst) {
+                http_response("409 Conflict", "", "{}")
+            } else {
+                http_response("200 OK", "", r#"{"version":2}"#)
+            };
+        }
+        if reads.fetch_add(1, Ordering::SeqCst) >= 2 {
+            return ok(vec![event(
+                2,
+                &format!("auth-verification:{TAGGED}"),
+                "auth.verification.deleted",
+                json!({"_deleted": true, "id": TAGGED, "identifier": STATE}),
+            )]);
+        }
+        ok(vec![created(1, TAGGED, live())])
+    })
+    .await;
+    let first = recorded.adapter();
+    let second = recorded.adapter();
+    let (left, right) = tokio::join!(
+        first.delete_verification(TAGGED),
+        second.delete_verification(TAGGED),
+    );
+    assert_ne!(left.is_ok(), right.is_ok(), "{left:?} {right:?}");
+    assert_eq!(
+        recorded.writes().len(),
+        2,
+        "both readers had the same version"
+    );
+
+    assert!(
+        recorded
+            .adapter()
+            .delete_verification(TAGGED)
+            .await
+            .is_err(),
+        "a used state must not be deleted, and so accepted, again"
+    );
+    assert_eq!(recorded.writes().len(), 2);
+}
+
+#[tokio::test]
+async fn a_conditional_append_core_did_not_confirm_is_refused() {
+    let recorded = serve_exchange(|request| {
+        if request.method == "POST" {
+            http_response("200 OK", "", "{}")
+        } else {
+            ok(vec![created(1, TAGGED, live())])
+        }
+    })
+    .await;
+    let adapter = recorded.adapter();
+    assert!(adapter.delete_verification(TAGGED).await.is_err());
+    assert!(adapter
+        .consume_verification(STATE, "payload")
+        .await
+        .is_err());
 }
 
 #[tokio::test]

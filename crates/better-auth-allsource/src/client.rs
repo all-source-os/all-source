@@ -118,6 +118,12 @@ struct QueryResponse {
     events: Vec<StoredEvent>,
 }
 
+#[derive(Debug, Deserialize)]
+struct IngestReply {
+    #[serde(default)]
+    version: Option<u64>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct StoredEvent {
     pub payload: serde_json::Value,
@@ -429,6 +435,17 @@ impl AllsourceClient {
         }
 
         self.reads().clear();
+        if let Some(expected) = expected_version {
+            // A Core that ignores `expected_version` accepts every racer, so an
+            // accepted append must confirm the version it landed at.
+            let reply: IngestReply = serde_json::from_slice(&resp.bytes().await?)?;
+            if reply.version != Some(expected + 1) {
+                return Err(AllsourceAuthError::Api {
+                    status: status.as_u16(),
+                    message: "conditional append was not confirmed at the expected version".into(),
+                });
+            }
+        }
         Ok(true)
     }
 
