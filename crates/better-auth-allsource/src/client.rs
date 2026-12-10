@@ -154,8 +154,6 @@ const SESSION_WINDOW: usize = 16;
 const MATCH_PAGE: usize = 200;
 const MATCH_PAGES: usize = 10;
 
-/// True when an event payload carries the soft-delete tombstone written by
-/// `AllsourceClient::append_delete` (`{"_deleted": true, ...}`).
 /// One `allsource_auth` line per Core round trip. `selector` names the entity
 /// kind or event type, never the searched value, so no email or token is logged.
 fn log_round_trip(op: &str, selector: &str, started: Instant, resp: &reqwest::Response) {
@@ -170,6 +168,8 @@ fn log_round_trip(op: &str, selector: &str, started: Instant, resp: &reqwest::Re
     );
 }
 
+/// True when an event payload carries the soft-delete tombstone written by
+/// `AllsourceClient::append_delete` (`{"_deleted": true, ...}`).
 fn is_deleted(payload: &serde_json::Value) -> bool {
     payload
         .get("_deleted")
