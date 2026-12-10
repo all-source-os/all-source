@@ -156,6 +156,20 @@ const MATCH_PAGES: usize = 10;
 
 /// True when an event payload carries the soft-delete tombstone written by
 /// `AllsourceClient::append_delete` (`{"_deleted": true, ...}`).
+/// One `allsource_auth` line per Core round trip. `selector` names the entity
+/// kind or event type, never the searched value, so no email or token is logged.
+fn log_round_trip(op: &str, selector: &str, started: Instant, resp: &reqwest::Response) {
+    tracing::info!(
+        target: "allsource_auth",
+        op,
+        selector,
+        status = resp.status().as_u16(),
+        bytes = resp.content_length().unwrap_or(0),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "allsource auth round trip"
+    );
+}
+
 fn is_deleted(payload: &serde_json::Value) -> bool {
     payload
         .get("_deleted")
@@ -275,7 +289,14 @@ impl AllsourceClient {
         if let Some(read) = &cached {
             request = request.header(reqwest::header::IF_NONE_MATCH, &read.etag);
         }
+        let started = Instant::now();
         let resp = request.send().await?;
+        log_round_trip(
+            "read",
+            &caller_label(&self.caller_prefix, stream),
+            started,
+            &resp,
+        );
         if let (reqwest::StatusCode::NOT_MODIFIED, Some(read)) = (resp.status(), &cached) {
             self.reads()
                 .put(key, read.etag.clone(), read.events.clone());
@@ -417,6 +438,7 @@ impl AllsourceClient {
         };
 
         self.fail_fast()?;
+        let started = Instant::now();
         let resp = self
             .http
             .post(&url)
@@ -424,6 +446,7 @@ impl AllsourceClient {
             .json(&event)
             .send()
             .await?;
+        log_round_trip("append", event_type, started, &resp);
 
         let status = resp.status();
         if expected_version.is_some() && status == reqwest::StatusCode::CONFLICT {
