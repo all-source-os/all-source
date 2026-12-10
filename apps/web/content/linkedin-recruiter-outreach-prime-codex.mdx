@@ -1,0 +1,59 @@
+---
+title: "From LinkedIn Messages to a Recruiter List in Codex"
+publishedAt: "2026-12-10"
+summary: "How I turned 35 verified LinkedIn recruiting contacts into a source-linked HTML view with AllSource Prime and MCP."
+author: "Decebal Dobrica"
+category: "product"
+image: "/assets/blog/linkedin-recruiter-outreach-prime-codex.webp"
+---
+
+I asked Codex for the recruiters I’d approached about contract work for WolvenTech. Prime returned zero. Gmail Sent came back empty on the same question.
+
+LinkedIn Messaging had the evidence. Some threads started with my own pitch. In others, a recruiter sent me a permanent role and I asked whether the client could engage my company on a contract. A search for the company name surfaced both, along with plenty of unrelated conversations.
+
+After checking the threads, Codex added **35 verified recruiting contacts** to my local Prime store. One `prime_render_view` call returned all 35 as an HTML table, with the outreach date, my ask, and the LinkedIn thread for each row.
+
+## Verify the exchange before saving it
+
+Codex used three searches in LinkedIn Messaging. `WolvenTech` caught domain mentions, `Wolven Tech` caught the company name in prose, and `Rust contracts` surfaced some conversations that used different wording. Each search produced candidates to inspect.
+
+The acceptance check was in the thread. Had I asked a recruiter or hiring intermediary about work through WolvenTech? A recruiter asking whether I was hiring didn’t qualify. A reply asking whether a client could switch a permanent brief to an outside-IR35 engagement did.
+
+Codex saved one `recruiter_interaction` node per verified contact with a short summary and a source URL. When the same recruiter appeared in two qualifying threads, the record kept both URLs. The import checked for existing records before adding them, then read the matching nodes back from Prime. Full message bodies stayed in LinkedIn.
+
+## Ask Prime for the HTML
+
+Once the records were in Prime, Codex sent a request like this to the existing local MCP connection.
+
+```json
+{
+  "node_type": "recruiter_interaction",
+  "title": "WolvenTech recruiter outreach",
+  "where": [
+    {
+      "path": "/campaign",
+      "op": "equals",
+      "values": ["wolventech.linkedin.recruiter-outreach"]
+    }
+  ],
+  "columns": [
+    { "path": "/name", "label": "Recruiter" },
+    { "path": "/agency", "label": "Agency or role" },
+    { "path": "/outreach_date", "label": "Date" },
+    { "path": "/summary", "label": "What I asked" },
+    { "path": "/source_url", "label": "LinkedIn conversation" }
+  ]
+}
+```
+
+Prime filtered the records, selected the columns, and returned the complete HTML as an MCP resource. Codex verified that the rendered row IDs matched the 35 records it had just read back. It opened the returned local HTML file in its browser panel.
+
+My installed Prime service was too old to serve `prime_render_view`, so it needed an upgrade first. The upgraded local build kept the same Codex endpoint and loopback-only listener, and the import and the view both ran against my local Prime store.
+
+## Try it on one question you keep asking
+
+Start with a question you can verify against individual records. Decide what earns a row, where its evidence lives, and which fields you need to decide what to do next. Save enough context to reopen the source later. Then pass those fields and the filter to `prime_render_view`.
+
+My list covers the matches I could verify through LinkedIn search. Threads that used different wording can still be missing. If I find another verified conversation later, I can add it to the same campaign and rerun the same view.
+
+[Prime HTML views implementation and usage guide](https://github.com/all-source-os/all-source/blob/main/docs/guides/PRIME_HTML_VIEWS.md)
