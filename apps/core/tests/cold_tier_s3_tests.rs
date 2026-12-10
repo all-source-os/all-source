@@ -70,6 +70,8 @@ async fn an_archived_window_lands_at_its_deterministic_key() {
     let archive = archive_with(Arc::clone(&store), "cold");
     let events: Vec<Event> = (1..=3).map(|d| event("acme", ts(d))).collect();
 
+    let expected = archive_object_key("cold", "acme", ts(1), ts(3), &events);
+
     tokio::task::spawn_blocking({
         let archive = archive;
         move || archive.archive("acme", ts(1), ts(3), &events)
@@ -79,10 +81,7 @@ async fn an_archived_window_lands_at_its_deterministic_key() {
     .expect("archive succeeds");
 
     let found = keys(&store).await;
-    assert_eq!(
-        found,
-        vec![archive_object_key("cold", "acme", ts(1), ts(3))]
-    );
+    assert_eq!(found, vec![expected]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -90,6 +89,7 @@ async fn the_uploaded_object_is_the_parquet_the_encoder_produced() {
     let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let archive = archive_with(Arc::clone(&store), "");
     let events: Vec<Event> = (1..=5).map(|d| event("acme", ts(d))).collect();
+    let key = archive_object_key("", "acme", ts(1), ts(5), &events);
 
     tokio::task::spawn_blocking({
         let archive = archive;
@@ -99,7 +99,6 @@ async fn the_uploaded_object_is_the_parquet_the_encoder_produced() {
     .expect("join")
     .expect("archive succeeds");
 
-    let key = archive_object_key("", "acme", ts(1), ts(5));
     let got = store
         .get(&key.clone().into())
         .await
@@ -141,6 +140,40 @@ async fn a_retry_overwrites_rather_than_duplicating() {
         keys(&store).await.len(),
         1,
         "a retry duplicated the archive"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_drains_over_the_same_seconds_keep_both_objects() {
+    let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+    let first: Vec<Event> = (1..=3).map(|d| event("acme", ts(d))).collect();
+    let second: Vec<Event> = (1..=3).map(|d| event("acme", ts(d))).collect();
+
+    for events in [first.clone(), second.clone()] {
+        let archive = archive_with(Arc::clone(&store), "cold");
+        tokio::task::spawn_blocking(move || archive.archive("acme", ts(1), ts(3), &events))
+            .await
+            .expect("join")
+            .expect("archive succeeds");
+    }
+
+    let found = keys(&store).await;
+    let mut expected = vec![
+        archive_object_key("cold", "acme", ts(1), ts(3), &first),
+        archive_object_key("cold", "acme", ts(1), ts(3), &second),
+    ];
+    expected.sort();
+    assert_eq!(found, expected, "the second drain replaced the first");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_in_another_order_targets_the_same_key() {
+    let events: Vec<Event> = (1..=3).map(|d| event("acme", ts(d))).collect();
+    let reversed: Vec<Event> = events.iter().rev().cloned().collect();
+
+    assert_eq!(
+        archive_object_key("cold", "acme", ts(1), ts(3), &events),
+        archive_object_key("cold", "acme", ts(1), ts(3), &reversed),
     );
 }
 
