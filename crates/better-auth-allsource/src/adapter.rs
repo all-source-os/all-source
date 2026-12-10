@@ -12,18 +12,19 @@ use better_auth_core::{
         Passkey, Session, TwoFactor, UpdateAccount, UpdateApiKey, UpdateOrganization, UpdateUser,
         User, Verification,
     },
+    PASSWORD_HASH_KEY,
 };
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{client::AllsourceClient, credentials::CredentialProvider, user_record::UserRecord};
 
-/// Keys that better-auth-allsource refuses to accept inside `User.metadata`.
-/// These look like password hash storage, which belongs on
-/// [`Account::password`] per the better-auth-core data model.
+/// Password-like keys refused inside `User.metadata`. `PASSWORD_HASH_KEY` is
+/// absent because better-auth-core 0.10's email/password plugin writes the
+/// hash there on sign-up and `AuthUser::password_hash` reads it back on
+/// sign-in; refusing it makes every email sign-up fail.
 const FORBIDDEN_METADATA_KEYS: &[&str] = &[
     "password",
-    "password_hash",
     "passwordHash",
     "passwd",
     "hashed_password",
@@ -32,15 +33,10 @@ const FORBIDDEN_METADATA_KEYS: &[&str] = &[
 
 /// Validate caller-supplied metadata before it lands in an event.
 ///
-/// Returns an error if the map carries a key that looks like a password
-/// hash field. Password hashes belong on `Account.password` (which is
-/// what `AccountOps::create_account` accepts and what better-auth-core's
-/// password flow actually reads). Storing them under `User.metadata` is
-/// a side-channel that several consumers fell into; it is now rejected
-/// to keep the trap out of new code.
-///
-/// Any other non-null metadata is allowed but logged at `warn` level so
-/// side-channel use is at least visible in production logs.
+/// Refuses the password-like keys in [`FORBIDDEN_METADATA_KEYS`]: a hash
+/// stored under any of them is one better-auth-core never reads. Any other
+/// non-null metadata except better-auth-core's own [`PASSWORD_HASH_KEY`] is
+/// logged at `warn` level so side-channel use stays visible.
 fn validate_metadata(metadata: Option<&serde_json::Value>) -> Result<(), AuthError> {
     let Some(value) = metadata else {
         return Ok(());
@@ -52,9 +48,12 @@ fn validate_metadata(metadata: Option<&serde_json::Value>) -> Result<(), AuthErr
         for forbidden in FORBIDDEN_METADATA_KEYS {
             if obj.contains_key(*forbidden) {
                 return Err(AuthError::config(format!(
-                    "User.metadata.{forbidden} is reserved — password hashes must be stored on Account.password (via AccountOps::create_account). See better-auth-allsource README §Storing password hashes."
+                    "User.metadata.{forbidden} is reserved — better-auth-core reads a password hash only from User.metadata.{PASSWORD_HASH_KEY} or Account.password. See better-auth-allsource README §Storing password hashes."
                 )));
             }
+        }
+        if obj.keys().all(|key| key == PASSWORD_HASH_KEY) {
+            return Ok(());
         }
         tracing::warn!(
             keys = ?obj.keys().collect::<Vec<_>>(),
@@ -239,22 +238,11 @@ impl AllsourceAuthAdapter {
         }
         Ok(None)
     }
-
-    /// Tombstone a verification. One issued by this version names its
-    /// identifier, which is what lets [`Self::find_live_verification`] see
-    /// the tombstone in its single filtered read.
-    async fn tombstone_verification(&self, id: &str, event_type: &str) -> AuthResult<()> {
-        self.client
-            .append_event(
-                &verification_entity(id),
-                event_type,
-                verification_tombstone(id),
-            )
-            .await
-            .map_err(AuthError::from)
-    }
 }
 
+/// A tombstone issued by this version names its identifier, which is what
+/// lets [`AllsourceAuthAdapter::find_live_verification`] see it in its single
+/// filtered read.
 fn verification_tombstone(id: &str) -> serde_json::Value {
     let mut payload = serde_json::json!({ "_deleted": true, "id": id });
     if let Some(identifier) = identifier_of(id) {
@@ -923,9 +911,34 @@ impl VerificationOps for AllsourceAuthAdapter {
         Ok(None)
     }
 
+    /// Fenced on the stream version it read, and refused when the
+    /// verification is already gone: the OAuth callback looks a state up and
+    /// then deletes it, so of two callbacks presenting the same state only
+    /// the one whose delete lands may sign in.
     async fn delete_verification(&self, id: &str) -> AuthResult<()> {
-        self.tombstone_verification(id, "auth.verification.deleted")
+        let entity = verification_entity(id);
+        let current: Option<(Verification, u64)> = self
+            .client
+            .get_latest_versioned(&entity, ENTITY_WINDOW)
             .await
+            .map_err(AuthError::from)?;
+        let Some((_, revision)) = current else {
+            return Err(AuthError::bad_request("Invalid or expired verification"));
+        };
+        let deleted = self
+            .client
+            .compare_append(
+                &entity,
+                "auth.verification.deleted",
+                verification_tombstone(id),
+                revision,
+            )
+            .await?;
+        if deleted {
+            Ok(())
+        } else {
+            Err(AuthError::bad_request("Invalid or expired verification"))
+        }
     }
 
     /// Reads nothing and writes nothing: every verification lookup here
@@ -1668,18 +1681,22 @@ mod metadata_tests {
             .expect("ordinary metadata keys must round-trip without error");
     }
 
-    /// Regression / paved-path enforcement for the second half of #187.
-    /// Storing a password hash under `User.metadata.password_hash` was
-    /// the original Longhand pattern that masked the read-side miss; the
-    /// adapter now rejects it and points consumers at `Account.password`.
+    /// better-auth-core 0.10's email/password sign-up writes its hash here.
     #[test]
-    fn validate_metadata_rejects_password_hash_key() {
-        let meta = serde_json::json!({ "password_hash": "$2b$10$abcd…" });
-        let err = validate_metadata(Some(&meta)).expect_err("password_hash must be rejected");
+    fn validate_metadata_accepts_core_password_hash_key() {
+        assert_eq!(PASSWORD_HASH_KEY, "password_hash");
+        let meta = serde_json::json!({ PASSWORD_HASH_KEY: "$argon2id$v=19$…" });
+        validate_metadata(Some(&meta)).expect("better-auth-core's own hash key must be accepted");
+    }
+
+    #[test]
+    fn validate_metadata_rejects_a_hash_core_never_reads() {
+        let meta = serde_json::json!({ "passwordHash": "$2b$10$abcd…" });
+        let err = validate_metadata(Some(&meta)).expect_err("passwordHash must be rejected");
         let rendered = format!("{err}");
         assert!(
-            rendered.contains("Account.password"),
-            "error must point consumers to Account.password — got {rendered:?}"
+            rendered.contains("Account.password") && rendered.contains(PASSWORD_HASH_KEY),
+            "error must name both fields core reads — got {rendered:?}"
         );
     }
 

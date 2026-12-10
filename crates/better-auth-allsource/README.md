@@ -153,9 +153,10 @@ Writes go directly to Allsource Core (the event store). Reads go through the Que
 
 ## Storing password hashes
 
-**Password hashes belong on `Account.password`, not on `User.metadata`.**
+better-auth-core 0.10 reads a password hash from two places, and the adapter stores both:
 
-`better-auth-core` models email/password credentials on the `Account` row (`AccountOps::create_account` takes a `password: Option<String>` field). That's the field `better-auth-core`'s own password-verify flow reads, and it round-trips through serde cleanly.
+- **`User.metadata.password_hash`** (`better_auth_core::PASSWORD_HASH_KEY`). The email/password plugin writes the hash here on sign-up, and `AuthUser::password_hash` reads it back on sign-in. Use the plugin and nothing else is needed.
+- **`Account.password`**, for credentials you create yourself (`AccountOps::create_account` takes a `password: Option<String>` field).
 
 ```rust
 use better_auth_core::types::{CreateAccount, CreateUser};
@@ -179,10 +180,8 @@ db.create_account(CreateAccount {
 `User.metadata` is for application-specific data (theme prefs, feature flags, etc.). Since v0.14.10 the adapter:
 
 - **round-trips `User.metadata` losslessly** through the event payload (previously dropped because of upstream `#[serde(skip)]` — see issue #187), so genuine app metadata survives create/update/read
-- **rejects** `create_user` / `update_user` whose `metadata` contains a `password`, `password_hash`, `passwordHash`, `passwd`, `hashed_password`, or `hashedPassword` key — these must move to `Account.password`
-- emits a `tracing::warn` whenever `metadata` is set, so any side-channel use stays visible in production logs
-
-If you are migrating off a `metadata.password_hash` pattern, copy the existing hash to `Account.password` first, then clear it from `metadata` on the next `update_user` call.
+- **rejects** `create_user` / `update_user` whose `metadata` contains a `password`, `passwordHash`, `passwd`, `hashed_password`, or `hashedPassword` key: better-auth-core never reads a hash stored under any of them
+- emits a `tracing::warn` whenever `metadata` carries anything besides `password_hash`, so any side-channel use stays visible in production logs
 
 ## Error Handling
 
