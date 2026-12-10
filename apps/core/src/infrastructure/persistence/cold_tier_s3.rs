@@ -23,9 +23,9 @@
 //!
 //! ## Crash safety and idempotency
 //!
-//! The object key is a pure function of `(tenant_id, from, to)`, so a retry
-//! after a transient failure overwrites the same key with the same bytes rather
-//! than accumulating duplicates. A failed upload returns `Err`, which
+//! The object key is a pure function of `(tenant_id, from, to)` and the drained
+//! event ids, so a retry after a transient failure overwrites the same key with
+//! the same bytes rather than accumulating duplicates. A failed upload returns `Err`, which
 //! short-circuits `compact_tenant` before any original is deleted.
 
 use super::{cold_tier::ArchiveTarget, storage::ParquetStorage};
@@ -73,25 +73,42 @@ pub fn parse_cold_storage_url(url: &str) -> Result<S3Location> {
     Ok(S3Location { bucket, prefix })
 }
 
-/// Object key for one archived window. Pure function of its inputs — this is
-/// what makes a retry idempotent rather than duplicating.
+/// Object key for one archived drain. Pure function of its inputs — this is
+/// what makes a retry idempotent rather than duplicating. The window is in
+/// whole seconds, so the digest of the drained event ids keeps two drains over
+/// the same seconds from overwriting each other.
 pub fn archive_object_key(
     prefix: &str,
     tenant_id: &str,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
+    events: &[Event],
 ) -> String {
     let month = from.format("%Y-%m");
     let stem = format!(
-        "archive.{tenant_id}.{}-{}.parquet",
+        "archive.{tenant_id}.{}-{}.{}.parquet",
         super::compaction::format_iso_basic(from),
-        super::compaction::format_iso_basic(to)
+        super::compaction::format_iso_basic(to),
+        drain_digest(events)
     );
     if prefix.is_empty() {
         format!("{tenant_id}/{month}/{stem}")
     } else {
         format!("{prefix}/{tenant_id}/{month}/{stem}")
     }
+}
+
+/// First 16 hex digits of a SHA-256 over the drain's sorted event ids, so the
+/// order compaction drained them in does not change the key.
+fn drain_digest(events: &[Event]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut ids: Vec<_> = events.iter().map(Event::id).collect();
+    ids.sort_unstable();
+    let mut hash = Sha256::new();
+    for id in ids {
+        hash.update(id.as_bytes());
+    }
+    hex::encode(&hash.finalize()[..8])
 }
 
 /// S3-compatible cold-tier archive.
@@ -205,7 +222,7 @@ impl ArchiveTarget for S3Archive {
         })?;
         let encoded_len = bytes.len();
 
-        let key = archive_object_key(&self.location.prefix, tenant_id, from, to);
+        let key = archive_object_key(&self.location.prefix, tenant_id, from, to, events);
         let path = ObjectPath::from(key.clone());
         let put = Self::block_on(self.store.put(&path, bytes.into()));
 
@@ -315,8 +332,8 @@ mod tests {
 
     #[test]
     fn the_object_key_is_a_pure_function_of_the_window() {
-        let a = archive_object_key("cold", "acme", ts(1), ts(2));
-        let b = archive_object_key("cold", "acme", ts(1), ts(2));
+        let a = archive_object_key("cold", "acme", ts(1), ts(2), &[]);
+        let b = archive_object_key("cold", "acme", ts(1), ts(2), &[]);
         assert_eq!(a, b, "a retry must target the same key, or it duplicates");
         assert!(a.starts_with("cold/acme/2026-03/"), "{a}");
     }
@@ -324,22 +341,22 @@ mod tests {
     #[test]
     fn different_windows_get_different_keys() {
         assert_ne!(
-            archive_object_key("", "acme", ts(1), ts(2)),
-            archive_object_key("", "acme", ts(1), ts(3))
+            archive_object_key("", "acme", ts(1), ts(2), &[]),
+            archive_object_key("", "acme", ts(1), ts(3), &[])
         );
     }
 
     #[test]
     fn different_tenants_never_share_a_key() {
         assert_ne!(
-            archive_object_key("cold", "acme", ts(1), ts(2)),
-            archive_object_key("cold", "globex", ts(1), ts(2))
+            archive_object_key("cold", "acme", ts(1), ts(2), &[]),
+            archive_object_key("cold", "globex", ts(1), ts(2), &[])
         );
     }
 
     #[test]
     fn an_empty_prefix_does_not_produce_a_leading_slash() {
-        let k = archive_object_key("", "acme", ts(1), ts(2));
+        let k = archive_object_key("", "acme", ts(1), ts(2), &[]);
         assert!(!k.starts_with('/'), "{k}");
         assert!(k.starts_with("acme/"), "{k}");
     }

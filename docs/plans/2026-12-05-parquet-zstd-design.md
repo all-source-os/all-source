@@ -112,8 +112,9 @@ waits for a later design (Deferred).
    less on disk" lands; its trigger is `archive-ratios` reporting any file over the limit on a deployment.
 7. **Small parts.** Halving is by row count, so a batch with skewed row sizes can split into a part far below the
    limit, and a part under 10 MiB on disk is re-selected by compaction (`compaction.rs:210`, `:870`) and merged again.
-   Today's on-disk split has the same property. On the calibrated archive a part declaring the full 256 MiB is about
-   28 MiB on disk at the lowest ratio; churn needs skewed rows or a ratio below about 0.039. Deferred.
+   Today's on-disk split has the same property. Halving leaves parts down to about half the limit, so with uniform
+   rows a part falls under 10 MiB below an on-disk ÷ declared ratio of about 10/128 ≈ 0.078; the calibrated
+   archive's lowest is 0.1105. Deferred.
 
 ## Deferred
 

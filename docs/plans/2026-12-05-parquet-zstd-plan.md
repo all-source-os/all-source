@@ -26,62 +26,62 @@ Layers: unit + integration. Every test below blocks merge. Each is seen failing 
 parameter) before its change.
 
 #### Unit
-- [ ] `ArchiveOutput` with a small `max_decoded_bytes` and a large `max_bytes` splits a batch whose footer exceeds the
+- [x] `ArchiveOutput` with a small `max_decoded_bytes` and a large `max_bytes` splits a batch whose footer exceeds the
   decoded limit; every part within it (file: `apps/core/src/infrastructure/persistence/archive_output_tests.rs`)
-- [ ] a single row over the decoded limit fails with the decoded-limit error (same file)
-- [ ] a non-splitting output with a small `max_decoded_bytes` publishes the batch whole (same file)
-- [ ] `TrimLimits::default().max_decoded_bytes == MAX_DECODED_BYTES_PER_FILE` (file:
+- [x] a single row over the decoded limit fails with the decoded-limit error (same file)
+- [x] a non-splitting output with a small `max_decoded_bytes` publishes the batch whole (same file)
+- [x] `TrimLimits::default().max_decoded_bytes == MAX_DECODED_BYTES_PER_FILE` (file:
   `apps/core/src/infrastructure/persistence/storage_trim_tests.rs`)
-- [ ] `archive-ratios` with default options counts a file over 256 MiB and not one between 128 and 256 MiB (file:
+- [x] `archive-ratios` with default options counts a file over 256 MiB and not one between 128 and 256 MiB (file:
   `tooling/allsource-inspect/src/archive_ratios_tests.rs`)
-- [ ] `--check-trim` reports a 128–256 MiB file reachable (file:
+- [x] `--check-trim` reports a 128–256 MiB file reachable (file:
   `tooling/allsource-inspect/src/read_models_check_trim_tests.rs`)
 
 #### Integration
-- [ ] `erase_parquet_file` with a small `max_decoded_bytes`: a redaction whose output exceeds it is refused, no
+- [x] `erase_parquet_file` with a small `max_decoded_bytes`: a redaction whose output exceeds it is refused, no
   temporary remains, the source's bytes are unchanged (file: `apps/core/tests/local_erasure_tests.rs`)
-- [ ] a Snappy file declaring 128–256 MiB, at most 32 MiB on disk, with model commits below a floor, is rewritten by
+- [x] a Snappy file declaring 128–256 MiB, at most 32 MiB on disk, with model commits below a floor, is rewritten by
   `trim_parquet_file` with default limits (file: `apps/core/src/infrastructure/persistence/storage_trim_tests.rs`)
-- [ ] ignored, `dhat-heap`: `trim_rewrite_peak_on_a_256_mib_declared_file` asserts `TrimOutcome::Rewritten` and both
+- [x] ignored, `dhat-heap`: `trim_rewrite_peak_on_a_256_mib_declared_file` asserts `TrimOutcome::Rewritten` and both
   sizes, prints peak heap and elapsed time (same file)
 
 ### Stories
 
 #### US-010: one constant; erasure adopts it and checks what it changes
 Design items 1 and 4.
-- [ ] `MAX_DECODED_BYTES_PER_FILE: u64` in `archive_budget.rs`; erasure's `MAX_DECODED_BYTES` removed
-- [ ] `scan_parquet` takes `max_decoded_bytes`; `:447` compares without a cast; `:470` converts with `u64::try_from`
-- [ ] threaded through `erase_parquet_file` and `rewrite`; `erasure_inventory.rs:314` and
+- [x] `MAX_DECODED_BYTES_PER_FILE: u64` in `archive_budget.rs`; erasure's `MAX_DECODED_BYTES` removed
+- [x] `scan_parquet` takes `max_decoded_bytes`; `:447` compares without a cast; `:470` converts with `u64::try_from`
+- [x] threaded through `erase_parquet_file` and `rewrite`; `erasure_inventory.rs:314` and
   `erasure_maintenance.rs:227` pass the constant
-- [ ] output check after `writer.close()` only when rows were removed or redacted, "erased archive exceeds decoded
+- [x] output check after `writer.close()` only when rows were removed or redacted, "erased archive exceeds decoded
   byte limit"
-- [ ] the `erasure.rs:44-46` doc is one line stating what the limit bounds
-- [ ] the erasure integration test above
+- [x] the `erasure.rs:44-46` doc is one line stating what the limit bounds
+- [x] the erasure integration test above
 
 #### US-011: splitting outputs split on declared size
 Design items 2 and 3.
-- [ ] `ArchiveOutput::new(..., max_bytes, max_decoded_bytes, split)`; `stage_batch` sums `total_byte_size` with
+- [x] `ArchiveOutput::new(..., max_bytes, max_decoded_bytes, split)`; `stage_batch` sums `total_byte_size` with
   `u64::try_from`
-- [ ] `storage.rs:677`, `:811`, `:1819` and `archive_repack.rs:189` pass the constant; `storage.rs:710` passes
+- [x] `storage.rs:677`, `:811`, `:1819` and `archive_repack.rs:189` pass the constant; `storage.rs:710` passes
   `u64::MAX`; existing tests pass `u64::MAX`
-- [ ] the three `archive_output_tests.rs` tests above
+- [x] the three `archive_output_tests.rs` tests above
 
 #### US-012: the trim adopts the limit
 Design items 1 and 5, Acceptance 1.
-- [ ] `TrimLimits::default().max_decoded_bytes` is the constant
-- [ ] the trim unit and integration tests above
-- [ ] the ignored dhat test; the library test binary gets a `#[global_allocator]` under
+- [x] `TrimLimits::default().max_decoded_bytes` is the constant
+- [x] the trim unit and integration tests above
+- [x] the ignored dhat test; the library test binary gets a `#[global_allocator]` under
   `#[cfg(all(test, feature = "dhat-heap"))]`; peak and elapsed recorded under Measurements
 
 #### US-013: allsource-inspect adopts Core's limits
 Design item 1.
-- [ ] `archive_ratios.rs` uses `MAX_DECODED_BYTES_PER_FILE`; `read_models_check_trim.rs` uses `TrimLimits::default()`
+- [x] `archive_ratios.rs` uses `MAX_DECODED_BYTES_PER_FILE`; `read_models_check_trim.rs` uses `TrimLimits::default()`
   in place of `REWRITE_MAX_DECODED_BYTES` and `REWRITE_MAX_FILE_BYTES`
-- [ ] the two inspect tests above
+- [x] the two inspect tests above
 
 #### US-014: documents
 Acceptance 3.
-- [ ] `docs/plans/2026-12-05-read-model-retention-design.md` states 256 MiB at each per-file decoded limit
+- [x] `docs/plans/2026-12-05-read-model-retention-design.md` states 256 MiB at each per-file decoded limit
 
 #### US-015: operator evidence on the production archive copy
 Acceptance 2. Needs the owner: a fresh read-only copy of the production archive.

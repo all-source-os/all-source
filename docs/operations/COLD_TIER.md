@@ -65,13 +65,17 @@ loss. A malformed URL, or the variable set on a binary built without
 ## Object layout
 
 ```
-<prefix>/<tenant>/<yyyy-mm>/archive.<tenant>.<from>-<to>.parquet
+<prefix>/<tenant>/<yyyy-mm>/archive.<tenant>.<from>-<to>.<digest>.parquet
 ```
 
-The key is a pure function of `(tenant, from, to)`. That is what makes a retry
-idempotent: compaction retrying after a transient failure overwrites the same
-key with the same bytes instead of accumulating a second copy and doubling the
-bill every time the network blips.
+`<from>` and `<to>` are the drain's oldest and newest event timestamps in whole
+seconds; `<digest>` is the first 16 hex digits of a SHA-256 over the drained
+event ids, sorted. The key is a pure function of the tenant, the window and the
+drained events. That is what makes a retry idempotent: compaction retrying after
+a transient failure overwrites the same key with the same bytes instead of
+accumulating a second copy and doubling the bill every time the network blips.
+Two drains of one tenant whose events span the same seconds hold different
+events, so they land on different keys rather than one replacing the other.
 
 The tree mirrors the live tenant layout, so an operator pulling from cold
 storage navigates it the same way.
