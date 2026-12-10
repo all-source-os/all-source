@@ -419,6 +419,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 
 ## SEO
 
+- [Agent replay checklist link (2026-12-10)](seo/2026-12-10-agent-replay-evidence.md): source evidence and review-only HTML preview.
 - [SEO assessment (2026-11-10)](seo/2026-11-10-seo-assessment.md): observed search intent and proposed content changes.
 - [SEO strategy (2026-11-08)](seo/2026-11-08-allsource-seo-strategy.md): delivery, topic priorities, evidence and measurement.
 - [Keyword demand with WolvenTech (2026-10-01)](seo/2026-10-01-allsource-wolventech-keyword-demand.md): measured keyword volumes, intent exclusions and targeting priorities. Data: `seo/2026-10-01-keyword-demand.csv` and `seo/2026-10-01-keyword-demand-evidence.json`.

@@ -110,6 +110,15 @@ export default async function EventSourcingForAiAgentsPage() {
               observation, and message becomes an immutable event you can replay, inspect by
               timestamp, and use to rebuild current context.
             </p>
+            <p className="mt-4 text-base leading-7 text-muted-foreground">
+              To check a replay against an expected result, use the{" "}
+              <Link
+                className="underline underline-offset-4"
+                href="/event-replay-validation-checklist"
+              >
+                event replay validation checklist
+              </Link>.
+            </p>
           </header>
 
           <section aria-labelledby="quick-answers" className="mb-12 rounded-xl border p-6">
