@@ -115,14 +115,9 @@ pub async fn run_longmemeval_prime(
     run_prime_eval("LongMemEval-Prime", &scenarios, model).await
 }
 
-/// Run LongMemEval in zer0dex comparison mode: three retrieval strategies on same data.
+/// Compare Prime vector-only and Prime-native retrieval on the same LongMemEval data.
 ///
-/// Mode A (Index Only)   = zer0dex MEMORY.md baseline  → Prime compressed index
-/// Mode B (Index+Vector) = zer0dex dual-layer          → Prime context() (index + recall)
-/// Mode C (Vector Only)  = zer0dex full RAG baseline   → Prime vector_search()
-/// Mode D (Prime-Native) = our full stack               → type-aware recall + temporal + graph
-///
-/// Prints comparison table at the end.
+/// Historical zer0dex results use a separate workload.
 pub async fn run_comparison(
     limit: usize,
     data_dir: &Path,
@@ -130,9 +125,12 @@ pub async fn run_comparison(
 ) -> Result<Vec<BenchmarkResults>> {
     let scenarios = datasets::load_longmemeval(data_dir, limit).await?;
 
-    tracing::info!("=== Running 4-mode comparison on {} scenarios ===", scenarios.len());
+    tracing::info!(
+        "Comparing two Prime modes on {} LongMemEval scenarios",
+        scenarios.len()
+    );
 
-    // Mode C: Vector Only (zer0dex "Full RAG" baseline)
+    // Mode C: Prime vector search over embedded turns.
     tracing::info!("--- Mode C: Vector Only ---");
     let mode_c = run_vector_only("Mode-C-VectorOnly", &scenarios, model).await?;
 
@@ -141,11 +139,14 @@ pub async fn run_comparison(
     let mode_d = run_prime_eval("Mode-D-PrimeNative", &scenarios, model).await?;
 
     // Print comparison
-    println!("\n## zer0dex-Style Comparison (LongMemEval, n={})", scenarios.len());
+    println!(
+        "\n## AllSource Prime Comparison (LongMemEval, n={})",
+        scenarios.len()
+    );
     println!("| Mode | Description | Recall | Pass@0.75 | Latency |");
     println!("|------|-------------|--------|-----------|---------|");
     println!(
-        "| C (Vector Only) | zer0dex 'Full RAG' equiv | {:.1}% | {:.1}% | {:.1}ms |",
+        "| C (Vector Only) | Prime vector search | {:.1}% | {:.1}% | {:.1}ms |",
         mode_c.recall * 100.0,
         mode_c.precision * 100.0,
         mode_c.avg_latency_ms,
@@ -156,13 +157,10 @@ pub async fn run_comparison(
         mode_d.precision * 100.0,
         mode_d.avg_latency_ms,
     );
-    println!("|---|---|---|---|---|");
-    println!("| zer0dex Mode C | Published baseline | 37.5% cross-ref | — | 70ms |");
-    println!("| zer0dex Mode B | Published dual-layer | 80.0% cross-ref | — | 70ms |");
 
     let delta = mode_d.recall - mode_c.recall;
     println!(
-        "\n**Prime-Native vs Vector-Only: {}{:.1}% recall**",
+        "\n**Prime-Native vs Vector-Only: {}{:.1} percentage points of recall**",
         if delta >= 0.0 { "+" } else { "" },
         delta * 100.0,
     );
@@ -170,7 +168,7 @@ pub async fn run_comparison(
     Ok(vec![mode_c, mode_d])
 }
 
-/// Vector-only retrieval (zer0dex Mode C equivalent).
+/// Prime vector-only retrieval.
 async fn run_vector_only(
     dataset_name: &str,
     scenarios: &[EvalScenario],

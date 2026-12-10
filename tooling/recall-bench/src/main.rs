@@ -24,8 +24,7 @@ enum Dataset {
     Longmemeval,
     /// Prime-native: routes each question type through the Prime feature designed for it.
     LongmemevalPrime,
-    /// Side-by-side comparison: Vector-Only vs Prime-Native on the same data.
-    /// Equivalent to zer0dex Mode C vs Mode B comparison.
+    /// Prime vector-only vs Prime-native retrieval on the same LongMemEval data.
     Compare,
     CrossRef,
 }
@@ -96,11 +95,12 @@ impl BenchmarkResults {
         }
         println!("| Avg Latency          | {:.1}ms |", self.avg_latency_ms);
         println!();
-        println!("### zer0dex Published Baseline");
-        println!("| Metric               | zer0dex |");
-        println!("|----------------------|---------|");
-        println!("| Cross-Ref Accuracy   | 80.0%   |");
-        println!("| Recall               | 91.2%   |");
+        println!("### Historical zer0dex v0.1.3 reference (separate 97-query workload)");
+        println!("Source: https://github.com/hermes-labs-ai/zer0dex/blob/v0.1.3/eval/README.md");
+        println!("| Metric                         | zer0dex |");
+        println!("|--------------------------------|---------|");
+        println!("| Cross-reference average recall | 80.0%   |");
+        println!("| Overall average recall         | 91.2%   |");
     }
 }
 
