@@ -25,6 +25,7 @@ pub struct LedgerMetrics {
     pub ledger_owner_bytes: IntGaugeVec,
     pub permanent_bytes: IntGauge,
     pub rows_decoded_total: IntCounter,
+    pub tenant_resident_bytes: IntGaugeVec,
 }
 
 impl LedgerMetrics {
@@ -53,6 +54,14 @@ impl LedgerMetrics {
                 "Event rows decoded from Parquet files",
             ))
             .unwrap(),
+            tenant_resident_bytes: IntGaugeVec::new(
+                Opts::new(
+                    "allsource_core_tenant_resident_bytes",
+                    "Measured resident bytes of each tenant's in-memory events, by tenant fingerprint; the smaller tenants sum into other",
+                ),
+                &["tenant_fp"],
+            )
+            .unwrap(),
         };
         registry
             .register(Box::new(metrics.heap_unattributed_bytes.clone()))
@@ -65,6 +74,9 @@ impl LedgerMetrics {
             .unwrap();
         registry
             .register(Box::new(metrics.rows_decoded_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.tenant_resident_bytes.clone()))
             .unwrap();
         metrics
     }
@@ -1273,6 +1285,18 @@ impl MetricsRegistry {
         let seen = metrics.rows_decoded_total.get();
         if decoded > seen {
             metrics.rows_decoded_total.inc_by(decoded - seen);
+        }
+    }
+
+    /// Replace the per-tenant resident series with `rows`, so an evicted
+    /// tenant's series disappears instead of holding its last value.
+    pub fn record_tenant_resident(&self, rows: &[(String, u64)]) {
+        let gauge = &self.ledger_metrics().tenant_resident_bytes;
+        gauge.reset();
+        for (label, bytes) in rows {
+            gauge
+                .with_label_values(&[label.as_str()])
+                .set(i64::try_from(*bytes).unwrap_or(i64::MAX));
         }
     }
 

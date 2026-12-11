@@ -23,7 +23,10 @@ use crate::{
     error::{AllSourceError, Result},
     infrastructure::{
         hash_state::{FastDashMap, FastSet, fast_dashmap},
-        memory::ledger::{BroadcastRing, MapCharge, Owner, Tally, string_heap},
+        memory::{
+            ledger::{BroadcastRing, MapCharge, Owner, Tally, string_heap},
+            tenant_resident::TenantResident,
+        },
         persistence::{
             archive_budget::{ArchiveReadBudget, ArchiveReadLimits, check_cancelled},
             compaction::{CompactionConfig, CompactionManager},
@@ -55,7 +58,7 @@ const STORE_FIXED_BYTES: u64 = 47_750;
 const STORE_DEFAULT_DASHMAPS: u64 = 15;
 #[cfg(not(feature = "server"))]
 const STORE_DEFAULT_DASHMAPS: u64 = 11;
-const STORE_FAST_DASHMAPS: u64 = 16;
+const STORE_FAST_DASHMAPS: u64 = 17;
 
 fn store_structure_bytes() -> u64 {
     let default_map = dashmap::DashMap::<(), ()>::new();
@@ -247,6 +250,8 @@ pub struct EventStore {
 
     /// Heap of the resident events (`events.resident`).
     events_resident: Tally,
+    /// The same bytes per tenant.
+    tenant_resident: TenantResident,
     structure: Tally,
 
     /// Per-tenant lazy-load bookkeeping. Tracks which tenants have
@@ -512,6 +517,7 @@ impl EventStore {
                 size_of::<(String, u64)>(),
             ),
             events_resident: Tally::new(Owner::EventsResident),
+            tenant_resident: TenantResident::new(),
             structure: {
                 let structure = Tally::new(Owner::Misc);
                 structure.add(store_structure_bytes());
@@ -688,7 +694,7 @@ impl EventStore {
                         }
                         let mut events = store.events.write();
                         store.observe_feed_head(&event, events.len() + 1);
-                        store.events_resident.add(event.resident_bytes());
+                        store.charge_resident(&event, event.resident_bytes());
                         events.push(event);
                         resident_new += 1;
                     }
@@ -970,7 +976,7 @@ impl EventStore {
         // Store the event in memory
         self.observe_feed_head(event, events.len() + 1);
         events.push(event.clone());
-        self.events_resident.add(resident_bytes);
+        self.charge_resident(event, resident_bytes);
         let total_events = events.len();
         drop(events);
 
@@ -1118,7 +1124,7 @@ impl EventStore {
         // Store the event in memory
         self.observe_feed_head(event, events.len() + 1);
         events.push(event.clone());
-        self.events_resident.add(resident_bytes);
+        self.charge_resident(event, resident_bytes);
         let total_events = events.len();
         drop(events); // Release lock early
 
@@ -1241,7 +1247,7 @@ impl EventStore {
             self.broadcast_store_ring(Arc::new(event.clone()), resident_bytes);
 
             self.observe_feed_head(&event, events.len() + 1);
-            self.events_resident.add(resident_bytes);
+            self.charge_resident(&event, resident_bytes);
             events.push(event);
         }
 
@@ -1312,7 +1318,7 @@ impl EventStore {
         // Store the event in memory
         self.observe_feed_head(event, events.len() + 1);
         events.push(event.clone());
-        self.events_resident.add(resident_bytes);
+        self.charge_resident(event, resident_bytes);
         let total_events = events.len();
         drop(events);
 
@@ -1667,14 +1673,14 @@ impl EventStore {
             })
             .map(|event| event.tenant_id_str().to_owned())
             .collect();
-        self.events_resident.release_matching(&events, |e| {
+        self.release_resident_matching(&events, |e| {
             e.entity_id_str() == entity_id && e.event_type_str() == token_event_type
         });
         self.retain_events(&mut events, |e| {
             !(e.entity_id_str() == entity_id && e.event_type_str() == token_event_type)
         });
 
-        self.events_resident.add(merged_event.resident_bytes());
+        self.charge_resident(&merged_event, merged_event.resident_bytes());
         events.push(merged_event);
         for tenant in affected_tenants {
             self.rebuild_tenant_feed(&tenant, &events);
@@ -2454,8 +2460,7 @@ impl EventStore {
         let before = events.len();
         let evicted_bytes = self.tenant_loader.bytes_for(tenant_id);
 
-        self.events_resident
-            .release_matching(&events, |e| e.tenant_id_str() == tenant_id);
+        self.release_resident_matching(&events, |e| e.tenant_id_str() == tenant_id);
         self.retain_events(&mut events, |e| e.tenant_id_str() != tenant_id);
         self.feed_indexes_charge
             .forget(&self.feed_indexes, tenant_id, tenant_id.len() as u64);
@@ -2538,6 +2543,25 @@ impl EventStore {
         self.tenant_loader.total_bytes()
     }
 
+    /// Measured resident bytes per tenant: `Event::resident_bytes()` over
+    /// every in-memory event, hydrated, ingested or recovered.
+    pub fn tenant_measured_resident(&self) -> &TenantResident {
+        &self.tenant_resident
+    }
+
+    fn charge_resident(&self, event: &Event, bytes: u64) {
+        self.events_resident.add(bytes);
+        self.tenant_resident.add(event.tenant_id_str(), bytes);
+    }
+
+    fn release_resident_matching(&self, events: &[Event], matches: impl Fn(&Event) -> bool) {
+        for event in events.iter().filter(|event| matches(event)) {
+            let bytes = event.resident_bytes();
+            self.events_resident.sub(bytes);
+            self.tenant_resident.sub(event.tenant_id_str(), bytes);
+        }
+    }
+
     /// Splice a single loaded event into the in-memory structures
     /// (events vec, index, projections, entity_versions) atomically
     /// w.r.t. concurrent ingest. Used by `ensure_tenant_loaded`.
@@ -2592,7 +2616,7 @@ impl EventStore {
         self.observe_entity_version(&event);
 
         self.observe_feed_head(&event, events.len() + 1);
-        self.events_resident.add(event.resident_bytes());
+        self.charge_resident(&event, event.resident_bytes());
         events.push(event);
         // Account for the bytes AFTER the push so a panic in the
         // index/projection path doesn't leave the counter inflated.

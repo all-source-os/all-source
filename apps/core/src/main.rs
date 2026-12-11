@@ -694,6 +694,9 @@ fn spawn_memory_upkeep(store: Arc<EventStore>, system_store: Option<Arc<SystemMe
                     heap_live,
                     allsource_core::infrastructure::memory::ledger::resident(),
                 );
+                metrics.record_tenant_resident(&store.tenant_measured_resident().labelled(
+                    allsource_core::infrastructure::memory::tenant_resident::MAX_TENANT_LABELS,
+                ));
             })
             .await;
             if let Err(e) = sampled {
