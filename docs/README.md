@@ -36,7 +36,7 @@ Index of the live documents under `docs/`. Archived material is listed in [ARCHI
 - [MCP tools quick reference](guides/mcp-server/QUICK_REFERENCE.md): the MCP tools on one card.
 - [Prime agent prompt](guides/PRIME_AGENT_PROMPT.md): system prompt text that teaches an agent to use Prime as persistent memory.
 - [Prime HTML dataset views](guides/PRIME_HTML_VIEWS.md): render a filtered Prime dataset in one MCP call.
-- [Longhand team queue onto SDK work queues](guides/LONGHAND_QUEUE_TRANSITION.md): where the SDK work queues stand, Longhand's team queue mapped to them, and a phased transition with checks and rollbacks.
+- [Longhand team queue onto SDK work queues](guides/LONGHAND_QUEUE_TRANSITION.md): where the SDK work queues stand, Longhand's team queue mapped to them, and a phased transition with checks and rollbacks; Phases 0 to 6 built by 2026-12-11 (Route 2, Longhand #2269).
 - [Registered client keys](guides/REGISTERED_CLIENT_KEYS.md): generating a P-256 key, computing the `kid`, registering it, and configuring SDKs and allsource-mcp.
 - [Demos](demos/README.md): Prime agent memory in 60 seconds, without Docker.
 - [Recording the chronis demo](demos/RECORDING.md): steps to record the chronis demo.

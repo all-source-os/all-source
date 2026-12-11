@@ -1,12 +1,14 @@
 # Longhand team queue onto SDK work queues
 
-Status as of 2026-12-08 ~20:30Z, AllSource `main` `5b0841db`, Longhand `main` `0e87c9898`.
+Written 2026-12-08 against AllSource `main` `5b0841db` and Longhand `main` `0e87c9898`. Status updated
+2026-12-11 (section 0).
 
 This guide is for the Longhand engineer who will move Longhand's team queue onto the work queues that
 shipped in the AllSource SDKs in `d604d8ca` (PR #456). It records where the queues stand, maps every
 Longhand team-queue concept to its SDK equivalent or names the gap, and gives an ordered plan. Each phase
-in the plan has an entry condition, a check a person can run, and a rollback. None of the plan has been
-built or run.
+in the plan has an entry condition, a check a person can run, and a rollback. Sections 1 to 9 are the
+plan as written on 2026-12-08; section 0 says what was decided and built since, and where it departs
+from the plan.
 
 Related: [design](../plans/2026-12-05-sdk-work-queues-design.md),
 [proposal](../proposals/QUEUES_ON_CORE.md), [brief](../plans/2026-12-05-sdk-work-queues-brief.md),
@@ -16,6 +18,45 @@ Related: [design](../plans/2026-12-05-sdk-work-queues-design.md),
 Paths starting `longhand:` are in the Longhand repository at `origin/main`. Every other path is in this
 repository. `CP/` stands for `longhand:control-plane/`, and `DT/` stands for
 `longhand:apps/desktop/src/`.
+
+## 0. Status on 2026-12-11
+
+Phases 0 to 6 are built. Phase 0 ran in production on 2026-12-09. Phases 1 to 6 landed in Longhand as
+`longhand:74d0f9ddb` (PR technical-leaders/longhand#2269, merged 2026-12-11), designed in
+`longhand:docs/decisions/ADR-111-the-team-queue-offers-work-through-an-allsource-work-queue.md`. Every
+team ships in mode `off`. Phases 7 and 8 are not started.
+
+**Decisions that change this plan.** The owner made each one on 2026-12-10 or 2026-12-11.
+
+| Plan as written | Decided | Why |
+|---|---|---|
+| Route 1, desktops run `work()` (section 5) | **Route 2**: the control plane runs the offer pass inside claim-batch and hands jobs to desktops over its existing API. Desktops hold no AllSource key | Gateway keys are scoped by verb only (`apps/control-plane/managed_keys.go`), and every Longhand org shares one tenant, so a desktop key could read and append any org's events. Peak open desktops were 13 per hour, above the 8-slot cap (R6) |
+| GAP-24: mirror team-queue producers only | Also mirror the classification-candidate producer | All 10,547 team-queue enqueues on the one queue-backed team came from it; member shares were 0 |
+| GAP-8: complete the job on entering review | The SDK job ends at hand-off. A desktop that dies after hand-off is re-queued by Longhand's heartbeat reap, bounded by its existing `MAX_*` ceilings | With Route 2 the control plane holds the job; no SDK lease spans a run |
+| GAP-9: `fail({reason, retry})` with SDK backoff | Not used; Longhand's `classify()` schedule stays | Follows from the hand-off decision |
+| GAP-14 to GAP-17 move to the desktop | Stay in the control plane | Route 2 keeps the claim decision there |
+| GAP-19: projection or second view | A Longhand projection of terminal items | No AllSource change |
+| Phase 4: stale-backlog policy | Carry the Queued backlog across. A new fold reason `sdk_max_age` expires a no-TTL item 14 days after `max(enqueued_at, the team's move to shadow)`; a redrive starts a fresh 14 days; TTL lanes are unchanged | The fold ignored expiry on items without `expires_at`, so the SDK's `max_age` alone was a no-op |
+| GAP-2: a separate id map | The SDK row's `ref` is the Longhand item id; the sync planner dedupes | One fewer stream |
+| Phase 2: who defines the view | The control plane's mode route calls `Queue::ensure_view()`, added in `allsource` 0.31.1 (AllSource `3da87c94`, tag `sdk-rust-v0.31.1`), before it records the first mode other than `off`. A different stored view is never replaced | 0.31.0 kept the check crate-private |
+
+**Phase mapping.** Longhand's PR numbers its phases differently: its Phase 2 (fold change and the
+`off` / `shadow` / `offer` mode route, `GET|POST /api/v1/team-queue/sdk-mode`) covers this guide's
+Phase 2; its shadow diff (`queue-sdk-sync` dry run) is Phase 3; its sync duty is Phase 4's backfill; its
+offer pass is Phases 5 and 6; `--off --delete-view` is the rollback.
+
+**Production checks run on Longhand's tenant** (scratch queues, views deleted after):
+
+- Phase 1 round trip, queue `lh_phase1_1796962697`: enqueued `bfe879a1-fcbd-4b9f-9f11-534ddd1d668c`,
+  claimed `a953d210-4d13-4b49-84db-461c24f9dfef`, completed `7b513f70-66fe-4a47-82c4-77505b752476`.
+- R6, queue `lh_r6_1796989667`, 2026-12-11T11:47:55Z: a stopped `work()` loop freed its held `changes`
+  slot; 8 concurrent waits were all held, none refused. Not checked: that a ninth is refused.
+- Backlog recount (`queue-probe`, read-only): 7,557 items, 4,898 Queued, 49 Claimed, 117 Completed,
+  7 DeadLettered, 2,486 Dismissed. One team (`01kwt3gpn0kzrmgar8vp40gxv4`) is queue-backed, with 7 lanes.
+
+**Owner steps left:** deploy the control plane; move one team to `shadow` and read the
+`queue-sdk-sync` dry run; move it to `offer` and measure claim latency on the real gateway. Then
+Phases 7 and 8, and the open AllSource items in section 9.
 
 ## 1. What changed since the brief
 
@@ -148,8 +189,8 @@ Status values: **MAPPED** means the same behaviour. **PARTIAL** means close, wit
 | 18 | Progress stage (evidence, classified, logged, in_review); skipped when the same stage was renewed within 30 min | `CP/interfaces/src/interfaces/http/team_queue/progress.rs:105` | `Job.progress(data)`: event `queue.<name>.progress.reported`, coalesced to 1 per 60 s, unconditional, dropped on failure | PARTIAL: progress does not extend the lease |
 | 19 | Complete (`result_ref`, `review_skipped`) plus the candidate mirror side effect | `team_queue_arbitration.rs:403`; `CP/interfaces/src/interfaces/http/team_queue/terminal.rs:117` | `Job.complete({ref, data})`. `review_skipped` fits in `data` | PARTIAL; the side effect is GAP-10 |
 | 20 | Fail with `reason_code` from 30 closed codes, `reason_detail`, `correlation_ref`. The server classifies each code: transient codes get 4 attempts, backoff from 60 s doubling to a 30 min cap with full jitter; permanent codes dead-letter at once; an unknown code gets 2 retries. The server appends `RetryScheduled` in the same request | `work_item_failure.rs:51,182-317` | `fail({reason, retry})`. The client chooses retry or not; the delay comes from queue options | GAP-9 |
-| 21 | Snooze for `mcp_not_ready`: up to 8 times, 1 min doubling to 30 min, spending no attempt or release budget | `work_item_failure.rs:381-394`; `team_queue_release_ceiling.rs` | None | GAP-10 |
-| 22 | Release. Fenced when the caller passes `claim_seq`; unfenced for manual and admin release. The fault-release ceiling ends in `Failed` then `DeadLettered` | `handlers.rs:279`; `team_queue_release_ceiling.rs:45-100,179` | `Job.release()` is always fenced by the held version | MAPPED for give-back; the ceiling is GAP-10 |
+| 21 | Snooze for `mcp_not_ready`: up to 8 times, 1 min doubling to 30 min, spending no attempt or release budget | `work_item_failure.rs:381-394`; `CP/api/src/application/team_queue_release_ceiling.rs` | None | GAP-10 |
+| 22 | Release. Fenced when the caller passes `claim_seq`; unfenced for manual and admin release. The fault-release ceiling ends in `Failed` then `DeadLettered` | `handlers.rs:279`; `CP/api/src/application/team_queue_release_ceiling.rs:45-100,179` | `Job.release()` is always fenced by the held version | MAPPED for give-back; the ceiling is GAP-10 |
 | 23 | Bulk release, `POST /team-queue/release-batch`. By default only idle claims (never started past 15 min, or lease expired); `include_active` opts in to the rest | `CP/api/src/application/team_queue_release.rs:20-37` | None | GAP-10 |
 | 24 | Expiry: one `Expired` event per Queued item past `expires_at`. Claimed items never expire | `CP/api/src/domain/team_queue_expiry.rs:17-22`; `team_queue_fold_withdrawn.rs:16-17` | `sweep()` also expires claimed, released and `retry_scheduled` rows | PARTIAL: the SDK is wider |
 | 25 | Lifeline runner: expiry, lapsed-lease rescue, hosted-run rescue, default 300 s | `CP/api/src/application/queue_lifeline.rs` | Sweep runs only inside idle workers | PARTIAL (R2) |
@@ -163,7 +204,7 @@ Status values: **MAPPED** means the same behaviour. **PARTIAL** means close, wit
 | 33 | In-flight limit, unstarted cap, per-member budgets, pacing | `queue_limits.rs`; `queue_pacing.rs`; `CP/api/src/application/lane_slots.rs` | None | GAP-17 |
 | 34 | Desktop launch budget `MAX_CONCURRENT_QUEUE_RUNS` 3 | `DT/application/services/team_queue_autorun/budget.rs:30` | Stays in the desktop | n/a |
 | 35 | Batch-settled follow-up: one item enqueued when every item in an import batch settles | `queue_binding_policy.rs:54-65`; `CP/api/src/domain/queue_batch_settled.rs:115` | None | GAP-24 |
-| 36 | Record content read, `POST /team-queue/candidates/by-work-items`, claim owner only | `CP/interfaces/src/interfaces/http/team_queue/candidates.rs`; `team_queue_selection.rs` | None. The SDK `ref` points at the content; reading it is Longhand's | Kept in Longhand |
+| 36 | Record content read, `POST /team-queue/candidates/by-work-items`, claim owner only | `CP/interfaces/src/interfaces/http/team_queue/candidates.rs`; `CP/api/src/domain/team_queue_selection.rs` | None. The SDK `ref` points at the content; reading it is Longhand's | Kept in Longhand |
 | 37 | Board `GET /me/team-queue`: everything except Dismissed rows, so Completed, Failed and DeadLettered stay until dismissed; tickets hidden unless `acceptsTickets` | `handlers.rs` (`list_my_team_queue`) | `list`: open rows only, one lane, opaque cursor | GAP-19 for terminal rows |
 | 38 | Whole-board ETag and 304 | `CP/interfaces/src/interfaces/http/team_queue/conditional.rs` | ETag per page | PARTIAL |
 | 39 | Desktop wake-up by polling: drain tick 10 s, idle 60 s, healthy 10 s, backoff up to 5 min, `limit=200` | `DT/application/services/team_queue_sync/drain_loop.rs:42`, `idle_cadence.rs:3`, `health.rs:23,27`; `DT/infrastructure/external/control_plane_org_client/queue_conditional.rs:101` | `work()` over `changes?wait` | MAPPED |
@@ -238,13 +279,13 @@ never to Core (`DT/infrastructure/external/control_plane_org_client/`). There ar
   with `worker = <member id>`. Execution and the `claimedBy == me` checks already live on the desktop
   (`team_queue_autorun/plan.rs:90`), so this fits the existing shape. It needs a managed key per desktop
   without `projections:write`, set `defineView: false`, and with the control plane as the only definer.
-  The gateway allows at most 8 held `changes` requests per tenant (R9). Desktops beyond 8 back off on 429.
+  The gateway allows at most 8 held `changes` requests per tenant (R6). Desktops beyond 8 back off on 429.
 - **Route 2, control plane brokers.** The control plane runs `work()` on the desktop's behalf. Because
   claims happen only inside `work()`, the control plane would hold one loop per member and hand jobs over
   a channel. That is more moving parts for the same result.
 
-Recommendation: Route 1, gated on the per-tenant 8-slot cap being acceptable for Longhand's desktop
-count. If it is not, raise the cap in AllSource before falling back to Route 2.
+Recommendation as written: Route 1, gated on the per-tenant 8-slot cap. Decided instead: Route 2
+(section 0), because a per-desktop key would reach every org in Longhand's shared tenant.
 
 **Control-plane endpoints.** These go away or become thin: `GET /me/team-queue`, `/enqueue` (keeping
 admission and the GAP-1 ledger), `/{id}/claim`, `/claim-batch`, `/heartbeat`, `/progress`, `/complete`,
@@ -455,14 +496,14 @@ Measured, using the same method before and after:
 
 | Question | Who answers |
 |---|---|
-| Route 1 or Route 2, and Longhand's peak concurrent desktops per tenant against the 8-slot cap | Longhand desktop owner, AllSource gateway owner |
-| One SDK queue per team with lanes, or one per lane | Longhand product owner |
-| Terminal rows: a Longhand projection or a second view | Longhand desktop owner |
-| Stale backlog policy | Longhand product owner |
-| Review hold: complete on entering review, or keep the job open | Longhand desktop owner |
+| Answered 2026-12-10: Route 2 (section 0). Peak desktops were 13 per hour, 9 in the last two weeks | Owner |
+| Answered 2026-12-10: one SDK queue per team, one lane per queue-binding slug through a name map | Owner |
+| Answered 2026-12-10: a Longhand projection | Owner |
+| Answered 2026-12-11: carry the backlog; `sdk_max_age` expires it (section 0) | Owner |
+| Answered 2026-12-11: the SDK job ends at hand-off (section 0) | Owner |
 | Gateway deployed commit: v139's image carries no revision label. Label the next build with its commit | AllSource operator |
 | Pruning at production's threshold of 20,000 tombstones, never exercised | AllSource Query Service owner |
-| Who releases the SDKs, and under which version numbers | AllSource SDK owner |
+| Answered: Rust `allsource` 0.31.0 (2026-12-09) and 0.31.1 (2026-12-11), tags `sdk-rust-v<VERSION>` | AllSource SDK owner |
 | A retention rule for terminal `queue.*` events | AllSource Core owner |
 | Whether the two read models idle since 2026-11-24 are still read (retention proposal, step 6) | Longhand control-plane owner |
 | Production R2 bucket for team-queue snapshots | Longhand control-plane owner |
