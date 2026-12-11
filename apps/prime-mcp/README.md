@@ -46,6 +46,10 @@ Add to `~/.claude/claude_desktop_config.json`:
 }
 ```
 
+Use cases built on this (agent memory across sessions, a skill hub, a planning
+flow on chronis) and their downloadable skills:
+[`docs/use-cases/agent-skills`](../../docs/use-cases/agent-skills/README.md).
+
 Restart Claude Desktop. You now have 23 `prime_*` tools, including:
 
 | Tool | Description |
@@ -135,7 +139,21 @@ locally without sync. The credential is one of:
   of the three ids is missing. The `ALLSOURCE_CLIENT_*` variables are the ones
   `allsource-mcp` reads; Prime reads them only when `--sync-to` is set.
 - **A tenant API key**: `--api-key` or `PRIME_API_KEY`, from
-  https://www.all-source.xyz/connect.
+  https://www.all-source.xyz/connect. When an MCP client starts Prime, put the
+  key in the server's `env` as `PRIME_API_KEY`, never in `args`: arguments are
+  visible to every user in the process list (`ps`).
+
+```json
+{
+  "mcpServers": {
+    "prime": {
+      "command": "allsource-prime",
+      "args": ["--data-dir", "~/.prime/memory", "--sync-to", "https://api.all-source.xyz"],
+      "env": { "PRIME_API_KEY": "<tenant key>" }
+    }
+  }
+}
+```
 
 API keys minted by the old onboarding flow (HS256 keys with no registration
 record) stop working once the gateway's `ALLSOURCE_LEGACY_KEY_SUNSET` passes:
