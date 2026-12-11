@@ -56,6 +56,9 @@ cn archive --all-done                            # Clean up finished work
 cn sync                                          # Sync with remote Core
 ```
 
+To drive a feature from idea to shipped change on one chronis epic, download the
+`ritual` skill: [`docs/use-cases/agent-skills`](../../docs/use-cases/agent-skills/README.md).
+
 ## TOON: Agent-Native Output
 
 This is chronis's signature feature. Pass `--toon` to **any command** for [TOON (Token-Oriented Object Notation)](https://github.com/toon-format/toon) output — the same format used by AllSource's MCP server. No braces, no quotes, no wasted tokens.

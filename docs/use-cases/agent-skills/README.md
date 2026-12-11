@@ -6,7 +6,7 @@ tracked tasks, and an agent memory that carries decisions between sessions. Each
 **embedded** on the laptop; with sync on, the same events reach your tenant and its web panel.
 The laptop copy is the main one, not a cache.
 
-The skills are here to download: [skills/](skills/).
+The skills download from [all-source.xyz/docs/agent-skills](https://www.all-source.xyz/docs/agent-skills); see [Downloads](#downloads).
 
 ## The big picture
 
@@ -32,8 +32,11 @@ entry in Prime. An engineer asks for help in plain words. The hub's router skill
 installs the plugin that carries it and writes up the meeting.
 
 The downloads are the fictional `howl` example hub: the `howl-router` plugin, and `trail-pack`
-and `den-pack`, the plugins it routes to. `pack` itself is not public; without it the router
-skill chooses from its own plugin table by description and says the router was not used.
+and `den-pack`, the plugins it routes to. `pack` is open source at
+[wolven-tech/wolf-pack](https://github.com/wolven-tech/wolf-pack)
+(`cargo install --git https://github.com/wolven-tech/wolf-pack wolf-pack` installs `pack`). Where
+`pack` or its Prime cannot be reached, the router skill chooses from its own plugin table by
+description and says the router was not used.
 
 ## Use case 2: plan and ship a feature
 
@@ -60,7 +63,7 @@ in the web panel's Memory tab.
 
 | Option | Who writes | Where the events live | How you get it |
 |---|---|---|---|
-| Embedded, one process | the `cn`, `pack` or `allsource-prime` process itself | `.chronis/` in the repo, `.wolf-pack/`, or `~/.prime/memory` (`--data-dir`) | the default |
+| Embedded, one process | the `cn`, `pack` or `allsource-prime` process itself | `.chronis/` in the repo, `.wolf-pack/`, or `~/.prime/memory` (`--data-dir`; `cn prime setup` points a project at `.chronis/prime/` instead) | the default |
 | Embedded, shared over HTTP | one `allsource-prime --mode http` (port 3905) that holds `prime.lock` | the same `~/.prime/memory` | several sessions point at one HTTP Prime instead of each starting their own |
 | Synced to AllSource Core | the embedded store, through a sync loop or `cn sync` | your tenant, shown in the web panel | `cn init --remote <url> --api-key …` then `cn sync`; `allsource-prime --sync-to <url> --api-key …` (flushes every 1000 ms by default); `pack --core <url>` |
 
@@ -83,10 +86,10 @@ in the server's environment, not in `args`: arguments are visible in the process
 
 | File | What | Install |
 |---|---|---|
-| [skills/ritual.zip](skills/ritual.zip) | the `ritual` skill: idea to shipped change, anchored on a chronis epic | unzip into `~/.claude/skills/` (Claude Code) or `~/.agents/skills/` (Codex); needs `cn` |
-| [skills/howl-router.zip](skills/howl-router.zip) | the example hub's router plugin | a plugin directory: add it to a local marketplace, or copy `skills/howl/` into your skills folder |
-| [skills/trail-pack.zip](skills/trail-pack.zip) | `trail-notes`: meeting write-ups with decisions, owners and dates | as above, or copy `skills/trail-notes/` |
-| [skills/den-pack.zip](skills/den-pack.zip) | `den-lint`: workspace lints for Rust repositories, with their rules | as above, or copy `skills/den-lint/` and `rules/` |
+| [ritual.zip](https://www.all-source.xyz/skills/ritual.zip) ([repo](../../../apps/web/public/skills/ritual.zip)) | the `ritual` skill: idea to shipped change, anchored on a chronis epic | unzip into `~/.claude/skills/` (Claude Code) or `~/.agents/skills/` (Codex); needs `cn` |
+| [howl-router.zip](https://www.all-source.xyz/skills/howl-router.zip) ([repo](../../../apps/web/public/skills/howl-router.zip)) | the example hub's router plugin | a plugin directory: add it to a local marketplace, or copy `skills/howl/` into your skills folder |
+| [trail-pack.zip](https://www.all-source.xyz/skills/trail-pack.zip) ([repo](../../../apps/web/public/skills/trail-pack.zip)) | `trail-notes`: meeting write-ups with decisions, owners and dates | as above, or copy `skills/trail-notes/` |
+| [den-pack.zip](https://www.all-source.xyz/skills/den-pack.zip) ([repo](../../../apps/web/public/skills/den-pack.zip)) | `den-lint`: workspace lints for Rust repositories, with their rules | as above, or copy `skills/den-lint/` and `rules/` |
 
 Diagram sources: the `.markdy` file beside each SVG in [diagrams/](diagrams/), drawn with
 [Markdy](https://markdy.com).
@@ -95,6 +98,14 @@ Diagram sources: the `.markdy` file beside each SVG in [diagrams/](diagrams/), d
 
 On 2026-12-09, on one laptop: `allsource-prime --help`, `cn --help`, `cn init --help`,
 `cn sync --help`; `mode = "embedded"` in four `.chronis/config.toml` files; the layout of a
-`.chronis/` store and of `~/.prime/memory`; the wolf-pack README and its `howl` example. Not
-checked: how `cn sync` moves events; whether the web panel shows chronis tasks; installing the
-zips from this page into a fresh client.
+`.chronis/` store and of `~/.prime/memory`; the wolf-pack README and its `howl` example.
+
+On 2026-12-11, against source: Prime's flags and defaults (`--mode http`, port 3905,
+`PRIME_API_KEY`, `--sync-to`, 1000 ms sync interval), `prime.lock` and the read-only replica's
+`writable: false`; `cn init --remote --api-key`, `cn sync` and `cn sync --git`; `pack submit`,
+`index`, `route` and `--core` in the public wolf-pack repository, whose `howl-router` plugin is
+byte-identical to the download. The website served `/docs/agent-skills` and each zip with HTTP
+200, byte-identical to the repository copies.
+
+Not checked: how `cn sync` moves events; whether the web panel shows chronis tasks; installing
+the zips into a fresh client; building `pack` with `cargo install --git`.

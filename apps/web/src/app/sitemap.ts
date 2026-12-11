@@ -17,6 +17,7 @@ const STATIC_PATHS = [
   "/connect",
   "/design-partners",
   "/docs",
+  "/docs/agent-skills",
   "/docs/api",
   "/docs/chronis",
   "/docs/mcp",

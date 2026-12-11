@@ -53,6 +53,13 @@ const cards = [
     external: false,
   },
   {
+    title: "Agent Skills",
+    description:
+      "Find a skill, plan and ship with ritual, remember with Prime. Download the skills.",
+    href: "/docs/agent-skills",
+    external: false,
+  },
+  {
     title: "SDKs",
     description: "Client libraries for Rust, Go, Python, and TypeScript.",
     href: "https://github.com/all-source-os/all-source#sdks",

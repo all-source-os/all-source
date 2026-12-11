@@ -48,8 +48,15 @@ cn ready --toon                            # Show unblocked tasks
 cn claim <id> --toon                       # Claim a task
 cn done <id> --toon                        # Complete it
 cn archive --all-done                      # Clean up
-cn sync                                    # Sync via git`}</code>
+cn sync                                    # Sync with remote Core (--git: via git)`}</code>
           </pre>
+          <p className="text-sm text-muted-foreground mt-2">
+            To drive a feature from idea to shipped change on one chronis epic, download the{" "}
+            <a href="/docs/agent-skills" className="text-foreground underline">
+              ritual skill
+            </a>
+            .
+          </p>
         </section>
 
         <section>
@@ -180,11 +187,12 @@ cn list --archived               # Show only archived tasks`}</code>
         <section>
           <h2 className="text-xl font-semibold text-foreground mb-3">Git Sync</h2>
           <p className="text-muted-foreground leading-relaxed mb-3">
-            Sync task state across machines via git. Events are exported to an append-only JSONL
-            file — no merge conflicts, UUID-based dedup prevents duplicates.
+            Sync task state across machines via git instead of a remote Core. Only{" "}
+            <code>.chronis/</code> is staged; the command refuses to commit if anything else is
+            already staged, and never force-pushes.
           </p>
           <pre className="rounded-lg border border-border bg-muted/50 p-4 text-sm overflow-x-auto">
-            <code>{`cn sync   # pull → import → export → commit → push`}</code>
+            <code>{`cn sync --git   # commit and push .chronis/`}</code>
           </pre>
         </section>
 

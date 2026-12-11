@@ -47,6 +47,11 @@ export default function QuickstartPage() {
           <p className="text-sm text-muted-foreground mt-2">
             Restart Claude Desktop. You now have 19 tools for knowledge management.
           </p>
+          <p className="text-sm text-muted-foreground mt-2">
+            Syncing to a tenant? Put the key in the server&apos;s <code>env</code> as{" "}
+            <code>PRIME_API_KEY</code>, never in <code>args</code>: arguments are visible in the
+            process list.
+          </p>
         </section>
 
         <section>
@@ -123,6 +128,12 @@ _2 nodes, 1 domain_
                 HTTP API
               </a>
               {" — "}use Prime from any language via REST
+            </li>
+            <li>
+              <a href="/docs/agent-skills" className="text-foreground underline">
+                Agent skills
+              </a>
+              {" — "}memory across sessions, a skill hub and a planning flow, with downloads
             </li>
           </ul>
         </section>
