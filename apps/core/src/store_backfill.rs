@@ -56,8 +56,10 @@ impl EventStore {
     /// history — so the backfill must sort before replaying. Projections with
     /// last-write-wins merge semantics produce wrong state otherwise.
     ///
-    /// Ingest is held off from registration until the replay ends, so an event
-    /// that arrives meanwhile is delivered once, after the history.
+    /// Ingest is held off from the replay until registration, so an event
+    /// that arrives meanwhile is delivered once, after the history. A failed
+    /// replay leaves the projection unregistered. A saved checkpoint is not
+    /// restored: the replay rebuilds the state.
     pub fn register_projection_with_backfill(
         &self,
         projection: &Arc<dyn Projection>,
@@ -112,9 +114,8 @@ impl EventStore {
     ) -> Result<()> {
         // Taken before the projections lock, the order every ingest path uses.
         // Ingest needs `events.write()`, so nothing is ingested between
-        // registering and finishing the replay.
+        // finishing the replay and registering.
         let events = self.events.read();
-        self.projections.write().register(Arc::clone(projection));
 
         let mut ordered: Vec<&Event> = events
             .iter()
@@ -130,6 +131,10 @@ impl EventStore {
         for event in ordered {
             projection.process(event)?;
         }
+
+        self.projections
+            .write()
+            .register_backfilled(Arc::clone(projection));
 
         Ok(())
     }

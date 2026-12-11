@@ -676,6 +676,48 @@ mod tests {
         assert_eq!(state["count"], 6, "Future event should also be processed");
     }
 
+    #[tokio::test]
+    async fn failed_backfill_does_not_register_partial_projection() {
+        use allsource_core::{
+            application::services::projection::Projection,
+            domain::entities::Event,
+            error::{AllSourceError, Result},
+        };
+        use std::sync::Arc;
+
+        struct FailingProjection;
+        impl Projection for FailingProjection {
+            fn name(&self) -> &'static str {
+                "failed_backfill"
+            }
+            fn process(&self, _: &Event) -> Result<()> {
+                Err(AllSourceError::InvalidInput("backfill failed".into()))
+            }
+            fn get_state(&self, _: &str) -> Option<serde_json::Value> {
+                Some(json!("partial"))
+            }
+            fn clear(&self) {}
+        }
+
+        let core = open_in_memory_core().await;
+        core.ingest(IngestEvent {
+            entity_id: "entity",
+            event_type: "backfill.test",
+            payload: json!({}),
+            metadata: None,
+            tenant_id: None,
+        })
+        .await
+        .unwrap();
+        let projection: Arc<dyn Projection> = Arc::new(FailingProjection);
+        assert!(
+            core.inner()
+                .register_projection_with_backfill(&projection)
+                .is_err()
+        );
+        assert!(core.projection("failed_backfill", "entity").is_none());
+    }
+
     // =========================================================================
     // Crash recovery test
     // =========================================================================

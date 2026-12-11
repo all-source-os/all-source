@@ -215,6 +215,51 @@ fn events_after_registration_are_delivered_once() {
 }
 
 #[test]
+fn backfill_applies_each_event_once_when_a_checkpoint_is_saved() {
+    use crate::application::services::projection::{
+        CheckpointConfig, EventCounterProjection, ProjectionCheckpoint, ProjectionManager,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = EventStore::new();
+    for i in 0..3 {
+        ingest(&store, "activity.logged", &format!("step-{i}"));
+    }
+
+    let saved = EventCounterProjection::new("checkpointed_counter");
+    let last_event_timestamp = {
+        let events = store.events.read();
+        for event in events.iter() {
+            saved.process(event).unwrap();
+        }
+        events.iter().map(|e| e.timestamp).max().unwrap()
+    };
+    let checkpoint = ProjectionCheckpoint {
+        projection_name: "checkpointed_counter".into(),
+        state: saved.snapshot().unwrap(),
+        last_event_timestamp,
+        event_count: 3,
+    };
+    std::fs::write(
+        dir.path().join("checkpointed_counter.checkpoint.json"),
+        serde_json::to_string(&checkpoint).unwrap(),
+    )
+    .unwrap();
+    *store.projections.write() = ProjectionManager::new()
+        .with_checkpoint_config(CheckpointConfig::default(), dir.path().to_path_buf());
+
+    let counter = Arc::new(EventCounterProjection::new("checkpointed_counter"));
+    let projection: Arc<dyn Projection> = counter.clone();
+    store
+        .register_projection_with_backfill(&projection)
+        .unwrap();
+
+    assert_eq!(counter.get_count("activity.logged"), 3);
+    ingest(&store, "activity.logged", "live");
+    assert_eq!(counter.get_count("activity.logged"), 4);
+}
+
+#[test]
 fn position_round_trips_through_json() {
     let store = EventStore::new();
     ingest(&store, "activity.logged", "a");
