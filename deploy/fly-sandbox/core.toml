@@ -1,0 +1,50 @@
+# Stripe sandbox Core: an isolated event store for billing tests against the
+# Stripe sandbox. Holds test tenants only; never point production at it.
+# Deploy the image production Core runs; a cold build on this app has no warm
+# builder cache and exceeds the Dockerfile's staged cook deadlines:
+#   fly deploy --config deploy/fly-sandbox/core.toml --ha=false \
+#     --image "$(fly releases -a allsource-core --image --json | jq -r '.[0].ImageRef')"
+# Runbook: docs/runbooks/STRIPE_BILLING_MIGRATION.md
+
+app = "allsource-core-sandbox"
+primary_region = "iad"
+kill_timeout = 65
+
+[deploy]
+  wait_timeout = "15m"
+
+[env]
+  RUST_LOG = "allsource_core=info,tower_http=info"
+  ALLSOURCE_HOST = "::"
+  ALLSOURCE_CACHE_BYTES = "268435456"
+  ALLSOURCE_ARCHIVE_WORKERS = "1"
+  ALLSOURCE_CHECKPOINT_INTERVAL_SECONDS = "60"
+  ALLSOURCE_SYSTEM_CHECKPOINT = "true"
+  ALLSOURCE_SYSTEM_CHECKPOINT_INTERVAL_SECONDS = "300"
+  ALLSOURCE_SYSTEM_CHECKPOINT_VERIFY = "false"
+
+# Internal only, like production Core: reached at
+# http://allsource-core-sandbox.internal:3900 from the sandbox control plane.
+
+auto_stop_machines = false
+auto_start_machines = true
+min_machines_running = 1
+
+[checks.health]
+  grace_period = "10s"
+  interval = "30s"
+  method = "GET"
+  path = "/health"
+  port = 3900
+  protocol = "http"
+  timeout = "5s"
+  type = "http"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 1024
+
+[mounts]
+  source = "allsource_sandbox_data"
+  destination = "/app/data"

@@ -10,6 +10,34 @@ Lemon Squeezy stops processing transactions, including renewals, on 31 March 202
 - The production control plane has Lemon Squeezy credentials configured. A read of its secret names on 29 November 2026 showed no Stripe credentials.
 - The pending three-store Lemon Squeezy implementation is not a launch path: new stores are unavailable and the service is closing.
 - Stripe price catalogs, checkout, subscription synchronization and signed webhook handling are implemented behind configuration. Checkout remains disabled until `STRIPE_CHECKOUT_ENABLED=true` and must not be enabled before the migration gates pass.
+- On 11 December 2026 the control plane (release v140), web (v40) and admin (v6) ran the Stripe code in production with both cutover switches off. The live Lemon Squeezy store still had no subscriptions.
+
+## Stripe sandbox (11 December 2026)
+
+The migration hub copied the store into the Stripe sandbox of account `acct_1UkqKQDG16Atpfcq` (All Source, WOLVEN TECH), and the Lemon Squeezy Migration Toolkit app is installed on the live account.
+
+- The hub copied six products with single-currency USD prices converted from GBP (for example $24.50 instead of $24.99). These stay active but are no longer the default price, because the hub's subscription mapping may refer to them.
+- Six new prices carry the approved amounts: USD default with GBP and EUR currency options, tax-inclusive. Each is its product's default price.
+- All six products use tax code `txcd_10103001` (SaaS, business use) and are eligible for Managed Payments.
+- `BUILDPUBLIC50` was copied as a 50% coupon for six months, restricted to Indie Monthly, with no expiry or redemption limit, matching the Lemon Squeezy discount.
+- Webhook endpoint `we_1UlUAgDG16AtpfcqZHnfIMkA` points at the sandbox control plane with the ten events listed below, API version `2025-03-31.basil`. It was created through the API: the dashboard does not offer that version.
+- The Billing Portal allows switching between the six new prices, applies changes immediately, prorates and invoices immediately, and redirects to the sandbox `/dashboard/billing`.
+
+Sandbox `STRIPE_PRICE_MAP`:
+
+```json
+{"indie:monthly":"price_1UlSAWDG16Atpfcq4ce3ObbP","indie:annual":"price_1UlSC0DG16AtpfcqQZly6UA4","studio:monthly":"price_1UlSDRDG16AtpfcqG6G353Ie","studio:annual":"price_1UlSEODG16AtpfcqZ9Zu6she","scale:monthly":"price_1UlSFGDG16AtpfcqZ6eUjSkc","scale:annual":"price_1UlSG8DG16Atpfcqn6I0XL5N"}
+```
+
+The sandbox runs on its own Fly apps, `allsource-core-sandbox` and `allsource-control-plane-sandbox`, configured in `deploy/fly-sandbox/`. They hold test tenants only and run the images production uses. The sandbox secret key, webhook signing secret, shared JWT secret (`JWT_SECRET` on the control plane, `ALLSOURCE_JWT_SECRET` on Core; they must match or sign-up fails with "workspace provisioning unavailable") and the test user's credentials are in the 1Password item "Stripe Sandbox – All Source". Load them into Fly with `op read`, never by pasting.
+
+Checkout through the API needs an `Idempotency-Key` header of 16 to 128 characters.
+
+### Sandbox results
+
+| Case | Result |
+| --- | --- |
+| GBP Indie monthly checkout | Hosted page £18.99 per month, VAT 20% inclusive £3.17. Test card payment redirected to `/dashboard/billing?checkout=success`; two webhooks answered 200; the tenant's subscription became `indie`, `active`, provider `stripe`, monthly, currency GBP; the Billing Portal opened. |
 
 ## Approved list prices
 

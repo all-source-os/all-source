@@ -1,0 +1,45 @@
+# Stripe sandbox control plane: runs current main against the sandbox Core
+# and the Stripe sandbox, with Stripe checkout on. Test credentials only.
+# Deploy from the repo root:
+#   fly deploy apps/control-plane --config deploy/fly-sandbox/control-plane.toml \
+#     --dockerfile apps/control-plane/Dockerfile --remote-only
+# Runbook: docs/runbooks/STRIPE_BILLING_MIGRATION.md
+#
+# Secrets (fly secrets set -a allsource-control-plane-sandbox):
+# - JWT_SECRET: openssl rand -base64 32
+# - STRIPE_SECRET_KEY: sandbox sk_test_ key, never a live key
+# - STRIPE_WEBHOOK_SECRET: signing secret of the sandbox webhook endpoint
+#   https://allsource-control-plane-sandbox.fly.dev/api/v1/webhooks/stripe
+
+app = "allsource-control-plane-sandbox"
+primary_region = "iad"
+kill_timeout = 15
+
+[env]
+  GIN_MODE = "release"
+  PORT = "3901"
+  CORE_SERVICE_URL = "http://allsource-core-sandbox.internal:3900"
+  CONTROL_PLANE_URL = "https://allsource-control-plane-sandbox.fly.dev"
+  FRONTEND_URL = "https://allsource-control-plane-sandbox.fly.dev"
+  STRIPE_CHECKOUT_ENABLED = "true"
+  STRIPE_PRICE_MAP = '{"indie:monthly":"price_1UlSAWDG16Atpfcq4ce3ObbP","indie:annual":"price_1UlSC0DG16AtpfcqQZly6UA4","studio:monthly":"price_1UlSDRDG16AtpfcqG6G353Ie","studio:annual":"price_1UlSEODG16AtpfcqZ9Zu6she","scale:monthly":"price_1UlSFGDG16AtpfcqZ6eUjSkc","scale:annual":"price_1UlSG8DG16Atpfcqn6I0XL5N"}'
+
+[http_service]
+  internal_port = 3901
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/livez"
+    timeout = "5s"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 256
