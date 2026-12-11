@@ -9,6 +9,8 @@
 //! The decision is a pure function so it can be tested at the sizes that
 //! matter — a 1.9 GB archive on a 4 GiB machine — without allocating them.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 /// Resident bytes one archive byte becomes once decoded.
 ///
 /// Measured in production: a tenant holding 154 MB of Snappy-compressed
@@ -57,6 +59,50 @@ impl Costs {
             reserve: reserve_from_env(),
             ratio: ratio_from_env(),
             per_event: per_event_from_env(),
+        }
+    }
+}
+
+/// Resident bytes per archive byte observed across completed hydrations,
+/// weighted by archive size so a tiny archive cannot dominate.
+///
+/// It counts `Event::resident_bytes()` only, while the 16x estimate came from
+/// process RSS and includes the index, projections and allocator overhead.
+/// So it may only tighten admission: [`MeasuredRatio::apply`] never lowers
+/// the ratio below the estimate.
+#[derive(Debug, Default)]
+pub(crate) struct MeasuredRatio {
+    resident_bytes: AtomicU64,
+    archive_bytes: AtomicU64,
+}
+
+impl MeasuredRatio {
+    pub(crate) fn record(&self, resident_bytes: u64, archive_bytes: u64) {
+        if archive_bytes == 0 {
+            return;
+        }
+        self.resident_bytes
+            .fetch_add(resident_bytes, Ordering::Relaxed);
+        self.archive_bytes
+            .fetch_add(archive_bytes, Ordering::Relaxed);
+    }
+
+    /// Whole resident bytes per archive byte, rounded up; `None` before any
+    /// hydration was measured.
+    pub(crate) fn ratio(&self) -> Option<u64> {
+        let archive = self.archive_bytes.load(Ordering::Relaxed);
+        (archive > 0).then(|| {
+            self.resident_bytes
+                .load(Ordering::Relaxed)
+                .div_ceil(archive)
+        })
+    }
+
+    /// `costs` with its ratio raised to the measured one when that is higher.
+    pub(crate) fn apply(&self, costs: Costs) -> Costs {
+        Costs {
+            ratio: self.ratio().map_or(costs.ratio, |m| m.max(costs.ratio)),
+            ..costs
         }
     }
 }
@@ -217,6 +263,53 @@ mod tests {
             admit(archive, Some(needed_bytes(archive, COSTS)), COSTS),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_low_measured_ratio_never_admits_more_than_the_estimate() {
+        // 4x measured: an archive the 16x estimate refuses stays refused.
+        let measured = MeasuredRatio::default();
+        measured.record(400 * MIB, 100 * MIB);
+        assert_eq!(measured.ratio(), Some(4));
+        let costs = measured.apply(COSTS);
+        assert_eq!(costs.ratio, DEFAULT_RESIDENT_BYTES_PER_ARCHIVE_BYTE);
+        for archive_mib in [1, 154, 429, 1910] {
+            for available_gib in [1, 3, 7, 14] {
+                let archive = bytes(archive_mib * MIB);
+                let available = Some(available_gib * GIB);
+                if admit(archive, available, COSTS).is_err() {
+                    assert!(admit(archive, available, costs).is_err());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_high_measured_ratio_refuses_earlier() {
+        // 154 MB fits ~6.8 GiB free at 16x; at a measured 40x it needs ~7 GB
+        // and is refused.
+        let measured = MeasuredRatio::default();
+        measured.record(40 * 154 * MIB, 154 * MIB);
+        let costs = measured.apply(COSTS);
+        assert_eq!(costs.ratio, 40);
+        let archive = bytes(154 * MIB);
+        let available = Some(6 * GIB + 800 * MIB);
+        assert_eq!(admit(archive, available, COSTS), Ok(()));
+        let refusal = admit(archive, available, costs).unwrap_err();
+        assert_eq!(refusal.needed_bytes, 40 * 154 * MIB + GIB);
+    }
+
+    #[test]
+    fn the_measured_ratio_is_weighted_by_archive_size() {
+        let measured = MeasuredRatio::default();
+        assert_eq!(measured.ratio(), None);
+        assert_eq!(measured.apply(COSTS), COSTS);
+        measured.record(500, 0);
+        assert_eq!(measured.ratio(), None, "an empty archive measures nothing");
+        measured.record(100 * MIB, MIB);
+        measured.record(20 * GIB, GIB);
+        // (100 MiB + 20 GiB) / (1 MiB + 1 GiB) = 20.08, rounded up.
+        assert_eq!(measured.ratio(), Some(21));
     }
 
     #[test]

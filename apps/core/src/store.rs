@@ -252,6 +252,8 @@ pub struct EventStore {
     events_resident: Tally,
     /// The same bytes per tenant.
     tenant_resident: TenantResident,
+    /// Resident bytes per archive byte measured by completed hydrations.
+    hydration_ratio: crate::infrastructure::persistence::hydration_admission::MeasuredRatio,
     structure: Tally,
 
     /// Per-tenant lazy-load bookkeeping. Tracks which tenants have
@@ -518,6 +520,7 @@ impl EventStore {
             ),
             events_resident: Tally::new(Owner::EventsResident),
             tenant_resident: TenantResident::new(),
+            hydration_ratio: Default::default(),
             structure: {
                 let structure = Tally::new(Owner::Misc);
                 structure.add(store_structure_bytes());
@@ -2124,7 +2127,8 @@ impl EventStore {
             bytes: size.bytes,
             rows: size.rows,
         };
-        match admission::admit(archive, available, admission::Costs::from_env()) {
+        let costs = self.hydration_ratio.apply(admission::Costs::from_env());
+        match admission::admit(archive, available, costs) {
             Ok(()) => Ok(()),
             Err(refusal) => {
                 #[cfg(feature = "server")]
@@ -2250,6 +2254,7 @@ impl EventStore {
                 "Archive cache changed while loading retained history".into(),
             ));
         }
+        let resident_before = self.tenant_resident.bytes_for(tenant_id);
         let mut applied = 0;
         let load_result = (|| -> Result<()> {
             for event in events {
@@ -2272,6 +2277,16 @@ impl EventStore {
             Ok(())
         })();
         load_result?;
+        if complete && applied > 0 {
+            // A partial or deduplicated load would understate the ratio.
+            let resident = self
+                .tenant_resident
+                .bytes_for(tenant_id)
+                .saturating_sub(resident_before);
+            if let Ok(size) = storage.read().tenant_archive_size(tenant_id) {
+                self.hydration_ratio.record(resident, size.bytes);
+            }
+        }
         self.tenant_loader
             .mark_loaded_with_integrity(tenant_id, complete);
         if complete {
