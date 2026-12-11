@@ -132,7 +132,10 @@ mod types;
 mod ws;
 
 #[cfg(feature = "es256-assertion")]
-pub use assertion::{Es256AssertionProvider, ASSERTION_LIFETIME_SECS, ASSERTION_REFRESH_SECS};
+pub use assertion::{
+    Es256AssertionProvider, RevokedClientKey, RotatedClientKey, SuccessorKey,
+    ASSERTION_LIFETIME_SECS, ASSERTION_REFRESH_SECS, KEY_PROOF_HEADER,
+};
 pub use circuit_breaker::{CircuitBreaker, CircuitPermit, State as CircuitState};
 pub use client::{ClientConfig, CoreClient, QueryClient, RetryConfig};
 pub use credentials::CredentialProvider;

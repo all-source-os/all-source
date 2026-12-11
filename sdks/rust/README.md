@@ -217,6 +217,37 @@ let client = allsource::QueryClient::with_config_and_credential_provider(
 )?;
 ```
 
+### Rotating and revoking a key with the key itself
+
+A registered key can register its own successor and revoke itself, with no
+operator (ADR-022, [`docs/adr/022-tenant-self-serve-client-keys.md`](../../docs/adr/022-tenant-self-serve-client-keys.md)).
+`QueryClient::rotate_client_key` sends `POST /api/v1/tenants/{tenant}/client-keys`
+with the parent's assertion as the bearer and `{jwk, parent_proof,
+successor_proof}`: one claim set (`iss`, `sub`, `aud` `<audience>/client-keys/rotate`,
+`parent_kid`, `successor_kid`, `scopes`, `revoke_self`, `jti`, `iat`, `exp`)
+signed by each key. The successor inherits the parent's client id; `scopes` must
+be a non-empty subset of the parent's. `QueryClient::revoke_own_client_key`
+sends `DELETE /api/v1/tenants/{tenant}/client-keys/{kid}` with an
+`AllSource-Key-Proof` header (`aud` `<audience>/client-keys/revoke`). Both mint
+new proofs on every attempt, so a retry is never refused as `proof_replayed`.
+
+```rust,ignore
+let parent = allsource::Es256AssertionProvider::from_pkcs8_pem(
+    &std::fs::read("kid1.pem")?, "my-service", "my-tenant", "kid1", "https://api.all-source.xyz",
+)?;
+let successor = allsource::SuccessorKey::from_pkcs8_pem(&std::fs::read("kid2.pem")?)?;
+let rotated = client
+    .rotate_client_key(&parent, &successor, &["events:read".into()], false)
+    .await?;
+assert_eq!(rotated.kid, successor.kid());
+// Switch to kid2, wait 90 s for kid1's last assertion to expire, then:
+client.revoke_own_client_key(&parent).await?;
+```
+
+Refusals are `Error::Api` with the gateway's `error` code in `body`
+(`scope_escalation`, `rotation_too_soon`, `successor_exists`, `lineage_active`,
+`parent_is_jwks`, `proof_replayed`, `own_key_only`, `key_write_rate`, ...).
+
 ## Analyze and rebuild a projection
 
 Replay operations belong to `QueryClient`: Query Service applies the tenant

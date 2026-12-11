@@ -1,0 +1,100 @@
+{
+  "audience": "https://api.all-source.xyz",
+  "client_id": "longhand-control-plane",
+  "description": "ADR-022 section 2 proofs. Each SDK verifies every token with the named key's public half, and mints the same headers and claims (signatures differ) from the two PEMs at `iat` with the pinned `jti`. The gateway's interop test verifies the same tokens.",
+  "iat": 1794009600,
+  "parent": {
+    "jwk": {
+      "crv": "P-256",
+      "kty": "EC",
+      "x": "rCa7CDAx6J2bsRv5mCYKwdcvdJ9t9fQbDoJYsxt3_g0",
+      "y": "ty3Tg8VJCgUco-Ybftu33BGlJ9k2qAVtrYAKFMDAJkA"
+    },
+    "key": "es256_interop_test_key.pem",
+    "kid": "q_OqpJGBOYfCf5q-_NvXB8sEV7Zo9CN_EUHRewTCSSQ"
+  },
+  "revoke": {
+    "claims": {
+      "aud": "https://api.all-source.xyz/client-keys/revoke",
+      "exp": 1794009660,
+      "iat": 1794009600,
+      "iss": "longhand-control-plane",
+      "jti": "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b",
+      "kid": "q_OqpJGBOYfCf5q-_NvXB8sEV7Zo9CN_EUHRewTCSSQ",
+      "sub": "asserted-tenant"
+    },
+    "header": {
+      "alg": "ES256",
+      "kid": "q_OqpJGBOYfCf5q-_NvXB8sEV7Zo9CN_EUHRewTCSSQ",
+      "typ": "JWT"
+    },
+    "jti": "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b",
+    "request": {
+      "body": null,
+      "headers": {
+        "AllSource-Key-Proof": "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6InFfT3FwSkdCT1lmQ2Y1cS1fTnZYQjhzRVY3Wm85Q05fRVVIUmV3VENTU1EifQ.eyJpc3MiOiJsb25naGFuZC1jb250cm9sLXBsYW5lIiwic3ViIjoiYXNzZXJ0ZWQtdGVuYW50IiwiYXVkIjoiaHR0cHM6Ly9hcGkuYWxsLXNvdXJjZS54eXovY2xpZW50LWtleXMvcmV2b2tlIiwia2lkIjoicV9PcXBKR0JPWWZDZjVxLV9OdlhCOHNFVjdabzlDTl9FVUhSZXdUQ1NTUSIsImp0aSI6IjNlMmQxYzBiLTlhOGYtNGU3ZC04YzZiLTVhNGYzZTJkMWMwYiIsImlhdCI6MTc5NDAwOTYwMCwiZXhwIjoxNzk0MDA5NjYwfQ.FNOG5A0W3Pr8ABA0aiaZVxjDT7RYawRNoUkvICUiehBNm-jPcSRqtSGXxLt51R1aye65Zi97NGXp4kMfzGDWzg"
+      },
+      "method": "DELETE",
+      "path": "/api/v1/tenants/asserted-tenant/client-keys/q_OqpJGBOYfCf5q-_NvXB8sEV7Zo9CN_EUHRewTCSSQ"
+    }
+  },
+  "rotation": {
+    "claims": {
+      "aud": "https://api.all-source.xyz/client-keys/rotate",
+      "exp": 1794009660,
+      "iat": 1794009600,
+      "iss": "longhand-control-plane",
+      "jti": "8f0c2a4e-1b3d-4c5e-9f60-7a8b9c0d1e2f",
+      "parent_kid": "q_OqpJGBOYfCf5q-_NvXB8sEV7Zo9CN_EUHRewTCSSQ",
+      "revoke_self": false,
+      "scopes": [
+        "events:read",
+        "events:write"
+      ],
+      "sub": "asserted-tenant",
+      "successor_kid": "sOfowKRd-Anj0CEfn3y3nkW62Zg_qcm2Z2PZjSjjW4w"
+    },
+    "header_parent": {
+      "alg": "ES256",
+      "kid": "q_OqpJGBOYfCf5q-_NvXB8sEV7Zo9CN_EUHRewTCSSQ",
+      "typ": "JWT"
+    },
+    "header_successor": {
+      "alg": "ES256",
+      "kid": "sOfowKRd-Anj0CEfn3y3nkW62Zg_qcm2Z2PZjSjjW4w",
+      "typ": "JWT"
+    },
+    "jti": "8f0c2a4e-1b3d-4c5e-9f60-7a8b9c0d1e2f",
+    "request": {
+      "body": {
+        "jwk": {
+          "crv": "P-256",
+          "kty": "EC",
+          "x": "axAde7uRcQ0bip368e32_ztcfBNs5o3JaAbNuItz0G8",
+          "y": "EiQEsbhKW5epUnDvsapXgNZzLaxR3H7ceCORvqXcHqc"
+        },
+        "parent_proof": "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6InFfT3FwSkdCT1lmQ2Y1cS1fTnZYQjhzRVY3Wm85Q05fRVVIUmV3VENTU1EifQ.eyJpc3MiOiJsb25naGFuZC1jb250cm9sLXBsYW5lIiwic3ViIjoiYXNzZXJ0ZWQtdGVuYW50IiwiYXVkIjoiaHR0cHM6Ly9hcGkuYWxsLXNvdXJjZS54eXovY2xpZW50LWtleXMvcm90YXRlIiwicGFyZW50X2tpZCI6InFfT3FwSkdCT1lmQ2Y1cS1fTnZYQjhzRVY3Wm85Q05fRVVIUmV3VENTU1EiLCJzdWNjZXNzb3Jfa2lkIjoic09mb3dLUmQtQW5qMENFZm4zeTNua1c2MlpnX3FjbTJaMlBaalNqalc0dyIsInNjb3BlcyI6WyJldmVudHM6cmVhZCIsImV2ZW50czp3cml0ZSJdLCJyZXZva2Vfc2VsZiI6ZmFsc2UsImp0aSI6IjhmMGMyYTRlLTFiM2QtNGM1ZS05ZjYwLTdhOGI5YzBkMWUyZiIsImlhdCI6MTc5NDAwOTYwMCwiZXhwIjoxNzk0MDA5NjYwfQ._z4VsTF3cAdBfKo0-ETkWDWpSfhonu-6pmYLsuFjuaPWa6_ewAP2paq0pDGjptdwDDqpAMYiULwQ03a8gIKJsg",
+        "successor_proof": "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6InNPZm93S1JkLUFuajBDRWZuM3kzbmtXNjJaZ19xY20yWjJQWmpTampXNHcifQ.eyJpc3MiOiJsb25naGFuZC1jb250cm9sLXBsYW5lIiwic3ViIjoiYXNzZXJ0ZWQtdGVuYW50IiwiYXVkIjoiaHR0cHM6Ly9hcGkuYWxsLXNvdXJjZS54eXovY2xpZW50LWtleXMvcm90YXRlIiwicGFyZW50X2tpZCI6InFfT3FwSkdCT1lmQ2Y1cS1fTnZYQjhzRVY3Wm85Q05fRVVIUmV3VENTU1EiLCJzdWNjZXNzb3Jfa2lkIjoic09mb3dLUmQtQW5qMENFZm4zeTNua1c2MlpnX3FjbTJaMlBaalNqalc0dyIsInNjb3BlcyI6WyJldmVudHM6cmVhZCIsImV2ZW50czp3cml0ZSJdLCJyZXZva2Vfc2VsZiI6ZmFsc2UsImp0aSI6IjhmMGMyYTRlLTFiM2QtNGM1ZS05ZjYwLTdhOGI5YzBkMWUyZiIsImlhdCI6MTc5NDAwOTYwMCwiZXhwIjoxNzk0MDA5NjYwfQ.7-uVTURAyMxUNt-Hkqbakndl_hZtHFVfC26on6Co5N98IZd9mk44ImQq7Ejwv6gGsh1dzcLnR0jjHwCPE_gq1w"
+      },
+      "headers": {},
+      "method": "POST",
+      "path": "/api/v1/tenants/asserted-tenant/client-keys"
+    },
+    "revoke_self": false,
+    "scopes": [
+      "events:read",
+      "events:write"
+    ]
+  },
+  "successor": {
+    "jwk": {
+      "crv": "P-256",
+      "kty": "EC",
+      "x": "axAde7uRcQ0bip368e32_ztcfBNs5o3JaAbNuItz0G8",
+      "y": "EiQEsbhKW5epUnDvsapXgNZzLaxR3H7ceCORvqXcHqc"
+    },
+    "key": "es256_interop_successor_key.pem",
+    "kid": "sOfowKRd-Anj0CEfn3y3nkW62Zg_qcm2Z2PZjSjjW4w"
+  },
+  "tenant": "asserted-tenant"
+}

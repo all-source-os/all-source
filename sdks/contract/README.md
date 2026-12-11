@@ -44,6 +44,14 @@ committed token with the key's public half and must mint the same header and
 claims, apart from `jti`, at that `iat`. The pair stays out of `fixtures/`,
 which holds only request/response files.
 
+An SDK that rotates or self-revokes a client key (ADR-022 section 2) is checked
+against `sdks/rust/tests/fixtures/client_key_proofs.json`, with the second key
+`es256_interop_successor_key.pem` beside it. Its suite must verify every
+committed proof with the public JWK the file names, and must mint the same
+headers and claims (signatures differ) from the two PEMs at the file's `iat`
+with its pinned `jti`, and the same `rotation.request` and `revoke.request`
+apart from the signatures. The gateway's interop test verifies the same proofs.
+
 ## File format
 
 One file per call. A single-request file has exactly this shape:

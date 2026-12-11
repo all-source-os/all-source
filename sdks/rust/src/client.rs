@@ -301,6 +301,39 @@ impl HttpTransport {
         .await
     }
 
+    /// A write whose bearer, body and headers are minted again for every
+    /// attempt, so a retry never resends a single-use proof. The minted bearer
+    /// replaces the client's own credential.
+    #[cfg(feature = "es256-assertion")]
+    pub(crate) async fn send_minted<T, F>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        mint: F,
+    ) -> Result<T, Error>
+    where
+        T: for<'de> Deserialize<'de>,
+        F: Fn() -> Result<Minted, Error>,
+    {
+        self.with_retry(false, || async {
+            let minted = mint()?;
+            let url = format!("{}{}", self.base_url, path);
+            let mut req = self
+                .http
+                .request(method.clone(), &url)
+                .header(AUTHORIZATION, bearer_header(&minted.bearer)?);
+            for (name, value) in &minted.headers {
+                req = req.header(*name, value.as_str());
+            }
+            if let Some(body) = &minted.body {
+                req = req.json(body);
+            }
+            let resp = req.send().await?;
+            self.handle_response(resp).await
+        })
+        .await
+    }
+
     /// DELETE that ignores the response body, so an empty `200` or `204` succeeds.
     pub(crate) async fn delete(&self, path: &str) -> Result<(), Error> {
         self.with_retry(false, || async {
@@ -456,6 +489,14 @@ impl HttpTransport {
             body,
         })
     }
+}
+
+/// One attempt's credential and payload for [`HttpTransport::send_minted`].
+#[cfg(feature = "es256-assertion")]
+pub(crate) struct Minted {
+    pub(crate) bearer: String,
+    pub(crate) headers: Vec<(&'static str, String)>,
+    pub(crate) body: Option<serde_json::Value>,
 }
 
 #[cfg(feature = "queue")]
