@@ -4,7 +4,7 @@
 //! `If-None-Match`, so an unchanged answer costs a `304` with no body. With a
 //! TTL set, a fresh entry is served without a request at all.
 
-use crate::client::StoredEvent;
+use crate::client::Page;
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -22,7 +22,7 @@ pub(crate) const DEFAULT_CALLER_PREFIX: &str = "better_auth";
 
 pub(crate) struct CachedRead {
     pub etag: String,
-    pub events: Arc<Vec<StoredEvent>>,
+    pub page: Page,
     fetched: Instant,
 }
 
@@ -42,9 +42,9 @@ impl ReadCache {
         self.entries.get(key).cloned()
     }
 
-    /// Remember `events` under `key` as fetched now.
-    pub fn put(&mut self, key: String, etag: String, events: Arc<Vec<StoredEvent>>) {
-        if events.len() > MAX_EVENTS {
+    /// Remember `page` under `key` as fetched now.
+    pub fn put(&mut self, key: String, etag: String, page: Page) {
+        if page.events.len() > MAX_EVENTS {
             self.entries.remove(&key);
             return;
         }
@@ -62,7 +62,7 @@ impl ReadCache {
             key,
             Arc::new(CachedRead {
                 etag,
-                events,
+                page,
                 fetched: Instant::now(),
             }),
         );
