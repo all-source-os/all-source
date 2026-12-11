@@ -25,14 +25,7 @@ impl EventSourcedTenantRepository {
             .unwrap_or_default();
         let now = Utc::now();
         let command = if !account.configured() || account.plan_managed() {
-            let subscription = &tenant.metadata()["subscription"];
-            let tier = if subscription["status"].as_str() == Some("trialing") {
-                "trial"
-            } else if subscription["status"].as_str() == Some("active") {
-                subscription["tier"].as_str().unwrap_or("")
-            } else {
-                ""
-            };
+            let tier = plan_tier(&tenant.metadata()["subscription"]);
             EgressCommand::ConfigurePlan {
                 included_bytes: included_egress_bytes(tier)?,
             }
@@ -112,14 +105,7 @@ impl EventSourcedTenantRepository {
             let Some(tenant) = tenant.as_ref() else {
                 return Ok(None);
             };
-            let subscription = &tenant.metadata()["subscription"];
-            let tier = if subscription["status"].as_str() == Some("trialing") {
-                "trial"
-            } else if subscription["status"].as_str() == Some("active") {
-                subscription["tier"].as_str().unwrap_or("")
-            } else {
-                ""
-            };
+            let tier = plan_tier(&tenant.metadata()["subscription"]);
             let included_bytes = included_egress_bytes(tier);
             if included_bytes.is_none() {
                 // A lapsed plan still owes for bytes served under its last lease.

@@ -384,6 +384,17 @@ async fn hosted_plan_initializes_and_cancellation_fails_closed() {
         Err(EgressDenial::Unconfigured)
     );
     assert!(repo.egress_snapshot(&tenant_id).await.unwrap().is_none());
+    // The control plane records a lapsed paid plan as free/canceled.
+    tenant.update_metadata(json!({"subscription":{"tier":"free","status":"canceled"}}));
+    repo.save(&tenant).await.unwrap();
+    let lapsed = repo
+        .mutate_egress(&tenant_id, EgressCommand::Reserve { id: id() })
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(lapsed.snapshot.included_bytes, 1_000_000_000);
+    assert_eq!(lapsed.snapshot.used_bytes, 10);
 }
 
 #[tokio::test]

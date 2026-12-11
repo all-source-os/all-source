@@ -564,6 +564,19 @@ fn valid_payment(id: &str) -> Result<(), EgressDenial> {
     Ok(())
 }
 
+/// The tier whose allowance a subscription grants. A paid plan counts only
+/// while active or trialing; `free` is what the control plane records when the
+/// last paid plan ends, so it keeps the free allowance whatever its status.
+pub fn plan_tier(subscription: &serde_json::Value) -> &str {
+    let tier = subscription["tier"].as_str().unwrap_or("");
+    match subscription["status"].as_str() {
+        Some("trialing") => "trial",
+        Some("active") => tier,
+        _ if tier == "free" => tier,
+        _ => "",
+    }
+}
+
 pub fn included_egress_bytes(tier: &str) -> Option<u64> {
     let gb = match tier {
         "free" | "trial" => 1,
