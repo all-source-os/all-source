@@ -1,0 +1,108 @@
+rule_files:
+  - ../rules/refusals.yml
+evaluation_interval: 1m
+tests:
+  - name: healthy tenants, a short Core restart and light throttling stay quiet
+    interval: 1m
+    input_series:
+      - series: 'control_plane_tenant_requests_total{app="allsource-control-plane", tenant="t-a", route="/api/v1/events/query", method="GET", status_class="2xx"}'
+        values: '0+60x180'
+      - series: 'control_plane_tenant_requests_total{app="allsource-control-plane", tenant="t-a", route="/api/v1/events/query", method="GET", status_class="5xx"}'
+        values: '0+1x180'
+      - series: 'control_plane_egress_refusals_total{app="allsource-control-plane", status="503", reason="ledger_unavailable"}'
+        values: '0x60 0+40x2 80x118'
+      - series: 'allsource_http_requests_total{app="allsource-core", method="GET", endpoint="/api/v1/events/query", status="200"}'
+        values: '0+100x180'
+      - series: 'allsource_http_requests_total{app="allsource-core", method="GET", endpoint="/api/v1/events/query", status="503"}'
+        values: '0+2x180'
+      - series: 'fly_edge_http_responses_count{app="allsource-control-plane", status="200"}'
+        values: '0+600x180'
+      - series: 'fly_edge_http_responses_count{app="allsource-control-plane", status="429"}'
+        values: '0+20x180'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: TenantReadsFailing
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: EgressLedgerRefusing
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: CoreServingFailures
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: ControlPlaneThrottling
+        exp_alerts: []
+  - name: one tenant failing while the fleet looks healthy pages
+    interval: 1m
+    input_series:
+      - series: 'control_plane_tenant_requests_total{app="allsource-control-plane", tenant="t-big", route="/api/v1/events/query", method="GET", status_class="2xx"}'
+        values: '0+10x60 600+0x60'
+      - series: 'control_plane_tenant_requests_total{app="allsource-control-plane", tenant="t-big", route="/api/v1/events/query", method="GET", status_class="5xx"}'
+        values: '0x60 0+10x60'
+      - series: 'control_plane_tenant_requests_total{app="allsource-control-plane", tenant="t-small", route="/api/v1/events/query", method="GET", status_class="2xx"}'
+        values: '0+600x120'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: TenantReadsFailing
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: TenantReadsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: allsource-control-plane
+            exp_annotations:
+              summary: At least one tenant gets server errors for half of its requests
+              action: Open Business Questions, "Which tenants can't read their data back?". The fleet-wide rate can look healthy while one tenant fails; check Core's hydration refusals for that tenant.
+  - name: ledger refusals that outlast a restart page and carry no tenant
+    interval: 1m
+    input_series:
+      - series: 'control_plane_egress_refusals_total{app="allsource-control-plane", status="503", reason="ledger_unavailable"}'
+        values: '0x60 0+30x67'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: EgressLedgerRefusing
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: EgressLedgerRefusing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: allsource-control-plane
+            exp_annotations:
+              summary: The gateway has refused billable reads with ledger_unavailable for ten minutes
+              action: Core is unreachable or its egress ledger refuses reservations. A Core restart alone clears within two minutes; check Core's machine state, its last boot and "Invalid durable egress event" in its logs.
+  - name: Core answering mostly 503 pages
+    interval: 1m
+    input_series:
+      - series: 'allsource_http_requests_total{app="allsource-core", method="GET", endpoint="/api/v1/events/query", status="200"}'
+        values: '0+100x60 6000+0x60'
+      - series: 'allsource_http_requests_total{app="allsource-core", method="GET", endpoint="/api/v1/events/query", status="503"}'
+        values: '0x60 0+100x60'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: CoreServingFailures
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: allsource-core
+            exp_annotations:
+              summary: Half of Core's responses are server errors
+              action: Open Availability & Incidents, "Is Core refusing work, and for whom?". 503s with Core idle mean a gate is refusing work; check memory and hydration refusals.
+  - name: sustained throttling warns
+    interval: 1m
+    input_series:
+      - series: 'fly_edge_http_responses_count{app="allsource-control-plane", status="200"}'
+        values: '0+600x120'
+      - series: 'fly_edge_http_responses_count{app="allsource-control-plane", status="429"}'
+        values: '0x30 0+60x90'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: ControlPlaneThrottling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: allsource-control-plane
+            exp_annotations:
+              summary: More than 5% of control-plane responses have been 429 for half an hour
+              action: Callers are throttled, not failed, so the serving-failure alerts stay quiet. Check per-tenant in-flight caps and pool_full refusals on Egress Attribution.

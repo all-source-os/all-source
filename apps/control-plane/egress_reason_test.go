@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/go-resty/resty/v2"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/allsource/control-plane/internal/domain/entities"
 )
@@ -32,5 +34,28 @@ func TestExchangeEgressCarriesCoresDenialReason(t *testing.T) {
 	var refusal egressError
 	if !errors.As(err, &refusal) || refusal.status != http.StatusTooManyRequests || refusal.reason != "busy" {
 		t.Fatalf("got %#v", err)
+	}
+}
+
+func TestRejectEgressCountsTheRefusalByStatusAndReason(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	unavailable := egressRefusals.WithLabelValues("503", egressReasonUnavailable)
+	busy := egressRefusals.WithLabelValues("429", "busy")
+	beforeUnavailable, beforeBusy := testutil.ToFloat64(unavailable), testutil.ToFloat64(busy)
+
+	for _, err := range []error{
+		errors.New("core unreachable"),
+		egressError{status: http.StatusTooManyRequests, reason: "busy"},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/events/query", nil)
+		rejectEgress(c, err)
+	}
+
+	if got := testutil.ToFloat64(unavailable) - beforeUnavailable; got != 1 {
+		t.Fatalf("ledger_unavailable refusals = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(busy) - beforeBusy; got != 1 {
+		t.Fatalf("busy refusals = %v, want 1", got)
 	}
 }

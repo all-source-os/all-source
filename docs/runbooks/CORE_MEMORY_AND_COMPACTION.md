@@ -167,9 +167,15 @@ a cold load of a known-size tenant and put the number in a commit message.
 
 ### Machine size
 
-Prod Core runs `cpu_kind = "shared"`, `cpus = 8`, `memory_mb = 16384` (16 GiB),
-i.e. `shared-cpu-8x`. `apps/core/fly.toml` must match the running machine, or
-the next deploy silently downsizes it.
+Prod Core runs `cpu_kind = "shared"`, `cpus = 6`, `memory_mb = 12288` (12 GiB),
+i.e. `shared-cpu-6x`, since 2026-12-08 (`502c59eb`). `apps/core/fly.toml` must
+match the running machine, or the next deploy silently resizes it.
+
+Owner decision, 2026-12-11: keep 12 GiB through the week's watch that ends
+2026-12-15, with CoreMemoryHigh and CoreHydrationRefused live. The lowest free
+memory over the 7 days to 2026-12-11 was 39% and no tenant was refused in the
+15 days before it. 12 GiB would not have held the 12.64 GiB peak of
+2026-11-08; if either alert fires, go back to `cpus = 8`, `memory_mb = 16384`.
 
 ## Sweep behaviour worth knowing before you watch one
 

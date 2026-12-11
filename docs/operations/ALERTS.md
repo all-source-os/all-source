@@ -9,9 +9,23 @@ survive an account or plan change.
 
 The [bandwidth alert runbook](../runbooks/BANDWIDTH_ALERTS.md) covers the production
 Prometheus/Alertmanager worker, byte thresholds, read-only credentials, and
-verified firing/recovery delivery. Its source is `tooling/monitor-stack`; its
-canonical rules and rule tests live in `deploy/prometheus/`. Alerts go to a
+verified firing/recovery delivery. Its source is `tooling/monitor-stack`: the
+rules it loads are `tooling/monitor-stack/rules/*.yml`, with promtool tests in
+`tooling/monitor-stack/tests/`. `deploy/prometheus/bandwidth.rules.yml` is a copy
+of the bandwidth rules, held identical by a drift test. Alerts go to a
 privately configured email recipient. The financial audit is excluded.
+
+| Rule file | Alerts |
+|---|---|
+| `availability.yml` | ControlPlaneServingFailures, ControlPlaneSuccessCollapsed |
+| `refusals.yml` | TenantReadsFailing (one tenant failing, no tenant in the email), EgressLedgerRefusing, CoreServingFailures, ControlPlaneThrottling |
+| `memory.yml` | CoreHydrationRefused, CoreMemoryHigh, CoreMemoryGrowing |
+| `scrape-health.yml` | CoreMetricsMissing, ControlPlaneMetricsMissing, QueryServiceMetricsMissing |
+| `monitor-health.yml` | BandwidthSourceScrapeFailed, BandwidthEmailDeliveryFailed |
+| `bandwidth.rules.yml` | daily and sustained control-plane egress |
+
+A rule can only see a series listed in the federation `match[]` of
+`tooling/monitor-stack/prometheus.yml`; add the series there with the rule.
 
 ## Disk usage on Fly volumes
 

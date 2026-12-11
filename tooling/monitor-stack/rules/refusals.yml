@@ -1,0 +1,51 @@
+groups:
+  - name: refusals
+    rules:
+      - alert: TenantReadsFailing
+        expr: |
+          count(
+            (
+              sum by (tenant) (rate(control_plane_tenant_requests_total{app="allsource-control-plane", status_class="5xx"}[10m]))
+                / sum by (tenant) (rate(control_plane_tenant_requests_total{app="allsource-control-plane"}[10m]))
+            ) >= 0.5
+            and sum by (tenant) (rate(control_plane_tenant_requests_total{app="allsource-control-plane"}[10m])) > 0.01
+          ) >= 1
+        for: 10m
+        labels:
+          severity: critical
+          service: allsource-control-plane
+        annotations:
+          summary: At least one tenant gets server errors for half of its requests
+          action: Open Business Questions, "Which tenants can't read their data back?". The fleet-wide rate can look healthy while one tenant fails; check Core's hydration refusals for that tenant.
+      - alert: EgressLedgerRefusing
+        expr: |
+          sum(increase(control_plane_egress_refusals_total{app="allsource-control-plane", reason="ledger_unavailable"}[2m])) > 0
+        for: 10m
+        labels:
+          severity: critical
+          service: allsource-control-plane
+        annotations:
+          summary: The gateway has refused billable reads with ledger_unavailable for ten minutes
+          action: Core is unreachable or its egress ledger refuses reservations. A Core restart alone clears within two minutes; check Core's machine state, its last boot and "Invalid durable egress event" in its logs.
+      - alert: CoreServingFailures
+        expr: |
+          sum(rate(allsource_http_requests_total{app="allsource-core", status=~"5.."}[10m]))
+            / sum(rate(allsource_http_requests_total{app="allsource-core"}[10m])) >= 0.5
+        for: 10m
+        labels:
+          severity: critical
+          service: allsource-core
+        annotations:
+          summary: Half of Core's responses are server errors
+          action: Open Availability & Incidents, "Is Core refusing work, and for whom?". 503s with Core idle mean a gate is refusing work; check memory and hydration refusals.
+      - alert: ControlPlaneThrottling
+        expr: |
+          sum(rate(fly_edge_http_responses_count{app="allsource-control-plane", status="429"}[15m]))
+            / sum(rate(fly_edge_http_responses_count{app="allsource-control-plane"}[15m])) > 0.05
+        for: 30m
+        labels:
+          severity: warning
+          service: allsource-control-plane
+        annotations:
+          summary: More than 5% of control-plane responses have been 429 for half an hour
+          action: Callers are throttled, not failed, so the serving-failure alerts stay quiet. Check per-tenant in-flight caps and pool_full refusals on Egress Attribution.

@@ -19,9 +19,17 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-resty/resty/v2"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/allsource/control-plane/internal/infrastructure/corehold"
 )
+
+// egressRefusals carries the refusal reason, so a ledger outage alerts as
+// ledger_unavailable instead of hiding in total 503 volume.
+var egressRefusals = tenantMetrics.NewCounterVec(prometheus.CounterOpts{
+	Name: "control_plane_egress_refusals_total",
+	Help: "Billable responses refused at egress admission, by HTTP status and reason.",
+}, []string{"status", "reason"})
 
 const (
 	maxEgressResponse       = 16 * 1024 * 1024
@@ -437,6 +445,7 @@ func rejectEgress(c *gin.Context, err error) {
 		c.Header("Retry-After", "30")
 		body["message"] = "The egress ledger is unavailable; retry later."
 	}
+	egressRefusals.WithLabelValues(strconv.Itoa(status), reason).Inc()
 	log.Printf("egress refused status=%d reason=%s path=%s", status, reason, c.Request.URL.Path) //nolint:gosec // G706: reason is from a fixed set or Core's own denial enum.
 	c.AbortWithStatusJSON(status, body)
 }
