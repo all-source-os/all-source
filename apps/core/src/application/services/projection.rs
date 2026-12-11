@@ -331,6 +331,14 @@ impl ProjectionManager {
     /// from it so that only events newer than `last_event_timestamp` need to be
     /// replayed.
     pub fn register(&mut self, projection: Arc<dyn Projection>) {
+        self.register_inner(projection, true);
+    }
+
+    pub(crate) fn register_backfilled(&mut self, projection: Arc<dyn Projection>) {
+        self.register_inner(projection, false);
+    }
+
+    fn register_inner(&mut self, projection: Arc<dyn Projection>, restore_checkpoint: bool) {
         let name = projection.name().to_string();
         tracing::info!("Registering projection: {name}");
 
@@ -342,7 +350,8 @@ impl ProjectionManager {
         };
 
         // Attempt to restore from checkpoint
-        if self.checkpoint_config.enabled
+        if restore_checkpoint
+            && self.checkpoint_config.enabled
             && let Some(path) = self.checkpoint_path(&name)
             && path.exists()
         {
