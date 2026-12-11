@@ -940,6 +940,16 @@ impl Queue {
         self.core.definition()
     }
 
+    /// Check that the view exists with this SDK's definition, defining it on
+    /// `404` when `define_view` is on. Never replaces a stored definition: a
+    /// different one fails with [`Error::QueueDefinitionMismatch`], and a
+    /// missing one with `define_view` off fails with [`Error::ViewNotDefined`].
+    /// The first success is cached for this queue object, which `enqueue` and
+    /// `work` also check.
+    pub async fn ensure_view(&self) -> Result<(), Error> {
+        self.core.ensure_view().await
+    }
+
     /// Append an `enqueued` item. Inputs are checked before anything is sent;
     /// the first call per queue object also checks the view.
     pub async fn enqueue(&self, item: NewItem) -> Result<Enqueued, Error> {

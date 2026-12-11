@@ -733,6 +733,93 @@ async fn work_never_calls_migrate_view() {
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
+async fn mount_view_not_found(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(VIEW))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": "view_not_found"})))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn ensure_view_defines_a_missing_view_once() {
+    let server = MockServer::start().await;
+    let seams = Seams::new(ts(NOW), vec![]);
+    let q = queue(&server, &seams, &["urgent"]);
+    mount_view_not_found(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(VIEW))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"view": "queue_triage", "definition": q.definition(), "generation": 1, "revision": 0, "ready": false}),
+        ))
+        .mount(&server)
+        .await;
+
+    within(q.ensure_view()).await.unwrap();
+    within(q.ensure_view()).await.unwrap();
+
+    let puts = received(&server, "PUT", VIEW).await;
+    assert_eq!(puts.len(), 1);
+    let sent: Value = serde_json::from_slice(&puts[0].body).unwrap();
+    assert_eq!(sent, q.definition());
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn ensure_view_leaves_an_equal_view_alone() {
+    let server = MockServer::start().await;
+    let seams = Seams::new(ts(NOW), vec![]);
+    let q = queue(&server, &seams, &["urgent"]);
+    mount_view(&server, &q).await;
+
+    within(q.ensure_view()).await.unwrap();
+
+    assert!(received(&server, "PUT", VIEW).await.is_empty());
+}
+
+#[tokio::test]
+async fn ensure_view_never_replaces_a_different_view() {
+    let server = MockServer::start().await;
+    let seams = Seams::new(ts(NOW), vec![]);
+    Mock::given(method("GET"))
+        .and(path(VIEW))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "view": "queue_triage", "generation": 3, "revision": 9, "ready": true,
+            "definition": {"source": {"prefixes": ["queue.triage.item."]}, "key": "{entity_id}", "ops": []}
+        })))
+        .mount(&server)
+        .await;
+    let q = queue(&server, &seams, &["urgent"]);
+
+    let answer = within(q.ensure_view()).await;
+
+    assert!(
+        matches!(
+            answer,
+            Err(Error::QueueDefinitionMismatch {
+                stored_generation: 3
+            })
+        ),
+        "{answer:?}"
+    );
+    assert!(received(&server, "PUT", VIEW).await.is_empty());
+}
+
+#[tokio::test]
+async fn ensure_view_without_define_view_does_not_define() {
+    let server = MockServer::start().await;
+    let seams = Seams::new(ts(NOW), vec![]);
+    let q = client(&server)
+        .queue("triage", seams.options(&["urgent"]).define_view(false))
+        .unwrap();
+    mount_view_not_found(&server).await;
+
+    let answer = within(q.ensure_view()).await;
+
+    assert!(matches!(answer, Err(Error::ViewNotDefined)), "{answer:?}");
+    assert!(received(&server, "PUT", VIEW).await.is_empty());
+}
+
 #[tokio::test]
 async fn the_reason_is_cut_at_a_character_boundary() {
     let server = MockServer::start().await;
