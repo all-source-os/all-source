@@ -264,15 +264,19 @@ POST /x402/verify, POST /x402/settle, GET /x402/routes
 ### Admin (`/api/v1/admin`)
 Operator routes, gated by the admin middleware. They are registered in `main.go` (approximately lines 798-957) and `client_keys_admin.go`. Groups: tenant administration (`/tenants`, `/tenants/:id/usage`, `/tenants/:id/quotas`, suspend and unsuspend), fleet health, inbox, design partners, changelog subscribers, partnerships, recovery (`/recovery/:id/...`), notices and messages, metrics and client health, alerts, SLOs, IP rules, token audit, billing administration, and view-as impersonation.
 
-Client keys (operator session with the Admin role only):
+Client keys, operator override (operator session with the Admin role only):
 
 ```
-POST   /api/v1/admin/tenants/:id/client-keys        Register a public P-256 JWK
-GET    /api/v1/admin/tenants/:id/client-keys        List a tenant's client keys
-DELETE /api/v1/admin/tenants/:id/client-keys/:kid   Revoke a client key
+POST   /api/v1/admin/tenants/:id/client-keys            Register a public P-256 JWK
+GET    /api/v1/admin/tenants/:id/client-keys            List a tenant's client keys
+DELETE /api/v1/admin/tenants/:id/client-keys/:kid       Revoke a client key (?cascade=true|false)
+GET    /api/v1/admin/tenants/:id/client-key-source      Show a tenant's JWKS source and last sync
+DELETE /api/v1/admin/tenants/:id/client-key-source      Stop a tenant's JWKS source
+POST   /api/v1/admin/tenants/:id/owner-invitations      Owner invitation for a tenant with no team admin
+DELETE /api/v1/admin/tenants/:id/owner-invitations      Withdraw pending owner invitations
 ```
 
-The admin middleware refuses every API credential, and tenants cannot register their own keys. The POST body is `{client_id, jwk, scopes}`: `jwk` is the public half only (a JWK with `d` is refused), and the response returns the `kid`, the RFC 7638 thumbprint the client puts in its token header. A registered client then authenticates with `Authorization: Bearer <ES256 JWT>` (`iss` = client id, `sub` = tenant, `aud`, `iat`, `exp` at most 60s after `iat`, `jti`); role and scopes come from the registration, not the token. Procedure: [`docs/runbooks/CLIENT_KEY_ROTATION.md`](../../docs/runbooks/CLIENT_KEY_ROTATION.md).
+The admin middleware refuses every API credential. Tenants manage their own keys on the tenant routes below (ADR-022). The POST body is `{client_id, jwk, scopes}`: `jwk` is the public half only (a JWK with `d` is refused), and the response returns the `kid`, the RFC 7638 thumbprint the client puts in its token header. A registered client then authenticates with `Authorization: Bearer <ES256 JWT>` (`iss` = client id, `sub` = tenant, `aud`, `iat`, `exp` at most 60s after `iat`, `jti`); role and scopes come from the registration, not the token. Procedure: [`docs/runbooks/CLIENT_KEY_ROTATION.md`](../../docs/runbooks/CLIENT_KEY_ROTATION.md).
 
 Managed keys (operator session with the Admin role only):
 
@@ -283,14 +287,18 @@ DELETE /api/v1/admin/tenants/:id/api-keys/:key_id   Revoke a managed key
 
 The POST body is `{name, reason}`. The response carries `key_id` and `api_key`; the secret is returned only once. Use it to replace a sunset onboarding key when nobody can sign in to the dashboard as the tenant's owner: [runbook](../../docs/runbooks/CLIENT_KEY_ROTATION.md#replace-a-sunset-onboarding-key).
 
-### Client Keys (Platform Operators Only)
+### Client Keys (tenant owner)
 ```
-POST   /api/v1/admin/tenants/:id/client-keys        Register a public P-256 JWK
-GET    /api/v1/admin/tenants/:id/client-keys        List a tenant's client keys
-DELETE /api/v1/admin/tenants/:id/client-keys/:kid   Revoke a client key
+POST   /api/v1/tenants/:id/client-keys                Register (owner session) or rotate (key proofs)
+GET    /api/v1/tenants/:id/client-keys                List (owner session)
+DELETE /api/v1/tenants/:id/client-keys/:kid           Revoke (owner session, ?cascade) or self-revoke (key proof)
+PUT    /api/v1/tenants/:id/client-key-source          Set the JWKS source
+GET    /api/v1/tenants/:id/client-key-source          Source and last sync
+DELETE /api/v1/tenants/:id/client-key-source          Stop the source
+POST   /api/v1/tenants/:id/client-key-source/sync     Sync now (once a minute)
 ```
 
-These routes sit behind the admin middleware, which refuses every API credential, and require an operator session with the Admin role. Tenants cannot register their own keys. The POST body is `{client_id, jwk, scopes}`: `jwk` is the public half only (a JWK with `d` is refused), and the response returns the `kid`, the RFC 7638 thumbprint the client puts in its token header. A registered client then authenticates with `Authorization: Bearer <ES256 JWT>` (`iss` = client id, `sub` = tenant, `aud`, `iat`, `exp` at most 60s after `iat`, `jti`); role and scopes come from the registration, not the token. Procedure: [`docs/runbooks/CLIENT_KEY_ROTATION.md`](../../docs/runbooks/CLIENT_KEY_ROTATION.md).
+The owner is the tenant's team administrator signed in to the dashboard; other credentials get `403 owner_required`. A registered key reaches only its two self-service calls, with proofs described in [ADR-022](../../docs/adr/022-tenant-self-serve-client-keys.md). The operator routes above are the override. The POST body is `{client_id, jwk, scopes}`: `jwk` is the public half only (a JWK with `d` is refused), and the response returns the `kid`, the RFC 7638 thumbprint the client puts in its token header. A registered client then authenticates with `Authorization: Bearer <ES256 JWT>` (`iss` = client id, `sub` = tenant, `aud`, `iat`, `exp` at most 60s after `iat`, `jti`); role and scopes come from the registration, not the token. Procedure: [`docs/runbooks/CLIENT_KEY_ROTATION.md`](../../docs/runbooks/CLIENT_KEY_ROTATION.md).
 
 ---
 

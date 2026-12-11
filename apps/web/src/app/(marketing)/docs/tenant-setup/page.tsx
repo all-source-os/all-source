@@ -75,9 +75,9 @@ const codeClientKey = `# On the service's machine: generate a P-256 key (keep th
 openssl ecparam -name prime256v1 -genkey -noout \\
   | openssl pkcs8 -topk8 -nocrypt -out client-key.pem
 
-# PLATFORM OPERATOR ONLY: register the public JWK on the tenant
-curl -X POST https://api.all-source.xyz/api/v1/admin/tenants/$TENANT/client-keys \\
-  -H "Authorization: Bearer $OPERATOR_SESSION" \\
+# Tenant owner: register the public JWK (or use Dashboard > Client Keys)
+curl -X POST https://api.all-source.xyz/api/v1/tenants/$TENANT/client-keys \\
+  -H "Authorization: Bearer $OWNER_SESSION" \\
   -H "Content-Type: application/json" \\
   -d '{
     "client_id": "my-service",

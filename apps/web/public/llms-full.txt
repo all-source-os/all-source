@@ -164,9 +164,11 @@ All API calls (except onboard, health, billing/catalog and x402/routes) require:
 The gateway reads only the Authorization header; X-API-Key is ignored.
 
 Registered client keys (ES256 assertions):
-  A service keeps a P-256 private key. A platform operator registers the public
-  JWK on the tenant (POST /api/v1/admin/tenants/{id}/client-keys, operator
-  session only; tenants cannot self-register) and returns the kid. The service
+  A service keeps a P-256 private key. The tenant's owner registers the public
+  JWK on the tenant (dashboard Client Keys page, or POST
+  /api/v1/tenants/{id}/client-keys with the owner's dashboard session), which
+  returns the kid. A registered key can register its successor with signed
+  proofs, and a tenant JWKS URL can feed registrations. The service
   then sends, per request:
     Authorization: Bearer <ES256 JWT>
   header: alg=ES256, typ=JWT, kid=<RFC 7638 thumbprint of the public key>

@@ -43,7 +43,7 @@ Keys look like `ask_` followed by a 32-character token. You provision them by se
 
 ### Registered client keys (signed assertions)
 
-A long-running service can skip the stored bearer. It keeps a P-256 private key, a platform operator registers the public half on the tenant (`POST /api/v1/admin/tenants/:id/client-keys`, which returns the `kid`), and the service signs a short-lived ES256 JWT for its requests to the gateway:
+A long-running service can skip the stored bearer. It keeps a P-256 private key, the tenant's owner registers the public half on the tenant from the dashboard's Client Keys page or `POST /api/v1/tenants/:id/client-keys` (which returns the `kid`), and the service signs a short-lived ES256 JWT for its requests to the gateway:
 
 - header: `{"alg": "ES256", "typ": "JWT", "kid": "<kid>"}`, where the kid is the RFC 7638 thumbprint of the public key
 - claims: `iss` = your registered `client_id`, `sub` = your tenant id, `aud` = `"https://api.all-source.xyz"` (one string, not an array), `iat` = now, `exp` at most 60 seconds after `iat`, `jti` = a unique id

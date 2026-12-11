@@ -6,9 +6,14 @@ carries a 60-second ES256 assertion the client signs itself. Background and
 rejected alternatives:
 [the decision record](../decisions/2026-11-07-tenant-clients-registered-es256-keys.md).
 
-Every command here runs against `allsource-control-plane` with an **operator**
+Tenants manage their own keys (ADR-022): the tenant's team administrator
+registers, lists and revokes from the dashboard or
+`/api/v1/tenants/:id/client-keys`, a key rotates to its successor with signed
+proofs, and a tenant JWKS URL can feed registrations
+([guide](../guides/REGISTERED_CLIENT_KEYS.md)). The commands here are the
+operator override and run against `allsource-control-plane` with an **operator**
 session (admin role, human sign-in). API keys, client assertions and legacy
-bearers are refused on these routes.
+bearers are refused on the admin routes.
 
 ## What the gateway checks
 
@@ -93,6 +98,63 @@ curl -sS -X DELETE "https://api.all-source.xyz/api/v1/admin/tenants/$TENANT/clie
 A revocation is permanent: re-registering the same key answers `409 kid_revoked`.
 On a leaked key, skip the waits and revoke first; the client is down until it has
 a new registered key.
+
+### Revoke a leaked lineage
+
+A key may have registered successors. Revoking an active key also revokes every
+active successor it registered (`cascaded` in the answer). A leaked key that
+rotated and revoked itself is already revoked; revoke what it left behind with
+`?cascade=true`, which walks through revoked keys:
+
+```bash
+curl -sS -X DELETE "https://api.all-source.xyz/api/v1/admin/tenants/$TENANT/client-keys/$KID1?cascade=true" \
+  -H "Authorization: Bearer $OPERATOR_SESSION"
+```
+
+`?cascade=false` revokes only the named key. Without the parameter the default
+is `true` for an active key and `false` for a revoked one, so cleaning up an
+old, self-revoked key never revokes the live successor of a routine rotation.
+The list shows each key's `source` (`operator`, `owner`, `key`, `jwks`),
+`registered_by_kid` and active `descendants`.
+
+### History budget
+
+Every fold exports `control_plane_client_key_history_events{tenant}`. The
+gateway reads at most 1,000 events per tenant; self-serve writes stop at 900
+(`409 key_history_full`) and key and JWKS writes at 8 per 24 hours
+(`429 key_write_rate`). Operator registrations and revocations use the last
+100. Alert at 600: the recovery is raising the read cap with a paged strict read
+over Core's `retained-prefix-v1` protocol, a separate decision to take then.
+
+## Give an admin-less tenant an owner
+
+A tenant with no team administrator (an onboarding tenant created with a
+placeholder email, or a legacy email-slug workspace) cannot self-serve. Issue an
+owner invitation for the person who should own it:
+
+```bash
+curl -sS -X POST "https://api.all-source.xyz/api/v1/admin/tenants/$TENANT/owner-invitations" \
+  -H "Authorization: Bearer $OPERATOR_SESSION" -H 'Content-Type: application/json' \
+  -d '{"email":"owner@example.com"}'
+```
+
+The answer (`201`, `Cache-Control: no-store`) carries a one-time `token`, valid
+72 hours. Send it to that person out of band. They sign in with a provider that
+verifies that exact email and enter the code on the dashboard's join page; they
+become the team administrator and their logins land on the tenant from then on.
+An existing team member accepting it is promoted.
+
+- `409 team_has_admin`: the tenant already has an owner; they invite through the
+  Team page.
+- Sent to the wrong address: withdraw every pending owner invitation with
+  `DELETE /api/v1/admin/tenants/$TENANT/owner-invitations`.
+
+## JWKS sources
+
+`GET /api/v1/admin/tenants/$TENANT/client-key-source` shows a tenant's source
+and its last sync; `DELETE` on the same path stops it (registered keys stay). A
+sync never revokes keys from other writers, and a source outage never refuses a
+request.
 
 ## Reading refusals
 

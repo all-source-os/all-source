@@ -2,17 +2,18 @@
 
 A registered client key lets a service authenticate to the hosted gateway
 (`https://api.all-source.xyz`) without holding a long-lived bearer. The service
-keeps a P-256 private key. A platform operator registers the public half on the
-tenant. On every request the service signs a 60-second ES256 assertion and sends
-it as `Authorization: Bearer <assertion>`.
+keeps a P-256 private key. The tenant's owner registers the public half on the
+tenant, from the dashboard or the API. On every request the service signs a
+60-second ES256 assertion and sends it as `Authorization: Bearer <assertion>`.
 
 Use one when a long-running service, agent or MCP server talks to the hosted
 gateway. Dashboard API keys (`ask_...`) still work and are the simpler choice for
 scripts and local tools.
 
 Background and rejected alternatives:
-[the decision record](../decisions/2026-11-07-tenant-clients-registered-es256-keys.md).
-Operator procedure (register, rotate, revoke, sunset):
+[the decision record](../decisions/2026-11-07-tenant-clients-registered-es256-keys.md)
+and [ADR-022](../adr/022-tenant-self-serve-client-keys.md) (self-serve).
+Operator procedure (override, owner invitations, sunset):
 [CLIENT_KEY_ROTATION.md](../runbooks/CLIENT_KEY_ROTATION.md).
 
 ## The three credential kinds
@@ -20,17 +21,22 @@ Operator procedure (register, rotate, revoke, sunset):
 | Credential | Lifetime | Issued by | Typical holder |
 |---|---|---|---|
 | Dashboard API key (`ask_...`) | until revoked | Dashboard, API Keys page | scripts, CLIs, `chronis` |
-| Registered client key | the keypair lives until revoked; each assertion lives 60 s | the client signs; an operator registers the public key | services, agents, `allsource-mcp --remote` |
+| Registered client key | the keypair lives until revoked; each assertion lives 60 s | the client signs; the tenant owner (or an operator) registers the public key | services, agents, `allsource-mcp --remote` |
 | Managed onboarding key (HS256 JWT from the old onboarding flow, no registration record) | until `ALLSOURCE_LEGACY_KEY_SUNSET` | the old onboarding `SignAPIKey` | early tenants |
 
 After `ALLSOURCE_LEGACY_KEY_SUNSET`, only the third kind stops working: such a
 key gets `401` with reason `legacy_key_sunset`. Dashboard keys are not affected.
 
-A tenant whose owner cannot sign in to the dashboard (for example, one onboarded
-with a placeholder email) and whose service cannot sign assertions yet gets a
-replacement from an operator: `POST /api/v1/admin/tenants/:id/api-keys` issues a
-registered managed key for the same tenant and returns the secret once
-([runbook](../runbooks/CLIENT_KEY_ROTATION.md#replace-a-sunset-onboarding-key)).
+The tenant's owner is its team administrator: the dashboard user who manages
+members on the Team page. A tenant with no team administrator (for example, one
+onboarded with a placeholder email) asks an operator for an **owner invitation**:
+a one-time code, valid 72 hours, that the new owner accepts on the dashboard's
+join page with a verified email matching the invitation
+([runbook](../runbooks/CLIENT_KEY_ROTATION.md#give-an-admin-less-tenant-an-owner)).
+From then on everything below is self-serve. Until the service can sign
+assertions, an operator can also issue a replacement managed key
+(`POST /api/v1/admin/tenants/:id/api-keys`,
+[runbook](../runbooks/CLIENT_KEY_ROTATION.md#replace-a-sunset-onboarding-key)).
 The tenant keeps its data; only the credential changes.
 
 ## 1. Generate a keypair
@@ -68,23 +74,33 @@ printf '{"crv":"P-256","kty":"EC","x":"%s","y":"%s"}' "$X" "$Y" \
 The kid is 43 characters. Send only `client-key.jwk.json` (`kty`, `crv`, `x`,
 `y`). A JWK that contains `d` is refused.
 
-## 3. Ask an operator to register it
+## 3. Register it
 
-Registration is operator-only. Tenant credentials, API keys and assertions are
-refused on these routes, so send the operator:
+Signed in to the dashboard as the tenant's owner, open **Client Keys** (next to
+API Keys), paste the public JWK, enter a `client_id` and tick the scopes. The page
+shows the `kid` the gateway computed. The same call over the API, with the
+dashboard session as the bearer:
 
-- the tenant id,
-- a `client_id` (1-200 characters; it becomes the assertion's `iss`),
-- the public JWK,
-- the scopes the service needs, a non-empty subset of `events:read`,
-  `events:write`, `queries:execute`, `projections:read`, `projections:write`,
-  `schemas:read`, `schemas:write`.
+```bash
+curl -sS -X POST "https://api.all-source.xyz/api/v1/tenants/$TENANT/client-keys" \
+  -H "Authorization: Bearer $OWNER_SESSION" -H 'Content-Type: application/json' \
+  -d "{\"client_id\":\"my-service\",\"jwk\":$(cat client-key.jwk.json),\"scopes\":[\"events:read\",\"events:write\"]}"
+```
 
-The operator calls `POST /api/v1/admin/tenants/:id/client-keys` with
-`{"client_id", "jwk", "scopes"}` and gives you back the `kid` from the `201`
-answer. Compare it with the one you computed. The role is always
-`serviceaccount`; role and scopes come from the registration, never from the
-token.
+- `client_id`: 1-200 characters; it becomes the assertion's `iss`.
+- `scopes`: a non-empty subset of `events:read`, `events:write`,
+  `queries:execute`, `projections:read`, `projections:write`, `schemas:read`,
+  `schemas:write`.
+
+The answer is `201` with the `kid`. Compare it with the one you computed. The
+role is always `serviceaccount`; role and scopes come from the registration,
+never from the token. Repeating the same registration answers `200
+already_registered`. `GET` on the same path lists the tenant's keys (public
+halves only) and `DELETE …/client-keys/$KID` revokes one.
+
+Only the tenant's team administrator can call these routes; a team member, a
+dashboard API key or a session for another tenant gets `403 owner_required`. An
+operator can do the same through `/api/v1/admin/tenants/:id/client-keys`.
 
 Wait 30 seconds after registration before the first request. That is the
 gateway's cache TTL.
@@ -208,18 +224,85 @@ starting without a credential.
 
 ## 5. Rotate
 
-1. Generate a new keypair and have the operator register it (kid2).
+A registered key can register its own successor, so a service can rotate on a
+schedule with nobody signed in. The request carries the ordinary assertion
+signed with the current key (kid1) as the bearer, plus two proofs over the same
+claims, one signed by kid1 and one signed by the new key (kid2):
+
+| Proof claim | Value |
+|---|---|
+| `iss`, `sub` | the `client_id` and the tenant |
+| `aud` | the assertion audience plus `/client-keys/rotate` |
+| `parent_kid`, `successor_kid` | kid1 and kid2 |
+| `scopes` | kid2's scopes, a subset of kid1's |
+| `revoke_self` | `true` to revoke kid1 in the same call |
+| `jti`, `iat`, `exp` | a fresh id; `exp - iat` at most 60 s |
+
+Header: `{"alg":"ES256","typ":"JWT","kid":"<signing kid>"}`.
+`POST /api/v1/tenants/$TENANT/client-keys` with
+`{"jwk": <kid2 public JWK>, "parent_proof": …, "successor_proof": …}`.
+Each SDK has a call that builds both proofs from the two PEMs; the shared
+fixture is `sdks/rust/tests/fixtures/client_key_proofs.json`.
+
+Routine rotation:
+
+1. Register kid2 with proofs signed by kid1 and kid2.
 2. Wait 30 seconds.
 3. Switch every instance to the new PEM and kid2.
 4. Wait 90 seconds (60 s assertion lifetime plus 30 s skew).
-5. Have the operator revoke kid1 with
-   `DELETE /api/v1/admin/tenants/:id/client-keys/:kid`.
+5. Revoke kid1 from kid1 itself: `DELETE /api/v1/tenants/$TENANT/client-keys/$KID1`
+   with a kid1 assertion as the bearer and an `AllSource-Key-Proof` header
+   holding a proof signed by kid1 (`iss`, `sub`, `aud` = audience plus
+   `/client-keys/revoke`, `kid`, `jti`, `iat`, `exp`).
+
+Rules the gateway enforces:
+
+- kid2 inherits kid1's `client_id`; its scopes never exceed kid1's.
+- A key must be an hour old to register a successor, and has at most one active
+  successor. A successor can rotate only after its own parent is revoked, so a
+  lineage holds at most two active keys.
+- A proof's `jti` works once (`409 proof_replayed`); a retry signs a new proof.
+- A key registered from a JWKS (section 6) rotates by changing the JWKS.
+- Key and JWKS writes are limited to 8 per tenant per 24 hours.
 
 A revocation is permanent: the same key cannot be registered again. On a leaked
-key, revoke first and skip the waits. The full procedure is in
-[CLIENT_KEY_ROTATION.md](../runbooks/CLIENT_KEY_ROTATION.md#rotate-kid1-to-kid2).
+key, revoke first and skip the waits. The owner's revoke reaches every successor
+the key registered, even through keys that already revoked themselves: on the
+dashboard, **Revoke** on an active key also revokes its successors, and
+**Revoke successors** on a revoked key revokes the successors it left behind
+(`DELETE …/client-keys/$KID?cascade=true`).
 
-## 6. Troubleshoot
+## 6. Register from a JWKS URL
+
+A service that already publishes a JWKS can have AllSource pick its keys up.
+The owner sets the source on the dashboard's Client Keys page, or:
+
+```bash
+curl -sS -X PUT "https://api.all-source.xyz/api/v1/tenants/$TENANT/client-key-source" \
+  -H "Authorization: Bearer $OWNER_SESSION" -H 'Content-Type: application/json' \
+  -d '{"jwks_uri":"https://keys.example.com/.well-known/jwks.json","client_id":"my-service","scopes":["events:read"],"revoke_missing":false}'
+```
+
+AllSource fetches the URL every hour and on `POST …/client-key-source/sync`
+(once a minute). Each new P-256 key in it is registered with the source's
+`client_id` and scopes, as if the owner had registered it. Verification never
+reads the URL: if it is down, keys already registered keep working and new ones
+wait for the next successful fetch. `GET …/client-key-source` shows the last
+sync's outcome.
+
+- The URL must be `https` with a host name that resolves to a public address.
+  Redirects are not followed; the document must answer within 5 s and be at most
+  64 KiB with at most 20 keys.
+- The publisher's `kid` is ignored. Each key is registered under its RFC 7638
+  thumbprint, and assertions must carry that thumbprint as `kid`.
+- A key with `use` other than `sig` or `alg` other than `ES256` is skipped. A
+  document containing any private key (`d`) is refused whole.
+- With `revoke_missing: true`, a key that disappears from a successful fetch is
+  revoked. A failed fetch, an empty document or a changed URL never revokes.
+  Revocation is permanent, so publish a new key rather than restoring an old one.
+- `DELETE …/client-key-source` stops syncing; registered keys stay.
+
+## 7. Troubleshoot
 
 Every refusal has the body `{"error", "reason", "message"}`.
 
@@ -233,7 +316,26 @@ Every refusal has the body `{"error", "reason", "message"}`.
 | `asserted_revoked` | 401 | the kid was revoked | rotate to a new key |
 | `asserted_unavailable` | 503 | the gateway cannot read registrations and has no recent good read | retry after the `Retry-After` (5 s) |
 | `scope` | 403 | the registration's scopes do not cover the route | register a key with the needed scopes |
-| `legacy_key_sunset` | 401 | a managed onboarding key with no registration record, used after `ALLSOURCE_LEGACY_KEY_SUNSET` | move to a registered client key or a dashboard key; without dashboard access, ask an operator for a replacement managed key |
+| `legacy_key_sunset` | 401 | a managed onboarding key with no registration record, used after `ALLSOURCE_LEGACY_KEY_SUNSET` | move to a registered client key or a dashboard key; without dashboard access, ask an operator for an owner invitation or a replacement managed key |
 
 The Query Service nests `reason` and `message` under `error` for
 `legacy_key_sunset`. More detail: [TROUBLESHOOTING.md](TROUBLESHOOTING.md#client-assertion-and-legacy-key-refusals).
+
+### Refusals on the key-management routes
+
+These routes answer `{"error", "message"}`.
+
+| error | Status | Meaning |
+|---|---|---|
+| `owner_required` | 403 | not the tenant's team administrator, or a session for another tenant |
+| `own_key_only` | 403 | a key acting on another kid or tenant |
+| `scope_escalation` | 403 | successor scopes exceed the parent's |
+| `invalid_jwk`, `private_key_refused`, `invalid_client_id`, `invalid_scopes`, `invalid_proof`, `invalid_source`, `invalid_request` | 400 | the body or a proof failed its checks |
+| `kid_revoked`, `kid_conflict` | 409 | the key was revoked, or is registered with another client or scopes |
+| `successor_exists`, `lineage_active`, `parent_is_jwks`, `proof_replayed` | 409 | a rotation rule (section 5) |
+| `key_history_full` | 409 | the tenant's key history is full; ask an operator |
+| `authority_conflict` | 409 | concurrent writes; retry |
+| `source_limit` | 409 | the platform's JWKS source limit is reached |
+| `team_has_admin` | 409 | (operator) an owner invitation on a tenant that has an owner |
+| `rotation_too_soon`, `sync_too_soon`, `key_write_rate` | 429 | a rate rule |
+| `authority_unavailable` | 503 | Core cannot answer; retry after `Retry-After` |
