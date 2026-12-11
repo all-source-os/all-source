@@ -26,12 +26,15 @@ type StripeSubscription struct {
 	} `json:"items"`
 }
 
-// ChangeSubscriptionPrice rejects changes whose immediate payment cannot complete.
+// ChangeSubscriptionPrice invoices the prorated difference at once and rejects
+// changes whose immediate payment cannot complete. create_prorations would
+// leave the difference pending until renewal, so error_if_incomplete would
+// never apply and an upgrade would go unpaid for the rest of the period.
 func (s *StripeManagedCheckout) ChangeSubscriptionPrice(ctx context.Context, subID, itemID, priceID string) error {
 	if s.apiKey == "" || !strings.HasPrefix(subID, "sub_") || !strings.HasPrefix(itemID, "si_") || !strings.HasPrefix(priceID, "price_") || strings.ContainsAny(subID+itemID+priceID, "/?#") {
 		return fmt.Errorf("invalid Stripe plan change")
 	}
-	form := url.Values{"items[0][id]": {itemID}, "items[0][price]": {priceID}, "payment_behavior": {"error_if_incomplete"}, "proration_behavior": {"create_prorations"}}
+	form := url.Values{"items[0][id]": {itemID}, "items[0][price]": {priceID}, "payment_behavior": {"error_if_incomplete"}, "proration_behavior": {"always_invoice"}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.baseURL+"/v1/subscriptions/"+url.PathEscape(subID), strings.NewReader(form.Encode()))
 	if err != nil {
 		return fmt.Errorf("create Stripe plan change: %w", err)

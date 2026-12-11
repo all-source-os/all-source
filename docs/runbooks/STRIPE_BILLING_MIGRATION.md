@@ -40,10 +40,13 @@ Checkout through the API needs an `Idempotency-Key` header of 16 to 128 characte
 | GBP Indie monthly checkout | Hosted page £18.99 per month, VAT 20% inclusive £3.17. Test card payment redirected to `/dashboard/billing?checkout=success`; two webhooks answered 200; the tenant's subscription became `indie`, `active`, provider `stripe`, monthly, currency GBP; the Billing Portal opened. |
 | Price matrix (3 tiers × 2 periods × 3 currencies) | All 18 Checkout Sessions created through `/api/v1/billing/checkout` carried the approved amount, currency, price ID, inclusive tax behavior and interval. |
 | USD Indie monthly with `BUILDPUBLIC50` | Hosted page $12.49 per month "until coupon expires", 50% off for 6 months. First invoice paid: subtotal $24.99, discount $12.50, total $12.49. |
-| Plan change Indie → Studio monthly (`/api/v1/billing/change-plan`) | Stripe item and tenant tier switched to Studio at once. The proration (−$12.49, +$104.99) is left as pending items on the next invoice rather than charged now, because the client sends `proration_behavior=create_prorations`; the Billing Portal invoices immediately. |
+| EUR Indie monthly checkout | Hosted page €22.99, VAT 20% inclusive €3.83. Paid; tenant subscription `indie`, `active`, provider `stripe`, currency EUR. |
+| Plan change Indie → Studio monthly (`/api/v1/billing/change-plan`) | Stripe item and tenant tier switch to Studio at once, and the prorated difference is invoiced and charged immediately (EUR: −€22.99, +€94.99, invoice €72.00 paid, no pending items), matching the Billing Portal. |
 | Cancellation (subscription deleted in Stripe) | Webhook answered 200; tenant subscription became tier `free`, status `canceled`; `subscription-currency` reports no subscription. The stored `payment_provider` reads `lemonsqueezy` after cancellation. |
 
-Not yet exercised in the sandbox: payment in EUR on the hosted page, renewal, failed payment and recovery, duplicate and delayed webhook delivery, egress packs, refunds and disputes, overage metering.
+The sandbox control plane has no `AUTH_SERVICE_URL`, so password login takes the legacy Core path and signs a token for the email-derived tenant (`tenant-<email>`) rather than the `ws-` workspace created at registration. Use the token returned by registration for sandbox API tests.
+
+Not yet exercised in the sandbox: renewal, failed payment and recovery, duplicate and delayed webhook delivery, egress packs, refunds and disputes, overage metering.
 
 ## Approved list prices
 

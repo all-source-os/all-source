@@ -18,7 +18,7 @@ func TestStripePlanChangeRejectsIncompletePayment(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		for key, want := range map[string]string{"items[0][id]": "si_1", "items[0][price]": "price_2", "payment_behavior": "error_if_incomplete", "proration_behavior": "create_prorations"} {
+		for key, want := range map[string]string{"items[0][id]": "si_1", "items[0][price]": "price_2", "payment_behavior": "error_if_incomplete", "proration_behavior": "always_invoice"} {
 			if got := r.Form.Get(key); got != want {
 				t.Errorf("%s = %q, want %q", key, got, want)
 			}

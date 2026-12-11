@@ -1,8 +1,10 @@
 # Stripe sandbox control plane: runs current main against the sandbox Core
 # and the Stripe sandbox, with Stripe checkout on. Test credentials only.
 # Deploy from the repo root:
-#   fly deploy apps/control-plane --config deploy/fly-sandbox/control-plane.toml \
-#     --dockerfile apps/control-plane/Dockerfile --remote-only
+#   fly deploy "$PWD/apps/control-plane" --config "$PWD/deploy/fly-sandbox/control-plane.toml" \
+#     --dockerfile "$PWD/apps/control-plane/Dockerfile" --remote-only --ha=false
+# Paths must be absolute: Fly resolves --config against the build context.
+# Or reuse production's image: --image "$(fly releases -a allsource-control-plane --image --json | jq -r '.[0].ImageRef')"
 # Runbook: docs/runbooks/STRIPE_BILLING_MIGRATION.md
 #
 # Secrets (fly secrets set -a allsource-control-plane-sandbox):
