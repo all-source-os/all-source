@@ -6,6 +6,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.31.1] — 2026-12-11
+
+### Added
+
+- `Queue::ensure_view()`: check that the queue's view exists with this SDK's
+  definition, defining it on `404` when `define_view` is on. It never replaces
+  a stored definition: a different one fails with `QueueDefinitionMismatch`,
+  and a missing one with `define_view` off fails with `ViewNotDefined`. A
+  process that owns the view can now define it before the first `enqueue` or
+  `work()`, without appending an item or holding a `changes` wait.
+
 ## [0.31.0] — 2026-12-09
 
 Work queues on Core views, behind the new `queue` feature. Each item is its own
