@@ -406,6 +406,9 @@ func billableEgressPath(path string) bool {
 	if path == tenantLimitsPath {
 		return false
 	}
+	if _, clientKey := clientKeyRoute(path); clientKey {
+		return false
+	}
 	for _, prefix := range []string{"/api/v1/auth/", "/api/v1/billing/", "/api/v1/admin/", "/api/v1/webhooks/"} {
 		if strings.HasPrefix(path, prefix) {
 			return false

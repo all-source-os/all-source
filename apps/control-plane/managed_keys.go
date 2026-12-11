@@ -324,6 +324,9 @@ func credentialType(claims *Claims) (string, error) {
 
 func managedScope(c *gin.Context) string {
 	path, method := c.Request.URL.Path, c.Request.Method
+	if clientKeySelfRoute(method, path) {
+		return clientKeySelfScope
+	}
 	if method == http.MethodGet {
 		switch {
 		case path == queryEventsPath, path == "/api/v1/event-feed", strings.HasPrefix(path, "/api/v1/entities/"), path == statsAPIPath, path == readCostsAPIPath, path == streamsAPIPath:

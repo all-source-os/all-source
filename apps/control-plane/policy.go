@@ -489,7 +489,10 @@ func extractResourceAndOperation(method, path string) (resource, operation strin
 	operation = resourceUnknown
 
 	// Determine resource
+	_, clientKey := clientKeyRoute(path)
 	switch {
+	case clientKey:
+		resource = "client_key"
 	case strings.Contains(path, "/tenants"):
 		resource = "tenant"
 	case strings.Contains(path, "/users"):

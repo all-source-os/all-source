@@ -137,16 +137,27 @@ func (cp *ControlPlane) acceptTeamInvitation(ctx context.Context, token, subject
 			}
 			return tenant, false, cp.selectMemberWorkspace(ctx, subject, tenant)
 		}
-		if teamRole(snapshot.State, invitation.InvitedBy) != roleAdmin {
+		// An operator-issued invitation gives an admin-less team its owner
+		// (ADR-022 §4); it admits nobody once the team has an administrator.
+		if invitation.OperatorIssued {
+			if invitation.Role != roleAdmin || countTeamAdmins(snapshot.State) > 0 {
+				return "", false, errTeamInvitationDenied
+			}
+		} else if teamRole(snapshot.State, invitation.InvitedBy) != roleAdmin {
 			return "", false, errTeamInvitationDenied
 		}
 		// Existing members keep their current role, including any intervening
-		// demotion. Invitations cannot silently elevate an existing identity.
-		if teamRole(snapshot.State, subject) == "" {
+		// demotion, except that an owner invitation promotes its accepter.
+		switch {
+		case teamRole(snapshot.State, subject) == "":
 			snapshot.State.Members = append(snapshot.State.Members, TeamMember{
 				UserID: subject, Email: email, Name: name, Role: invitation.Role,
 				JoinedAt: time.Now().UTC().Format(time.RFC3339Nano),
 			})
+		case invitation.OperatorIssued:
+			if err := changeTeamRole(&snapshot.State, subject, roleAdmin); err != nil {
+				return "", false, err
+			}
 		}
 		invitation.AcceptedBy = subject
 		snapshot.State.Invitations[teamInviteDigest(token)] = invitation

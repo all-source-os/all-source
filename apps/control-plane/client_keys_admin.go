@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -43,41 +41,6 @@ func clientKeyTenant(c *gin.Context) (string, bool) {
 	return tenant, true
 }
 
-func (a *AuthClient) appendLifecycleEvent(ctx context.Context, tenant, entity, eventType string, payload any) error {
-	base := a.lifecycleBase(tenant)
-	if base == "" {
-		return errKeyAuthorityUnavailable
-	}
-	body, err := json.Marshal(map[string]any{"tenant_id": tenant, "entity_id": entity, "event_type": eventType, "payload": payload})
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+ingestEventsPath, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	bearer, err := a.SignDelegationJWT("control-plane", tenant, entities.RoleAdmin)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+bearer)
-	req.Header.Set("Content-Type", "application/json")
-	response, err := a.http.Do(req)
-	if err != nil {
-		return errKeyAuthorityUnavailable
-	}
-	defer closeResponseBody(response)
-	var ack struct {
-		ID string `json:"event_id"`
-	}
-	if (response.StatusCode != http.StatusOK && response.StatusCode != http.StatusCreated) || json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&ack) != nil || ack.ID == "" {
-		return errors.New("client key write was not acknowledged")
-	}
-	return nil
-}
-
 func clientKeyAuthorityFailure(c *gin.Context, err error) {
 	if errors.Is(err, errKeyAuthorityUnavailable) {
 		c.Header("Retry-After", "5")
@@ -87,15 +50,72 @@ func clientKeyAuthorityFailure(c *gin.Context, err error) {
 	c.JSON(http.StatusConflict, gin.H{"error": "authority_invalid", "message": err.Error()})
 }
 
-func (a *AuthClient) registerClientKeyHandler(c *gin.Context) {
-	operator, ok := clientKeyOperator(c)
-	if !ok {
-		return
+// parsePublicClientJWK holds the key checks every writer runs: a public P-256
+// point on the curve, no private member, and the server-computed kid. A JWK
+// naming its own kid must name that thumbprint unless ignoreKid is set.
+func parsePublicClientJWK(raw map[string]json.RawMessage, ignoreKid bool) (ecJWK, *clientKeyRefusal) {
+	if _, private := raw["d"]; private {
+		return ecJWK{}, refuseClientKey(http.StatusBadRequest, "private_key_refused", "send the public JWK only; a JWK with d is refused")
 	}
-	tenant, ok := clientKeyTenant(c)
-	if !ok {
-		return
+	invalid := refuseClientKey(http.StatusBadRequest, "invalid_jwk", "jwk must be a public P-256 key: kty EC, crv P-256, 32-byte base64url x and y on the curve")
+	var jwk ecJWK
+	encoded, err := json.Marshal(raw)
+	if err == nil {
+		err = json.Unmarshal(encoded, &jwk)
 	}
+	if err == nil {
+		_, err = jwk.publicKey()
+	}
+	if err != nil {
+		return ecJWK{}, invalid
+	}
+	jwk = ecJWK{Kty: jwk.Kty, Crv: jwk.Crv, X: jwk.X, Y: jwk.Y}
+	if named, ok := raw["kid"]; ok && !ignoreKid {
+		var kid string
+		if json.Unmarshal(named, &kid) != nil || kid != jwk.thumbprint() {
+			return ecJWK{}, refuseClientKey(http.StatusBadRequest, "invalid_jwk", "the JWK's kid must be its RFC 7638 thumbprint")
+		}
+	}
+	return jwk, nil
+}
+
+func validClientKeyFields(clientID string, scopes []string) *clientKeyRefusal {
+	if !validClientID(clientID) {
+		return refuseClientKey(http.StatusBadRequest, "invalid_client_id", "client_id must be 1-200 characters of letters, digits and . _ @ : / -")
+	}
+	if !validKeyScopes(scopes) {
+		return refuseClientKey(http.StatusBadRequest, "invalid_scopes", "scopes must be a non-empty subset of the managed key scopes")
+	}
+	return nil
+}
+
+// decideRegistration is the per-kid decision every registering writer shares.
+// It answers the existing state, or nil writes and nil error when the same key
+// is already registered.
+func decideRegistration(ledger *clientKeyLedger, record *clientKeyRecord) ([]clientKeyWrite, *clientKeyRefusal) {
+	existing := ledger.states[record.Kid]
+	switch {
+	case existing == nil:
+		return []clientKeyWrite{{eventType: clientKeyRegistered, kid: record.Kid, payload: record}}, nil
+	case existing.revoked:
+		return nil, &clientKeyRefusal{status: http.StatusConflict, code: "kid_revoked", message: "this key was revoked; generate a new keypair", extra: gin.H{"kid": record.Kid}}
+	case existing.record != nil && sameClientKey(existing.record, record) && !existing.invalid:
+		return nil, nil
+	default:
+		return nil, &clientKeyRefusal{status: http.StatusConflict, code: "kid_conflict", message: "this key is already registered with a different client or scopes; revoke it and use a new keypair", extra: gin.H{"kid": record.Kid}}
+	}
+}
+
+func newClientKeyRecord(tenant, clientID string, jwk ecJWK, scopes []string, source, actor string) *clientKeyRecord {
+	active := true
+	return &clientKeyRecord{Kid: jwk.thumbprint(), ClientID: clientID, TenantID: tenant, Alg: assertionAlg, JWK: jwk,
+		Role: entities.RoleServiceAccount, Scopes: scopes, Active: &active,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339), CreatedBy: actor, Source: source}
+}
+
+// registerClientKey writes one registration for an operator or owner and
+// answers the route.
+func (a *AuthClient) registerClientKey(c *gin.Context, tenant, source, actor string) {
 	var request struct {
 		ClientID string                     `json:"client_id"`
 		JWK      map[string]json.RawMessage `json:"jwk"`
@@ -107,60 +127,135 @@ func (a *AuthClient) registerClientKeyHandler(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "message": "body must be {client_id, jwk, scopes}"})
 		return
 	}
-	if _, private := request.JWK["d"]; private {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "private_key_refused", "message": "send the public JWK only; a JWK with d is refused"})
+	jwk, refusal := parsePublicClientJWK(request.JWK, false)
+	if refusal == nil {
+		refusal = validClientKeyFields(request.ClientID, request.Scopes)
+	}
+	if refusal != nil {
+		clientKeyWriteFailure(c, refusal)
 		return
 	}
-	var jwk ecJWK
-	encoded, err := json.Marshal(request.JWK)
-	if err == nil {
-		err = json.Unmarshal(encoded, &jwk)
-	}
-	if err == nil {
-		_, err = jwk.publicKey()
-	}
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_jwk", "message": "jwk must be a public P-256 key: kty EC, crv P-256, 32-byte base64url x and y on the curve"})
-		return
-	}
-	if !validClientID(request.ClientID) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_client_id", "message": "client_id must be 1-200 characters of letters, digits and . _ @ : / -"})
-		return
-	}
-	if !validKeyScopes(request.Scopes) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_scopes", "message": "scopes must be a non-empty subset of the managed key scopes"})
-		return
-	}
-	jwk = ecJWK{Kty: jwk.Kty, Crv: jwk.Crv, X: jwk.X, Y: jwk.Y}
-	kid := jwk.thumbprint()
-	states, err := a.clientKeyStates(c.Request.Context(), tenant)
-	if err != nil {
-		clientKeyAuthorityFailure(c, err)
-		return
-	}
-	active := true
-	record := clientKeyRecord{Kid: kid, ClientID: request.ClientID, TenantID: tenant, Alg: assertionAlg, JWK: jwk,
-		Role: entities.RoleServiceAccount, Scopes: request.Scopes, Active: &active}
-	if existing := states[kid]; existing != nil {
-		switch {
-		case existing.revoked:
-			c.JSON(http.StatusConflict, gin.H{"error": "kid_revoked", "kid": kid, "message": "this key was revoked; generate a new keypair"})
-		case existing.record != nil && sameClientKey(existing.record, &record) && !existing.invalid:
-			c.JSON(http.StatusOK, gin.H{"kid": kid, "tenant_id": tenant, "client_id": request.ClientID, "already_registered": true})
-		default:
-			c.JSON(http.StatusConflict, gin.H{"error": "kid_conflict", "kid": kid, "message": "this key is already registered with a different client or scopes; revoke it and use a new keypair"})
+	record := newClientKeyRecord(tenant, request.ClientID, jwk, request.Scopes, source, actor)
+	writes, err := a.writeClientKeyEvents(c.Request.Context(), tenant, source, func(ledger *clientKeyLedger) ([]clientKeyWrite, error) {
+		writes, refusal := decideRegistration(ledger, record)
+		if refusal != nil {
+			return nil, refusal
 		}
+		return writes, nil
+	})
+	if err != nil {
+		clientKeyWriteFailure(c, err)
 		return
 	}
-	record.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	record.CreatedBy = operator
-	if err := a.appendLifecycleEvent(c.Request.Context(), tenant, clientKeyEntityPrefix+tenant, clientKeyRegistered, record); err != nil {
-		clientKeyAuthorityFailure(c, err)
+	if len(writes) == 0 {
+		c.JSON(http.StatusOK, gin.H{"kid": record.Kid, "tenant_id": tenant, "client_id": record.ClientID, "already_registered": true})
 		return
 	}
-	a.asserted.forget(tenant, kid)
-	logClientKeyWrite("registered", tenant, kid, operator)
-	c.JSON(http.StatusCreated, gin.H{"kid": kid, "tenant_id": tenant, "client_id": request.ClientID, "alg": assertionAlg, "role": record.Role, "scopes": record.Scopes})
+	logClientKeyWrite("registered", tenant, record.Kid, actor)
+	c.JSON(http.StatusCreated, gin.H{"kid": record.Kid, "tenant_id": tenant, "client_id": record.ClientID, "alg": assertionAlg, "role": record.Role, "scopes": record.Scopes, "source": source})
+}
+
+// cascadeParam reads ?cascade; nil means the default for the kid's state.
+func cascadeParam(c *gin.Context) (*bool, bool) {
+	switch c.Query("cascade") {
+	case "":
+		return nil, true
+	case "true":
+		on := true
+		return &on, true
+	case "false":
+		off := false
+		return &off, true
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "message": "cascade must be true or false"})
+	return nil, false
+}
+
+// decideRevocation revokes kid for an owner or operator and, when cascading,
+// every active descendant. It defaults to cascading for an active kid only.
+func decideRevocation(ledger *clientKeyLedger, kid string, cascade *bool, source, actor string) ([]clientKeyWrite, *clientKeyRefusal) {
+	state := ledger.states[kid]
+	if state == nil || (state.record == nil && !state.revoked) {
+		return nil, refuseClientKey(http.StatusNotFound, "not_found", "no client key with this kid on this tenant")
+	}
+	walk := !state.revoked
+	if cascade != nil {
+		walk = *cascade
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	var writes []clientKeyWrite
+	if !state.revoked {
+		writes = append(writes, clientKeyWrite{eventType: clientKeyRevoked, kid: kid,
+			payload: clientKeyRevocation{Kid: kid, RevokedAt: now, RevokedBy: actor, Source: source}})
+	}
+	if walk {
+		for _, child := range ledger.activeDescendants(kid) {
+			writes = append(writes, clientKeyWrite{eventType: clientKeyRevoked, kid: child,
+				payload: clientKeyRevocation{Kid: child, RevokedAt: now, RevokedBy: actor, Source: source, CascadeOf: kid}})
+		}
+	}
+	return writes, nil
+}
+
+func (a *AuthClient) revokeClientKey(c *gin.Context, tenant, kid, source, actor string) {
+	cascade, ok := cascadeParam(c)
+	if !ok {
+		return
+	}
+	var wasRevoked bool
+	var revokedAt string
+	first := true
+	writes, err := a.writeClientKeyEvents(c.Request.Context(), tenant, source, func(ledger *clientKeyLedger) ([]clientKeyWrite, error) {
+		state := ledger.states[kid]
+		if state != nil && state.revoked {
+			revokedAt = state.revocation.RevokedAt
+		}
+		// A retry after a partial write sees this request's own revocation;
+		// the cascade default and the answer stay those of the first read.
+		if first {
+			first = false
+			wasRevoked = state != nil && state.revoked
+			if cascade == nil {
+				walk := !wasRevoked
+				cascade = &walk
+			}
+		}
+		writes, refusal := decideRevocation(ledger, kid, cascade, source, actor)
+		if refusal != nil {
+			return nil, refusal
+		}
+		return writes, nil
+	})
+	if err != nil {
+		clientKeyWriteFailure(c, err)
+		return
+	}
+	cascaded := []string{}
+	for _, write := range writes {
+		if write.kid == kid {
+			revokedAt = write.payload.(clientKeyRevocation).RevokedAt
+		} else {
+			cascaded = append(cascaded, write.kid)
+		}
+		logClientKeyWrite("revoked", tenant, write.kid, actor)
+	}
+	answer := gin.H{"kid": kid, "tenant_id": tenant, "revoked_at": revokedAt, "cascaded": cascaded}
+	if wasRevoked {
+		answer["already_revoked"] = true
+	}
+	c.JSON(http.StatusOK, answer)
+}
+
+func (a *AuthClient) registerClientKeyHandler(c *gin.Context) {
+	operator, ok := clientKeyOperator(c)
+	if !ok {
+		return
+	}
+	tenant, ok := clientKeyTenant(c)
+	if !ok {
+		return
+	}
+	a.registerClientKey(c, tenant, clientKeySourceOperator, operator)
 }
 
 func (a *AuthClient) revokeClientKeyHandler(c *gin.Context) {
@@ -172,29 +267,7 @@ func (a *AuthClient) revokeClientKeyHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	kid := c.Param("kid")
-	states, err := a.clientKeyStates(c.Request.Context(), tenant)
-	if err != nil {
-		clientKeyAuthorityFailure(c, err)
-		return
-	}
-	state := states[kid]
-	switch {
-	case state == nil || state.record == nil && !state.revoked:
-		c.JSON(http.StatusNotFound, gin.H{"error": "not_found", "message": "no client key with this kid on this tenant"})
-		return
-	case state.revoked:
-		c.JSON(http.StatusOK, gin.H{"kid": kid, "tenant_id": tenant, "revoked_at": state.revocation.RevokedAt, "already_revoked": true})
-		return
-	}
-	revocation := clientKeyRevocation{Kid: kid, RevokedAt: time.Now().UTC().Format(time.RFC3339), RevokedBy: operator}
-	if err := a.appendLifecycleEvent(c.Request.Context(), tenant, clientKeyEntityPrefix+tenant, clientKeyRevoked, revocation); err != nil {
-		clientKeyAuthorityFailure(c, err)
-		return
-	}
-	a.asserted.forget(tenant, kid)
-	logClientKeyWrite("revoked", tenant, kid, operator)
-	c.JSON(http.StatusOK, gin.H{"kid": kid, "tenant_id": tenant, "revoked_at": revocation.RevokedAt})
+	a.revokeClientKey(c, tenant, c.Param("kid"), clientKeySourceOperator, operator)
 }
 
 func (a *AuthClient) listClientKeysHandler(c *gin.Context) {
@@ -205,26 +278,37 @@ func (a *AuthClient) listClientKeysHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	states, err := a.clientKeyStates(c.Request.Context(), tenant)
+	a.listClientKeys(c.Request.Context(), c, tenant)
+}
+
+func (a *AuthClient) listClientKeys(ctx context.Context, c *gin.Context, tenant string) {
+	ledger, err := a.clientKeyLedger(ctx, tenant)
 	if err != nil {
 		clientKeyAuthorityFailure(c, err)
 		return
 	}
-	keys := make([]gin.H, 0, len(states))
-	for kid, state := range states {
-		entry := gin.H{"kid": kid, "revoked": state.revoked, "invalid": state.invalid, "active": state.usable()}
+	keys := make([]gin.H, 0, len(ledger.states))
+	for kid, state := range ledger.states {
+		entry := gin.H{"kid": kid, "revoked": state.revoked, "invalid": state.invalid, "active": state.usable(), "descendants": ledger.activeDescendants(kid)}
 		if record := state.record; record != nil {
+			source := record.Source
+			if source == "" {
+				source = clientKeySourceOperator
+			}
 			entry["client_id"] = record.ClientID
 			entry["alg"] = record.Alg
 			entry["role"] = record.Role
 			entry["scopes"] = record.Scopes
 			entry["created_at"] = record.CreatedAt
 			entry["created_by"] = record.CreatedBy
+			entry["source"] = source
+			entry["registered_by_kid"] = record.RegisteredByKid
 			entry["jwk"] = gin.H{"kty": record.JWK.Kty, "crv": record.JWK.Crv, "x": record.JWK.X, "y": record.JWK.Y}
 		}
 		if state.revoked {
 			entry["revoked_at"] = state.revocation.RevokedAt
 			entry["revoked_by"] = state.revocation.RevokedBy
+			entry["cascade_of"] = state.revocation.CascadeOf
 		}
 		keys = append(keys, entry)
 	}
@@ -233,5 +317,5 @@ func (a *AuthClient) listClientKeysHandler(c *gin.Context) {
 		right, rightOK := keys[j]["kid"].(string)
 		return leftOK && rightOK && left < right
 	})
-	c.JSON(http.StatusOK, gin.H{"tenant_id": tenant, "client_keys": keys})
+	c.JSON(http.StatusOK, gin.H{"tenant_id": tenant, "event_count": ledger.count, "client_keys": keys})
 }

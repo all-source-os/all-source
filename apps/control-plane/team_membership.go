@@ -36,6 +36,9 @@ type teamInvitation struct {
 	CreatedAt  string `json:"created_at"`
 	ExpiresAt  string `json:"expires_at"`
 	AcceptedBy string `json:"accepted_by,omitempty"`
+	// OperatorIssued marks an operator's owner invitation for a team with no
+	// administrator; InvitedBy is then "operator:<id>".
+	OperatorIssued bool `json:"operator_issued,omitempty"`
 }
 
 type teamSnapshot struct {

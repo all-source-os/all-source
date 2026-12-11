@@ -97,6 +97,10 @@ func metricsPromURL() string {
 
 // ControlPlane is the main control plane service that manages the event store cluster.
 type ControlPlane struct {
+	// jwks fetches tenant JWKS sources (ADR-022 §3); jwksSync walks them.
+	jwks            *jwksFetcher
+	jwksSync        *jwksSync
+	jwksManual      manualSyncLimiter
 	egressPrepaid   *usecases.EgressPrepaid
 	egressExchange  egressExchange
 	leases          *leaseBook
@@ -511,6 +515,8 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 
 	// Start background operation scheduler
 	cp.container.Scheduler.Start(ctx)
+	cp.jwks = newJWKSFetcher()
+	cp.jwksSync = cp.startJWKSSync(ctx)
 
 	// Start the event-sourced heartbeat emitter. Probes each backend every
 	// heartbeatInterval, records the result in the emitter's in-memory cache
@@ -772,6 +778,8 @@ func (cp *ControlPlane) setupRoutes() {
 	tenants.POST("/:id/activate", RequireAdmin(), cp.container.TenantHandler.Activate)
 	tenants.DELETE("/:id", RequireAdmin(), cp.container.TenantHandler.Delete)
 	tenants.GET("/:id/stats", RequirePermission(entities.PermissionRead), cp.container.TenantHandler.Stats)
+	cp.registerTenantClientKeyRoutes(tenants)
+	cp.registerClientKeySourceRoutes(tenants)
 
 	// Team management (invite flow + member management)
 	// GET /api/v1/teams/invite/:token is public (no auth — used before OAuth to preview the invite).
@@ -895,6 +903,8 @@ func (cp *ControlPlane) setupRoutes() {
 	// prevention half is the DEMO_ENABLED gate on DemoStartHandler.
 	admin.POST("/tenants/reap-demo", cp.container.RecoveryHandler.ReapDemo)
 	registerClientKeyRoutes(admin, cp.authClient)
+	cp.registerOwnerInvitationRoutes(admin)
+	cp.registerClientKeySourceAdminRoutes(admin)
 	registerManagedKeyRoutes(admin, cp.authClient, func(id string) error {
 		_, err := cp.container.GetTenantUC.Execute(id)
 		return err
@@ -1298,6 +1308,9 @@ func (cp *ControlPlane) Shutdown() {
 	// Stop scheduler first
 	if cp.container != nil && cp.container.Scheduler != nil {
 		cp.container.Scheduler.Stop()
+	}
+	if cp.jwksSync != nil {
+		cp.jwksSync.stop()
 	}
 	if cp.leases != nil {
 		cp.stopLeases()

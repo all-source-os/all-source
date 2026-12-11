@@ -153,12 +153,18 @@ type clientKeyRecord struct {
 	Active    *bool         `json:"active"`
 	CreatedAt string        `json:"created_at"`
 	CreatedBy string        `json:"created_by"`
+	// Optional; builds before ADR-022 ignore them.
+	Source          string `json:"source,omitempty"`
+	RegisteredByKid string `json:"registered_by_kid,omitempty"`
+	SourceURISHA256 string `json:"source_uri_sha256,omitempty"`
 }
 
 type clientKeyRevocation struct {
 	Kid       string `json:"kid"`
 	RevokedAt string `json:"revoked_at"`
 	RevokedBy string `json:"revoked_by"`
+	Source    string `json:"source,omitempty"`
+	CascadeOf string `json:"cascade_of,omitempty"`
 }
 
 // clientKeyState is one kid folded from clientkey:<tenant>. A revocation is
@@ -169,6 +175,8 @@ type clientKeyState struct {
 	invalid    bool
 	revoked    bool
 	revocation clientKeyRevocation
+	// registeredAt is the Core timestamp of the first registration event.
+	registeredAt time.Time
 }
 
 func (s *clientKeyState) usable() bool {
@@ -253,7 +261,7 @@ func foldClientKeys(tenant string, events []clientKeyEvent, entityVersion uint64
 			case err != nil:
 				state.invalid = true
 			case state.record == nil:
-				state.record, state.key = &record, key
+				state.record, state.key, state.registeredAt = &record, key, event.Timestamp
 			case !sameClientKey(state.record, &record):
 				state.invalid = true
 			}
@@ -290,13 +298,23 @@ func (a *AuthClient) lifecycleBase(tenant string) string {
 // clientKeyStates reads clientkey:<tenant> under Core's strict retained-entity
 // contract, the same read managedKey makes for apikey:<tenant>.
 func (a *AuthClient) clientKeyStates(ctx context.Context, tenant string) (map[string]*clientKeyState, error) {
+	events, version, err := a.clientKeyHistory(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	return foldClientKeys(tenant, events, version)
+}
+
+// clientKeyHistory returns the raw events of clientkey:<tenant> and Core's
+// entity version, the version a conditional append must name.
+func (a *AuthClient) clientKeyHistory(ctx context.Context, tenant string) ([]clientKeyEvent, uint64, error) {
 	base := a.lifecycleBase(tenant)
 	if base == "" {
-		return nil, errKeyAuthorityUnavailable
+		return nil, 0, errKeyAuthorityUnavailable
 	}
 	u, err := url.Parse(strings.TrimRight(base, "/") + queryEventsPath)
 	if err != nil {
-		return nil, errKeyAuthorityUnavailable
+		return nil, 0, errKeyAuthorityUnavailable
 	}
 	entity := clientKeyEntityPrefix + tenant
 	q := u.Query()
@@ -309,11 +327,11 @@ func (a *AuthClient) clientKeyStates(ctx context.Context, tenant string) (map[st
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
-		return nil, errKeyAuthorityUnavailable
+		return nil, 0, errKeyAuthorityUnavailable
 	}
 	bearer, err := a.SignDelegationJWT("control-plane", tenant, entities.RoleAdmin)
 	if err != nil {
-		return nil, errKeyAuthorityUnavailable
+		return nil, 0, errKeyAuthorityUnavailable
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	var resp *http.Response
@@ -329,11 +347,11 @@ func (a *AuthClient) clientKeyStates(ctx context.Context, tenant string) (map[st
 		return corehold.ResponseNotReady(resp)
 	})
 	if err != nil {
-		return nil, errKeyAuthorityUnavailable
+		return nil, 0, errKeyAuthorityUnavailable
 	}
 	defer closeResponseBody(resp)
 	if resp.StatusCode != http.StatusOK {
-		return nil, errKeyAuthorityUnavailable
+		return nil, 0, errKeyAuthorityUnavailable
 	}
 	var page struct {
 		Events    []clientKeyEvent `json:"events"`
@@ -349,9 +367,9 @@ func (a *AuthClient) clientKeyStates(ctx context.Context, tenant string) (map[st
 	}
 	decoder := json.NewDecoder(io.LimitReader(resp.Body, 2*1024*1024))
 	if decoder.Decode(&page) != nil || decoder.Decode(new(any)) != io.EOF || page.Count == nil || page.Total == nil || page.HasMore == nil || page.Version == nil || *page.HasMore || *page.Count != len(page.Events) || *page.Total != len(page.Events) || len(page.Events) > 1000 || page.Integrity.Protocol != retainedEntityIntegrity || page.Integrity.TenantID != tenant || page.Integrity.EntityID != entity {
-		return nil, errors.New("incomplete API key authority")
+		return nil, 0, errors.New("incomplete API key authority")
 	}
-	return foldClientKeys(tenant, page.Events, *page.Version)
+	return page.Events, *page.Version, nil
 }
 
 // assertedTenantEntry caches one folded clientkey:<tenant> read, so a single
@@ -670,6 +688,9 @@ func (a *AuthClient) verifyAssertion(ctx context.Context, token, kid string) (*c
 }
 
 func assertedKeyAllows(c *gin.Context, record *clientKeyRecord) bool {
+	if clientKeySelfRoute(c.Request.Method, c.Request.URL.Path) {
+		return true
+	}
 	return managedKeyAllows(c, &managedKeyRecord{Scopes: record.Scopes}, record.Role)
 }
 
@@ -700,6 +721,7 @@ func (a *AuthClient) authenticateAssertion(c *gin.Context, token, kid string) (*
 		return nil, false
 	}
 	c.Set("auth_assertion_jti", claims.JTI)
+	c.Set("auth_assertion_kid", kid)
 	return &Claims{UserID: record.ClientID + ":" + kid, TenantID: claims.Subject, Role: record.Role, IsAPIKey: true, CredentialKind: clientAssertionKind}, true
 }
 
