@@ -631,7 +631,14 @@ impl EventStore {
             {
                 store.refresh_state.lock().set_wal_stamps(stamps);
             }
-            let recovered = wal.recover();
+            // The owner must move its writer past every recovered entry, or an
+            // append after a restart without a Parquet truncate lands in the
+            // oldest segment and replays before older entries.
+            let recovered = if config.read_only {
+                wal.recover()
+            } else {
+                wal.recover_for_append()
+            };
             store.history_recovery_healthy &= recovered.is_ok() && wal.recovered_all_segments();
             match recovered {
                 Ok(recovered_events) if !recovered_events.is_empty() => {
