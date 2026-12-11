@@ -117,7 +117,8 @@ export default async function EventSourcingForAiAgentsPage() {
                 href="/event-replay-validation-checklist"
               >
                 event replay validation checklist
-              </Link>.
+              </Link>
+              .
             </p>
           </header>
 
