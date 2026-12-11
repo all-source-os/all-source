@@ -43,7 +43,7 @@ tooling/           — Developer tools (durability tests, etc.)
 **DO NOT** put SDKs in `packages/`, `apps/`, or anywhere else. SDKs go in `sdks/`.
 **DO NOT** put shared Rust crates in `packages/`, `apps/`, or `sdks/`. Shared Rust libraries go in `crates/`.
 
-## Isolation (CRITICAL)
+## Isolation
 
 **Apps, SDKs, and crates are fully isolated.** See `docs/MONOREPO_STRUCTURE.md` Rules 3 and 6 for details.
 
@@ -174,9 +174,9 @@ This repo is maintained by a single owner who reviews changes at commit time, no
 - **Default workflow:** `git status` → `git add <paths>` → `git commit` → `git push origin main`. No branches. No `gh pr create`.
 - **Always verify `git branch --show-current` before committing.** The branch-slip bug can flip HEAD between tool calls. If you aren't on `main`, fix it before staging.
 - **Always run `git status` before committing.** Include related dirty files in the same commit or flag them to the user. Never leave the tree messy after a push.
-- **NEVER force-push `main`.** Force-pushing a feature branch to update a PR was fine under the old flow; force-pushing `main` is not. If you need to rewrite history, stop and ask.
+- **Never force-push `main`.** If you need to rewrite history, stop and ask.
 - **Release push: ask with AskUserQuestion, then push yourself.** Once the release gates are green and the commits and tags are verified, ask once (push commits, push tags, publish crates). On a yes, push the commits, confirm with `git ls-remote`, push the named tags (never `--tags`), then publish. Never stop with push commands for the user to paste. See `.claude/skills/chronos-release/SKILL.md`.
-- **NEVER bypass hooks or signing.** No `--no-verify`, no `-c commit.gpgsign=false`. If a hook fails, fix the underlying issue.
+- **Never bypass hooks or signing.** No `--no-verify`, no `-c commit.gpgsign=false`. If a hook fails, fix the underlying issue.
 
 ### Exceptions — when a branch or PR IS still the right call
 
@@ -186,10 +186,6 @@ Use judgment, and ask if unsure:
 - **External contributions** from anyone other than the repo owner.
 - **Experimental / WIP work** the user wants reviewable without it landing on `main`.
 - **Releases** — the release flow still runs on `main` directly (see the release skill); the tag push needs a yes to AskUserQuestion, and the agent then pushes. Tag naming is scoped by release scope: full-monorepo releases use `v<VERSION>`; SDK-only releases use `sdk-<lang>-v<VERSION>` (e.g. `sdk-rust-v0.19.0`) so per-SDK versions don't collide with Core/QS versions.
-
-### What this replaces
-
-Any advice from prior sessions or auto-memory entries about "push to a feature branch first" or "open a PR before merging" no longer applies for routine work on this repo. The main-branch-first workflow is the authoritative default.
 
 ## Planning
 
@@ -223,7 +219,7 @@ without anyone noticing which — that is what the single source prevents.
 
 | Rule | Covers |
 |---|---|
-| `git-discipline` | One PR = one commit, merged by rebase. Dead-branch liveness check before the first commit. Never push to the trunk |
+| `git-discipline` | This is a commit-to-trunk repo, so its "never push to the trunk" carve-out applies: routine work follows Git Workflow above. Its PR rules (one commit per author, rebase merge, dead-branch check) apply only on the Exceptions path |
 | `evidence-discipline` | Check the destination before trusting an absence; read runtime state, never guess it |
 | `definition-of-done` | End-to-end or not done; size is never a reason to split |
 | `estimation` | Never estimate in time; rock / sand / water is confidence, not size |
@@ -235,7 +231,7 @@ without anyone noticing which — that is what the single source prevents.
 Add `agent-parallelism`, `timeouts` and `process-ownership` when running several
 agents against this repo at once.
 
-### Merge settings, already enforced on this repo
+### Merge settings, for the Exceptions path
 
 Rebase-only — `allow_squash_merge=false`, `allow_merge_commit=false`,
 `allow_rebase_merge=true` — with `delete_branch_on_merge=true`.
@@ -246,7 +242,7 @@ before review:
 ```bash
 git reset --soft "$(git merge-base origin/main HEAD)"
 git commit -F <message-file>
-git diff <old-head> HEAD          # MUST be empty — that is the proof
+git diff <old-head> HEAD          # must be empty — that is the proof
 git push --force-with-lease=refs/heads/<branch>:<old-head> origin HEAD:<branch>
 ```
 
