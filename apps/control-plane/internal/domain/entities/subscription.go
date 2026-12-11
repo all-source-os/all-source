@@ -244,8 +244,28 @@ func PrimarySubscriptionFor(subs map[string]SubscriptionRef, defaultProvider str
 		}
 	} else {
 		primary.Status = "canceled" // no active subscriptions remain
+		// Provider routing (e.g. prepaid egress checkout) must follow where the
+		// tenant was last billed, not fall back to the default provider.
+		if p := lastInactiveProvider(subs); p != "" {
+			primary.PaymentProvider = p
+		}
 	}
 	return primary
+}
+
+// lastInactiveProvider picks the provider of the highest-ranked inactive ref,
+// with the same id tie-break as HighestActiveTier so the result is stable.
+func lastInactiveProvider(subs map[string]SubscriptionRef) string {
+	provider, bestID, bestRank := "", "", -1
+	for id, s := range subs {
+		if SubscriptionIsActive(s.Status) || s.PaymentProvider == "" {
+			continue
+		}
+		if r := tierRank(s.Tier); r > bestRank || (r == bestRank && id < bestID) {
+			bestRank, bestID, provider = r, id, s.PaymentProvider
+		}
+	}
+	return provider
 }
 
 // TierQuotas defines the entitlements persisted by subscription webhooks.
