@@ -37,6 +37,10 @@ jobs:
         id: check
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          # The root rust-toolchain.toml pins a nightly, and rustup resolves it
+          # from the working directory, not --manifest-path; without this every
+          # run downloads that nightly and its warnings land in the issue body.
+          RUSTUP_TOOLCHAIN: stable
         run: |
           set -o pipefail
           # stderr is merged in deliberately: the report becomes the issue body,
