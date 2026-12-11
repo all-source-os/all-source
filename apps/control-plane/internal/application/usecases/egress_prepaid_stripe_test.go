@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/allsource/control-plane/internal/domain/entities"
@@ -31,13 +32,17 @@ func (s *stripeTenants) FindByID(id string) (*entities.Tenant, error) {
 }
 
 type stripePackFake struct {
-	amount  int64
+	amounts map[string]int64 // by lowercase currency; "" is the price's default
 	created []clients.StripeOneTimeCheckoutRequest
 	session clients.StripeCheckoutDetails
 }
 
-func (f *stripePackFake) OneTimePrice(context.Context, string, string) (int64, error) {
-	return f.amount, nil
+func (f *stripePackFake) OneTimePrice(_ context.Context, _, currency string) (int64, error) {
+	amount, ok := f.amounts[strings.ToLower(currency)]
+	if !ok {
+		return 0, fmt.Errorf("no %s amount", currency)
+	}
+	return amount, nil
 }
 
 func (f *stripePackFake) CreateCheckout(_ context.Context, r clients.StripeOneTimeCheckoutRequest) (*clients.StripeCheckoutSession, error) {
@@ -88,7 +93,7 @@ func newStripeFixture(t *testing.T, tenant *entities.Tenant, newTenantsOnStripe 
 	if err != nil {
 		t.Fatal(err)
 	}
-	stripe := &stripePackFake{amount: 1000}
+	stripe := &stripePackFake{amounts: map[string]int64{"": 1000, "gbp": 1000, "usd": 1299}}
 	tenants := &stripeTenants{byID: map[string]*entities.Tenant{}}
 	if tenant != nil {
 		tenants.byID["owner-tenant"] = tenant
@@ -166,6 +171,21 @@ func TestEgressPrepaidStripeCreditsPaidSessionOnce(t *testing.T) {
 	}
 }
 
+func TestEgressPrepaidStripeCreditsPackPaidInPriceCurrencyOption(t *testing.T) {
+	f := newStripeFixture(t, stripeBilledTenant(), false)
+	if _, err := f.service.PackCheckout(context.Background(), "owner-tenant", "100gb"); err != nil {
+		t.Fatal(err)
+	}
+	f.stripe.session = paidStripePackSession(f.stripe.created[0].Nonce)
+	f.stripe.session.Currency, f.stripe.session.AmountSubtotal = "usd", 1299
+	if err := f.service.ProcessStripeCheckout(context.Background(), "cs_pack_1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.core.calls) != 1 {
+		t.Fatalf("ledger calls = %v, want one credit", f.core.calls)
+	}
+}
+
 func TestEgressPrepaidStripeRejectsUnverifiedSessions(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -174,7 +194,8 @@ func TestEgressPrepaidStripeRejectsUnverifiedSessions(t *testing.T) {
 		{"unpaid", func(d *clients.StripeCheckoutDetails) { d.PaymentStatus = "unpaid" }},
 		{"subscription-mode", func(d *clients.StripeCheckoutDetails) { d.Mode = "subscription" }},
 		{"underpaid", func(d *clients.StripeCheckoutDetails) { d.AmountSubtotal = 999 }},
-		{"wrong-currency", func(d *clients.StripeCheckoutDetails) { d.Currency = "usd" }},
+		{"wrong-currency", func(d *clients.StripeCheckoutDetails) { d.Currency = "eur" }},
+		{"gbp-amount-in-usd", func(d *clients.StripeCheckoutDetails) { d.Currency = "usd" }},
 		{"other-price", func(d *clients.StripeCheckoutDetails) { d.LineItems.Data[0].Price.ID = "price_gbp_1tb" }},
 		{"two-units", func(d *clients.StripeCheckoutDetails) { d.LineItems.Data[0].Quantity = 2 }},
 		{"forged-tenant", func(d *clients.StripeCheckoutDetails) { d.Metadata["tenant_id"] = "forged-tenant" }},
@@ -372,7 +393,7 @@ func TestEgressPrepaidStripeBilledTenantRefusedWithoutStripe(t *testing.T) {
 
 func TestEgressPrepaidStripeCheckoutRejectsUnverifiedPrice(t *testing.T) {
 	f := newStripeFixture(t, stripeBilledTenant(), false)
-	f.stripe.amount = 1
+	f.stripe.amounts = nil
 	if _, err := f.service.PackCheckout(context.Background(), "owner-tenant", "100gb"); err == nil {
 		t.Fatal("unverified Stripe price accepted")
 	}

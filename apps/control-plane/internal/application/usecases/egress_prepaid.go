@@ -205,12 +205,12 @@ func (s *EgressPrepaid) checkoutStripe(ctx context.Context, tenant, packID strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	amount, err := s.stripe.OneTimePrice(ctx, price, pack.Currency)
-	if err != nil || amount != int64(pack.Cents) {
+	// Stripe holds the pack's amounts; the checkout presents the buyer's currency.
+	if _, err := s.stripe.OneTimePrice(ctx, price, ""); err != nil {
 		return nil, fmt.Errorf("prepaid price not verified")
 	}
 	nonce := uuid.NewString()
-	binding := map[string]any{"provider": stripeProvider, "tenant_id": tenant, "pack": packID, "price_id": price, "bytes": pack.Bytes, "currency": pack.Currency, "cents": pack.Cents}
+	binding := map[string]any{"provider": stripeProvider, "tenant_id": tenant, "pack": packID, "price_id": price, "bytes": pack.Bytes}
 	if err := s.core.SetConfig(ctx, clients.SetConfigRequest{Key: "billing:egress-checkout:" + nonce, Value: binding, ChangedBy: "billing"}); err != nil {
 		return nil, fmt.Errorf("prepaid checkout binding unavailable")
 	}
@@ -245,6 +245,11 @@ func (s *EgressPrepaid) ProcessStripeCheckout(ctx context.Context, sessionID str
 	binding, err := s.stripeBinding(ctx, session)
 	if err != nil {
 		return err
+	}
+	// Tax and discounts change amount_total, so the price is verified on the pre-tax subtotal.
+	amount, err := s.stripe.OneTimePrice(ctx, binding.PriceID, session.Currency)
+	if err != nil || session.AmountSubtotal != amount {
+		return fmt.Errorf("prepaid session does not match funded product")
 	}
 	return s.creditStripePack(ctx, sessionID, binding, false)
 }
@@ -400,12 +405,11 @@ func (s *EgressPrepaid) stripeBinding(ctx context.Context, session *clients.Stri
 	if err := json.Unmarshal(encoded, &binding); err != nil {
 		return egressCheckoutBinding{}, fmt.Errorf("invalid prepaid binding fields")
 	}
-	if binding.Provider != stripeProvider || binding.Tenant == "" || binding.PriceID == "" || binding.Pack == "" || binding.Bytes == 0 || binding.Bytes > 1_000_000_000_000 || binding.Currency != currencyGBP || binding.Cents <= 0 {
+	if binding.Provider != stripeProvider || binding.Tenant == "" || binding.PriceID == "" || binding.Pack == "" || binding.Bytes == 0 || binding.Bytes > 1_000_000_000_000 {
 		return egressCheckoutBinding{}, fmt.Errorf("prepaid checkout product mismatch")
 	}
-	// Tax and discounts change amount_total, so the price is verified on the pre-tax subtotal.
-	if session.Mode != "payment" || session.PaymentStatus != paidStatus || !strings.EqualFold(session.Currency, binding.Currency) ||
-		session.AmountSubtotal != int64(binding.Cents) || session.Metadata["tenant_id"] != binding.Tenant || session.Metadata["egress_pack"] != binding.Pack ||
+	if session.Mode != "payment" || session.PaymentStatus != paidStatus || session.Currency == "" ||
+		session.Metadata["tenant_id"] != binding.Tenant || session.Metadata["egress_pack"] != binding.Pack ||
 		len(session.LineItems.Data) != 1 || session.LineItems.Data[0].Price.ID != binding.PriceID || session.LineItems.Data[0].Quantity != 1 {
 		return egressCheckoutBinding{}, fmt.Errorf("prepaid session does not match funded product")
 	}

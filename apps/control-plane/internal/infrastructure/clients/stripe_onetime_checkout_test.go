@@ -60,26 +60,36 @@ func TestStripeOneTimeCheckoutRejectsIncompleteRequest(t *testing.T) {
 	}
 }
 
-func TestStripeOneTimePriceRequiresOneTimeGBPPrice(t *testing.T) {
+func TestStripeOneTimePriceReadsCurrencyOptions(t *testing.T) {
 	body := map[string]string{
-		"one_time":  `{"id":"price_1","active":true,"type":"one_time","currency":"gbp","unit_amount":1000,"recurring":null}`,
+		"one_time":  `{"id":"price_1","active":true,"type":"one_time","currency":"gbp","unit_amount":1000,"currency_options":{"gbp":{"unit_amount":1000},"usd":{"unit_amount":1299}},"recurring":null}`,
 		"recurring": `{"id":"price_1","active":true,"type":"recurring","currency":"gbp","unit_amount":1000,"recurring":{"interval":"month","interval_count":1}}`,
-		"inactive":  `{"id":"price_1","active":false,"type":"one_time","currency":"gbp","unit_amount":1000,"recurring":null}`,
-		"usd":       `{"id":"price_1","active":true,"type":"one_time","currency":"usd","unit_amount":1000,"recurring":null}`,
+		"archived":  `{"id":"price_1","active":false,"type":"one_time","currency":"gbp","unit_amount":1000,"recurring":null}`,
 	}
-	for name, want := range map[string]int64{"one_time": 1000, "recurring": 0, "inactive": 0, "usd": 0} {
+	for _, test := range []struct {
+		body, currency string
+		want           int64
+	}{
+		{"one_time", "", 1000}, {"one_time", "GBP", 1000}, {"one_time", "usd", 1299}, {"one_time", "eur", 0},
+		{"recurring", "gbp", 0}, {"archived", "gbp", 1000},
+	} {
+		var query string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = fmt.Fprint(w, body[name]) //nolint:errcheck // test server response
+			query = r.URL.RawQuery
+			_, _ = fmt.Fprint(w, body[test.body]) //nolint:errcheck // test server response
 		}))
 		client := NewStripeOneTimeCheckout("test-key")
 		client.baseURL = server.URL
-		amount, err := client.OneTimePrice(context.Background(), "price_1", "GBP")
+		amount, err := client.OneTimePrice(context.Background(), "price_1", test.currency)
 		server.Close()
-		if want == 0 && err == nil {
-			t.Fatalf("%s price accepted", name)
+		if test.want == 0 && err == nil {
+			t.Fatalf("%s/%s accepted", test.body, test.currency)
 		}
-		if want != 0 && (err != nil || amount != want) {
-			t.Fatalf("%s amount=%d err=%v", name, amount, err)
+		if test.want != 0 && (err != nil || amount != test.want) {
+			t.Fatalf("%s/%s amount=%d err=%v", test.body, test.currency, amount, err)
+		}
+		if query != "expand[]=currency_options" && query != "expand%5B%5D=currency_options" {
+			t.Fatalf("query = %q, want currency_options expanded", query)
 		}
 	}
 }

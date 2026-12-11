@@ -46,12 +46,14 @@ func NewStripeOneTimeCheckout(apiKey string) *StripeOneTimeCheckout {
 	return &StripeOneTimeCheckout{apiKey: apiKey, baseURL: "https://api.stripe.com", client: &http.Client{Timeout: 15 * time.Second}}
 }
 
-// OneTimePrice returns the unit amount of an active one-time price in currency.
+// OneTimePrice returns a one-time price's unit amount in currency: its default
+// currency or one of its currency_options. An empty currency means the default.
+// Archived prices still answer, so a pack paid before archiving can be verified.
 func (s *StripeOneTimeCheckout) OneTimePrice(ctx context.Context, priceID, currency string) (int64, error) {
-	if s.apiKey == "" || !strings.HasPrefix(priceID, "price_") || strings.ContainsAny(priceID, "/?#") || currency == "" {
+	if s.apiKey == "" || !strings.HasPrefix(priceID, "price_") || strings.ContainsAny(priceID, "/?#") {
 		return 0, fmt.Errorf("invalid Stripe price configuration")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/v1/prices/"+url.PathEscape(priceID), http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/v1/prices/"+url.PathEscape(priceID)+"?expand[]=currency_options", http.NoBody)
 	if err != nil {
 		return 0, fmt.Errorf("create Stripe price request: %w", err)
 	}
@@ -66,25 +68,35 @@ func (s *StripeOneTimeCheckout) OneTimePrice(ctx context.Context, priceID, curre
 		return 0, fmt.Errorf("stripe price returned status %d", resp.StatusCode)
 	}
 	var price struct {
-		ID         string `json:"id"`
-		Active     bool   `json:"active"`
-		Type       string `json:"type"`
-		Currency   string `json:"currency"`
-		UnitAmount *int64 `json:"unit_amount"`
-		Recurring  *struct {
+		ID              string `json:"id"`
+		Type            string `json:"type"`
+		Currency        string `json:"currency"`
+		UnitAmount      *int64 `json:"unit_amount"`
+		CurrencyOptions map[string]struct {
+			UnitAmount *int64 `json:"unit_amount"`
+		} `json:"currency_options"`
+		Recurring *struct {
 			Interval string `json:"interval"`
 		} `json:"recurring"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&price); err != nil {
 		return 0, fmt.Errorf("decode Stripe price: %w", err)
 	}
-	if price.ID != priceID || !price.Active || price.Type != "one_time" || price.Recurring != nil || !strings.EqualFold(price.Currency, currency) {
-		return 0, fmt.Errorf("stripe price is not an active one-time price in %s", currency)
+	if price.ID != priceID || price.Type != "one_time" || price.Recurring != nil {
+		return 0, fmt.Errorf("stripe price is not a one-time price")
 	}
-	if price.UnitAmount == nil || *price.UnitAmount <= 0 {
+	amount := price.UnitAmount
+	if currency != "" && !strings.EqualFold(price.Currency, currency) {
+		option, ok := price.CurrencyOptions[strings.ToLower(currency)]
+		if !ok {
+			return 0, fmt.Errorf("stripe price has no %s amount", currency)
+		}
+		amount = option.UnitAmount
+	}
+	if amount == nil || *amount <= 0 {
 		return 0, fmt.Errorf("stripe price amount unavailable")
 	}
-	return *price.UnitAmount, nil
+	return *amount, nil
 }
 
 // CreateCheckout opens a one-time payment Checkout Session. It sends no currency parameter; the price fixes the currency.
