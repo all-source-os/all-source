@@ -27,6 +27,7 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [019](019-compile-time-edition-gating.md) | Edition Gating is Compile-Time | Accepted | 2026-06-01 | — |
 | [020](020-prime-stateless-over-core.md) | Prime as a Stateless Engine over Core | Accepted, implemented and deployed | 2026-06-09 | — |
 | [021](021-views-folded-by-query-service.md) | Views Folded by the Query Service, Stored in Core | Accepted | 2026-10-27 | unreleased |
+| [022](022-tenant-self-serve-client-keys.md) | Tenant Self-Serve for Registered Client Keys | Proposed | 2026-12-11 | unreleased |
 
 ## Format
 
