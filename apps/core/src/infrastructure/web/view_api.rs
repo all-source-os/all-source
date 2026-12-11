@@ -262,12 +262,32 @@ pub async fn changes(
     let limit = query.limit.unwrap_or(100);
     let deadline = tokio::time::Instant::now()
         + Duration::from_secs(query.wait.unwrap_or(0).min(MAX_WAIT_SECS));
+    let metrics = store.metrics();
+    let outcome = |outcome: &str| {
+        metrics
+            .views()
+            .changes_total
+            .with_label_values(&[name.as_str(), outcome])
+            .inc();
+    };
     let mut watch = store.view_watch(&tenant, &name);
+    let mut waiting = None;
     loop {
         let (reader, owner, view) = (store.clone(), tenant.clone(), name.clone());
-        let (generation, page) =
-            blocking(move || reader.view_changes(&owner, &view, after, limit)).await?;
+        let read = blocking(move || reader.view_changes(&owner, &view, after, limit)).await;
+        let (generation, page) = match read {
+            Err(error @ ViewApiError::View(ViewError::Reset { .. })) => {
+                outcome("reset");
+                return Err(error);
+            }
+            read => read?,
+        };
         if !page.changes.is_empty() || tokio::time::Instant::now() >= deadline {
+            outcome(if page.changes.is_empty() {
+                "empty"
+            } else {
+                "changes"
+            });
             return Ok(Json(json!({
                 "view": name,
                 "changes": page.changes,
@@ -276,10 +296,35 @@ pub async fn changes(
                 "generation": generation,
             })));
         }
+        waiting.get_or_insert_with(|| {
+            Waiting::start(
+                metrics
+                    .views()
+                    .changes_waiting
+                    .with_label_values(&[name.as_str()]),
+            )
+        });
         match tokio::time::timeout_at(deadline, watch.changed()).await {
             Ok(true) | Err(_) => {}
             Ok(false) => tokio::time::sleep_until(deadline).await,
         }
+    }
+}
+
+/// Counts one held changes request until the handler returns or the client
+/// goes away and the future is dropped.
+struct Waiting(prometheus::IntGauge);
+
+impl Waiting {
+    fn start(gauge: prometheus::IntGauge) -> Self {
+        gauge.inc();
+        Self(gauge)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.dec();
     }
 }
 

@@ -240,6 +240,71 @@ impl ReadModelTrimMetrics {
     }
 }
 
+/// View series, labelled by view name and summed across tenants; a work
+/// queue's view is `queue_<name>`. Registered on first use.
+pub struct ViewMetrics {
+    pub rows: IntGaugeVec,
+    pub changes_total: IntCounterVec,
+    pub changes_waiting: IntGaugeVec,
+    /// The row count last seen per `(tenant, view)`, so the per-view gauge
+    /// moves by each tenant's change rather than holding one tenant's count.
+    seen_rows: parking_lot::Mutex<std::collections::HashMap<(String, String), i64>>,
+}
+
+impl ViewMetrics {
+    fn register(registry: &Registry) -> Self {
+        let metrics = Self {
+            rows: IntGaugeVec::new(
+                Opts::new(
+                    "allsource_view_rows",
+                    "Rows held by each view, summed across tenants, as last committed or read since start",
+                ),
+                &["view"],
+            )
+            .unwrap(),
+            changes_total: IntCounterVec::new(
+                Opts::new(
+                    "allsource_view_changes_total",
+                    "View changes requests by outcome: changes, empty (the wait ran out) or reset",
+                ),
+                &["view", "outcome"],
+            )
+            .unwrap(),
+            changes_waiting: IntGaugeVec::new(
+                Opts::new(
+                    "allsource_view_changes_waiting",
+                    "View changes requests held open waiting for a commit",
+                ),
+                &["view"],
+            )
+            .unwrap(),
+            seen_rows: parking_lot::Mutex::new(std::collections::HashMap::new()),
+        };
+        registry.register(Box::new(metrics.rows.clone())).unwrap();
+        registry
+            .register(Box::new(metrics.changes_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.changes_waiting.clone()))
+            .unwrap();
+        metrics
+    }
+
+    /// Records `rows` as the tenant's current row count for `view`.
+    pub fn record_rows(&self, tenant: &str, view: &str, rows: usize) {
+        let rows = i64::try_from(rows).unwrap_or(i64::MAX);
+        let mut seen = self.seen_rows.lock();
+        let previous = seen
+            .insert((tenant.to_owned(), view.to_owned()), rows)
+            .unwrap_or(0);
+        if rows != previous {
+            self.rows
+                .with_label_values(&[view])
+                .add(rows.saturating_sub(previous));
+        }
+    }
+}
+
 /// Centralized metrics registry for AllSource
 pub struct MetricsRegistry {
     /// Prometheus registry
@@ -248,6 +313,7 @@ pub struct MetricsRegistry {
     // Event ingestion metrics
     pub events_ingested_total: IntCounter,
     pub events_ingested_by_type: IntCounterVec,
+    pub version_conflicts_total: IntCounterVec,
     pub ingestion_duration_seconds: Histogram,
     pub ingestion_errors_total: IntCounter,
 
@@ -361,6 +427,7 @@ pub struct MetricsRegistry {
     read_cost: OnceLock<ReadCostMetrics>,
     read_model_trim: OnceLock<ReadModelTrimMetrics>,
     read_model_restore: OnceLock<ReadModelRestoreMetrics>,
+    views: OnceLock<ViewMetrics>,
     startup: Tally,
 }
 
@@ -379,6 +446,15 @@ impl MetricsRegistry {
             Opts::new(
                 "allsource_events_ingested_by_type",
                 "Events ingested by type",
+            ),
+            &["event_type"],
+        )
+        .unwrap();
+
+        let version_conflicts_total = IntCounterVec::new(
+            Opts::new(
+                "allsource_version_conflicts_total",
+                "Appends refused because expected_version did not match the entity version, by event type",
             ),
             &["event_type"],
         )
@@ -849,6 +925,9 @@ impl MetricsRegistry {
             .register(Box::new(events_ingested_by_type.clone()))
             .unwrap();
         registry
+            .register(Box::new(version_conflicts_total.clone()))
+            .unwrap();
+        registry
             .register(Box::new(ingestion_duration_seconds.clone()))
             .unwrap();
         registry
@@ -1059,6 +1138,7 @@ impl MetricsRegistry {
             registry,
             events_ingested_total,
             events_ingested_by_type,
+            version_conflicts_total,
             ingestion_duration_seconds,
             ingestion_errors_total,
             queries_total,
@@ -1129,6 +1209,7 @@ impl MetricsRegistry {
             read_cost: OnceLock::new(),
             read_model_trim: OnceLock::new(),
             read_model_restore: OnceLock::new(),
+            views: OnceLock::new(),
             startup: {
                 let startup = Tally::new(Owner::Metrics);
                 startup.add(METRICS_REGISTRY_BYTES);
@@ -1210,6 +1291,12 @@ impl MetricsRegistry {
     pub fn read_model_restore(&self) -> &ReadModelRestoreMetrics {
         self.read_model_restore
             .get_or_init(|| ReadModelRestoreMetrics::register(&self.registry))
+    }
+
+    /// The view series, registered with this registry on the first call.
+    pub fn views(&self) -> &ViewMetrics {
+        self.views
+            .get_or_init(|| ViewMetrics::register(&self.registry))
     }
 
     /// The read-model trim series, registered with this registry on the first

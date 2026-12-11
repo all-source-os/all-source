@@ -686,3 +686,151 @@ async fn a_prune_commit_drops_deleted_row_versions_and_resets_older_cursors() {
     .await
     .expect("prune proof exceeded 60s");
 }
+
+#[tokio::test]
+async fn view_rows_changes_outcomes_waiters_and_conflicts_are_metered() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let store = seeded_store();
+        let alice = serve(&store, principal("alice", Role::Developer)).await;
+        let bob = serve(&store, principal("bob", Role::Developer)).await;
+        let admin = serve(&store, principal("system", Role::Admin)).await;
+        let http = client();
+        for tenant in [&alice, &bob] {
+            let (status, body) = send(
+                http.put(format!("{tenant}/api/v1/views/ops_status"))
+                    .json(&definition()),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        let views = store.metrics();
+        let views = views.views();
+        let rows = || views.rows.with_label_values(&["ops_status"]).get();
+        let outcome = |outcome: &str| {
+            views
+                .changes_total
+                .with_label_values(&["ops_status", outcome])
+                .get()
+        };
+        let waiting = || {
+            views
+                .changes_waiting
+                .with_label_values(&["ops_status"])
+                .get()
+        };
+
+        admin_commit(
+            &http,
+            &admin,
+            "alice",
+            "view_ops_status",
+            0,
+            false,
+            json!({"a": {"ok": 1}, "b": {"ok": 1}}),
+        )
+        .await;
+        admin_commit(
+            &http,
+            &admin,
+            "bob",
+            "view_ops_status",
+            0,
+            false,
+            json!({"c": {"ok": 1}}),
+        )
+        .await;
+        assert_eq!(rows(), 3, "rows sum across tenants");
+        admin_commit(
+            &http,
+            &admin,
+            "alice",
+            "view_ops_status",
+            1,
+            false,
+            json!({"a": null}),
+        )
+        .await;
+        assert_eq!(rows(), 2, "a deleted row leaves the gauge");
+
+        let (status, _) = send(http.get(format!(
+            "{alice}/api/v1/views/ops_status/changes?after=2&wait=1"
+        )))
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(outcome("empty"), 1);
+        assert_eq!(waiting(), 0, "a finished wait is no longer counted");
+
+        let waiter = {
+            let http = http.clone();
+            let url = format!("{alice}/api/v1/views/ops_status/changes?after=2&wait=20");
+            tokio::spawn(async move { send(http.get(url)).await })
+        };
+        let held = Instant::now();
+        while waiting() == 0 {
+            assert!(
+                held.elapsed() < Duration::from_secs(10),
+                "the wait was never counted"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(waiting(), 1);
+        admin_commit(
+            &http,
+            &admin,
+            "alice",
+            "view_ops_status",
+            2,
+            false,
+            json!({"d": {"ok": 1}}),
+        )
+        .await;
+        let (status, woke) = waiter.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{woke}");
+        assert_eq!(outcome("changes"), 1);
+        assert_eq!(waiting(), 0);
+
+        admin_commit(
+            &http,
+            &admin,
+            "alice",
+            "view_ops_status",
+            3,
+            true,
+            json!({"e": {"ok": 1}}),
+        )
+        .await;
+        let (status, _) =
+            send(http.get(format!("{alice}/api/v1/views/ops_status/changes?after=1"))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(outcome("reset"), 1);
+        assert_eq!(
+            rows(),
+            2,
+            "a reset replaces alice's rows with one: e, plus bob's c"
+        );
+
+        let claim = Event::from_strings(
+            "queue.mail.item.claimed".into(),
+            "queue:mail:item:01JZ0000000000000000000000".into(),
+            "alice".into(),
+            json!({"seq": 2}),
+            None,
+        )
+        .unwrap();
+        assert!(store.ingest_with_expected_version(&claim, Some(1)).is_err());
+        let conflicts = store
+            .metrics()
+            .version_conflicts_total
+            .with_label_values(&["queue.mail.item.claimed"])
+            .get();
+        assert_eq!(conflicts, 1);
+        let ingested = store
+            .metrics()
+            .events_ingested_by_type
+            .with_label_values(&["queue.mail.item.claimed"])
+            .get();
+        assert_eq!(ingested, 0, "a refused append is not an ingested event");
+    })
+    .await
+    .expect("view metrics proof exceeded 60s");
+}

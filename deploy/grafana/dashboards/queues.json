@@ -1,0 +1,234 @@
+{
+  "uid": "allsource-queues",
+  "title": "AllSource — Work Queues",
+  "description": "SDK work queues (allsource feature `queue`, ADR-111 for Longhand) as Core sees them: queue.<name>.item.* appends, refused appends, open rows of each queue_<name> view and the workers' changes long-polls. Source: deploy/grafana/dashboards/queues.json in all-source-os/all-source.",
+  "tags": ["allsource", "queues"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "time": { "from": "now-24h", "to": "now" },
+  "refresh": "1m",
+  "links": [
+    { "title": "Availability & incidents", "type": "link", "url": "/d/allsource-availability", "keepTime": true, "icon": "dashboard" },
+    { "title": "Engineering detail", "type": "link", "url": "/d/allsource-engineering", "keepTime": true, "icon": "dashboard" }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "queue", "label": "Queue", "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+        "query": { "query": "label_values(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.].+[.]item[.].+\"}, event_type)", "refId": "queue" },
+        "definition": "label_values(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.].+[.]item[.].+\"}, event_type)",
+        "regex": "/^queue[.]([^.]+)[.]item[.]/",
+        "refresh": 2, "sort": 1, "multi": true, "includeAll": true, "allValue": ".+",
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "type": "text", "title": "",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 4 },
+      "options": { "mode": "markdown", "content": "**Every queue operation is an append or a view read on Core, so Core's counters are the queue's counters.** A transition counts once its append lands (`allsource_events_ingested_by_type`); an append refused on `expected_version` counts in `allsource_version_conflicts_total`; open items are the rows of the queue's view (`allsource_view_rows`); a connected worker holds a changes long-poll (`allsource_view_changes_waiting`). Counters restart at 0 with Core, and the queue list fills from traffic since the last restart. A worker that loses its lease and sends nothing is invisible here. Runbook: docs/runbooks/BUSINESS_DASHBOARD.md." }
+    },
+
+    { "id": 100, "type": "row", "title": "Is work flowing?", "collapsed": false, "gridPos": { "x": 0, "y": 4, "w": 24, "h": 1 }, "panels": [] },
+    {
+      "id": 101, "type": "stat", "title": "Completed per enqueued (last 1h)",
+      "description": "Completions over enqueues in the last hour. Well under 100% for long means items pile up or fail; above 100% is a backlog draining.",
+      "gridPos": { "x": 0, "y": 5, "w": 4, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 0, "noValue": "no enqueues", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 0.5 }, { "color": "green", "value": 0.9 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]completed\"}[1h])) / sum(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]enqueued\"}[1h]))" }]
+    },
+    {
+      "id": 102, "type": "stat", "title": "Enqueued (last 1h)",
+      "gridPos": { "x": 4, "y": 5, "w": 4, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "none", "graphMode": "none" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]enqueued\"}[1h])) or vector(0)" }]
+    },
+    {
+      "id": 103, "type": "stat", "title": "Completed (last 1h)",
+      "gridPos": { "x": 8, "y": 5, "w": 4, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "none", "graphMode": "none" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]completed\"}[1h])) or vector(0)" }]
+    },
+    {
+      "id": 104, "type": "timeseries", "title": "Enqueued and completed per minute, by queue",
+      "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{queue}} enqueued", "expr": "60 * sum by (queue) (label_replace(rate(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]enqueued\"}[$__rate_interval]), \"queue\", \"$1\", \"event_type\", \"queue[.]([^.]+)[.].*\"))" },
+        { "refId": "B", "legendFormat": "{{queue}} completed", "expr": "60 * sum by (queue) (label_replace(rate(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]completed\"}[$__rate_interval]), \"queue\", \"$1\", \"event_type\", \"queue[.]([^.]+)[.].*\"))" }
+      ]
+    },
+    {
+      "id": 105, "type": "timeseries", "title": "Claims and lease extensions per minute, by queue",
+      "description": "A claim and a lease extension are both `queue.<name>.item.claimed`; workers extend every half lease, so a steady rate with no completions is work that runs long or hangs.",
+      "gridPos": { "x": 0, "y": 10, "w": 12, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "refId": "A", "legendFormat": "{{queue}}", "expr": "60 * sum by (queue) (label_replace(rate(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]claimed\"}[$__rate_interval]), \"queue\", \"$1\", \"event_type\", \"queue[.]([^.]+)[.].*\"))" }]
+    },
+
+    { "id": 200, "type": "row", "title": "How much work is waiting?", "collapsed": false, "gridPos": { "x": 0, "y": 16, "w": 24, "h": 1 }, "panels": [] },
+    {
+      "id": 201, "type": "stat", "title": "Open items now",
+      "description": "Rows of the queue views: items not yet completed, dead-lettered, expired or dismissed, claimed ones included. Core sets it on each commit to the view and each worker read, so after a restart a queue reappears within one poll.",
+      "gridPos": { "x": 0, "y": 17, "w": 4, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "noValue": "not measured" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "none", "graphMode": "area" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(allsource_view_rows{app=\"allsource-core\", view=~\"queue_(${queue:regex})\"})" }]
+    },
+    {
+      "id": 202, "type": "timeseries", "title": "Open items by queue",
+      "gridPos": { "x": 4, "y": 17, "w": 10, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "refId": "A", "legendFormat": "{{queue}}", "expr": "sum by (queue) (label_replace(allsource_view_rows{app=\"allsource-core\", view=~\"queue_(${queue:regex})\"}, \"queue\", \"$1\", \"view\", \"queue_(.+)\"))" }]
+    },
+    {
+      "id": 203, "type": "timeseries", "title": "Net change per hour, by queue",
+      "description": "Enqueued minus finished (completed, dead-lettered, expired, dismissed). Above zero the backlog grows.",
+      "gridPos": { "x": 14, "y": 17, "w": 10, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "custom": { "drawStyle": "bars", "fillOpacity": 60 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "interval": "1h",
+      "targets": [{ "refId": "A", "legendFormat": "{{queue}}", "expr": "sum by (queue) (label_replace(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]enqueued\"}[$__interval]), \"queue\", \"$1\", \"event_type\", \"queue[.]([^.]+)[.].*\")) - sum by (queue) (label_replace(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.](completed|dead_lettered|expired|dismissed)\"}[$__interval]), \"queue\", \"$1\", \"event_type\", \"queue[.]([^.]+)[.].*\"))" }]
+    },
+
+    { "id": 300, "type": "row", "title": "Is work failing?", "collapsed": false, "gridPos": { "x": 0, "y": 23, "w": 24, "h": 1 }, "panels": [] },
+    {
+      "id": 301, "type": "stat", "title": "Dead-lettered (last 24h)",
+      "description": "Items that ran out of attempts. The reason is on the event (`max_attempts` from a scan, or the worker's text), not in the metric.",
+      "gridPos": { "x": 0, "y": 24, "w": 4, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]dead_lettered\"}[24h])) or vector(0)" }]
+    },
+    {
+      "id": 302, "type": "stat", "title": "Expired (last 24h)",
+      "gridPos": { "x": 4, "y": 24, "w": 4, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 1 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]expired\"}[24h])) or vector(0)" }]
+    },
+    {
+      "id": 303, "type": "stat", "title": "Retries scheduled (last 24h)",
+      "gridPos": { "x": 8, "y": 24, "w": 4, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "none", "graphMode": "none" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]retry_scheduled\"}[24h])) or vector(0)" }]
+    },
+    {
+      "id": 304, "type": "timeseries", "title": "Retries, releases and endings other than completed, by queue",
+      "gridPos": { "x": 12, "y": 24, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "custom": { "drawStyle": "bars", "fillOpacity": 70, "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "interval": "10m",
+      "targets": [{ "refId": "A", "legendFormat": "{{queue}} {{transition}}", "expr": "sum by (queue, transition) (label_replace(label_replace(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.](retry_scheduled|released|dead_lettered|expired|dismissed)\"}[$__interval]), \"queue\", \"$1\", \"event_type\", \"queue[.]([^.]+)[.].*\"), \"transition\", \"$1\", \"event_type\", \"queue[.][^.]+[.]item[.](.+)\")) > 0" }]
+    },
+
+    { "id": 400, "type": "row", "title": "Are workers fighting over items?", "collapsed": false, "gridPos": { "x": 0, "y": 31, "w": 24, "h": 1 }, "panels": [] },
+    {
+      "id": 401, "type": "stat", "title": "Claims lost to another worker (last 1h)",
+      "description": "Claim and lease-extension appends Core refused because the item moved on first. Two workers polling one queue lose some claims by design; a share near 100% is workers stampeding the same rows.",
+      "gridPos": { "x": 0, "y": 32, "w": 4, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 0, "noValue": "no claims", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.25 }, { "color": "red", "value": 0.75 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(increase(allsource_version_conflicts_total{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]claimed\"}[1h])) / (sum(increase(allsource_version_conflicts_total{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]claimed\"}[1h])) + sum(increase(allsource_events_ingested_by_type{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.]claimed\"}[1h])))" }]
+    },
+    {
+      "id": 402, "type": "stat", "title": "Settles refused: lease lost (last 1h)",
+      "description": "Complete, release, retry and dead-letter appends refused on expected_version: the worker's lease had moved on, so its result was not recorded and the item runs again.",
+      "gridPos": { "x": 4, "y": 32, "w": 4, "h": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 1 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(increase(allsource_version_conflicts_total{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.](completed|released|retry_scheduled|dead_lettered)\"}[1h])) or vector(0)" }]
+    },
+    {
+      "id": 403, "type": "timeseries", "title": "Refused queue appends per minute, by queue and transition",
+      "gridPos": { "x": 8, "y": 32, "w": 16, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "refId": "A", "legendFormat": "{{queue}} {{transition}}", "expr": "60 * sum by (queue, transition) (label_replace(label_replace(rate(allsource_version_conflicts_total{app=\"allsource-core\", event_type=~\"queue[.](${queue:regex})[.]item[.].+\"}[$__rate_interval]), \"queue\", \"$1\", \"event_type\", \"queue[.]([^.]+)[.].*\"), \"transition\", \"$1\", \"event_type\", \"queue[.][^.]+[.]item[.](.+)\"))" }]
+    },
+
+    { "id": 500, "type": "row", "title": "Are workers connected?", "collapsed": false, "gridPos": { "x": 0, "y": 39, "w": 24, "h": 1 }, "panels": [] },
+    {
+      "id": 501, "type": "stat", "title": "Workers waiting for work now",
+      "description": "Changes long-polls Core holds open on the queue views. One SDK client shares one long-poll per view across its work() loops, so this counts clients, not loops. Zero while items are open means no worker is listening.",
+      "gridPos": { "x": 0, "y": 40, "w": 4, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "noValue": "not measured" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "none", "graphMode": "area" },
+      "targets": [{ "refId": "A", "instant": true, "expr": "sum(allsource_view_changes_waiting{app=\"allsource-core\", view=~\"queue_(${queue:regex})\"})" }]
+    },
+    {
+      "id": 502, "type": "timeseries", "title": "Long-polls held, by queue",
+      "gridPos": { "x": 4, "y": 40, "w": 10, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "refId": "A", "legendFormat": "{{queue}}", "expr": "sum by (queue) (label_replace(allsource_view_changes_waiting{app=\"allsource-core\", view=~\"queue_(${queue:regex})\"}, \"queue\", \"$1\", \"view\", \"queue_(.+)\"))" }]
+    },
+    {
+      "id": 503, "type": "timeseries", "title": "Long-poll answers per minute, by queue and outcome",
+      "description": "changes: rows arrived. empty: the wait ran out with nothing new (normal for an idle queue). reset: the worker's cursor predates a view reset and it re-reads the queue.",
+      "gridPos": { "x": 14, "y": 40, "w": 10, "h": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "refId": "A", "legendFormat": "{{queue}} {{outcome}}", "expr": "60 * sum by (queue, outcome) (label_replace(rate(allsource_view_changes_total{app=\"allsource-core\", view=~\"queue_(${queue:regex})\"}[$__rate_interval]), \"queue\", \"$1\", \"view\", \"queue_(.+)\"))" }]
+    },
+
+    { "id": 600, "type": "row", "title": "Is Core answering the calls queues make?", "collapsed": false, "gridPos": { "x": 0, "y": 46, "w": 24, "h": 1 }, "panels": [] },
+    {
+      "id": 601, "type": "timeseries", "title": "Event appends answered, by status (all tenants)",
+      "description": "Queue writes share POST /api/v1/events with every other append, so this is not queue-only. 409 is a refused expected_version; 429 and 503 are Core refusing work.",
+      "gridPos": { "x": 0, "y": 47, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "refId": "A", "legendFormat": "{{status}}", "expr": "60 * sum by (status) (rate(allsource_http_requests_total{app=\"allsource-core\", method=\"POST\", endpoint=\"/api/v1/events\"}[$__rate_interval]))" }]
+    },
+    {
+      "id": 602, "type": "timeseries", "title": "View reads answered, by route and status (all views)",
+      "gridPos": { "x": 8, "y": 47, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 1 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "refId": "A", "legendFormat": "{{endpoint}} {{status}}", "expr": "60 * sum by (endpoint, status) (rate(allsource_http_requests_total{app=\"allsource-core\", method=\"GET\", endpoint=~\"/api/v1/views/[{]view[}](/entities|/changes)?\"}[$__rate_interval]))" }]
+    },
+    {
+      "id": 603, "type": "timeseries", "title": "Core restarts",
+      "description": "Counters restart at 0 and the open-items gauge refills from worker polls after each one.",
+      "gridPos": { "x": 16, "y": 47, "w": 8, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prometheus_on_fly" },
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "custom": { "drawStyle": "bars", "fillOpacity": 80 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "interval": "10m",
+      "targets": [{ "refId": "A", "legendFormat": "restart", "expr": "sum(resets(fly_instance_cpu{app=\"allsource-core\", mode=\"idle\", cpu_id=\"0\"}[$__interval])) > 0" }]
+    }
+  ]
+}
