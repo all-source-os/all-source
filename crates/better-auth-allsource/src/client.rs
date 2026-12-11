@@ -116,6 +116,27 @@ struct IngestEvent<'a> {
 #[derive(Debug, Deserialize)]
 struct QueryResponse {
     events: Vec<StoredEvent>,
+    #[serde(default)]
+    entity_version: Option<u64>,
+}
+
+/// One answer to an events query. `entity_version` is the entity's head
+/// version, which Core reports only for a read filtered by `entity_id`.
+#[derive(Debug, Clone)]
+pub(crate) struct Page {
+    pub events: Arc<Vec<StoredEvent>>,
+    pub entity_version: Option<u64>,
+}
+
+impl Page {
+    /// True when the page holds the entity's head event, so it resolves the
+    /// current state however many older events it left out.
+    fn holds_head(&self) -> bool {
+        let Some(head) = self.entity_version.and_then(|v| i64::try_from(v).ok()) else {
+            return false;
+        };
+        self.events.iter().any(|event| event.version == Some(head))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -272,12 +293,12 @@ impl AllsourceClient {
         &self,
         stream: &str,
         params: &[(&str, &str)],
-    ) -> Result<Result<Arc<Vec<StoredEvent>>, reqwest::Response>, AllsourceAuthError> {
+    ) -> Result<Result<Page, reqwest::Response>, AllsourceAuthError> {
         self.fail_fast()?;
         let key = serde_json::to_string(&(&self.tenant_id, params))?;
         let cached = self.reads().get(&key);
         if let Some(read) = cached.as_ref().filter(|read| read.fresh(self.read_ttl)) {
-            return Ok(Ok(read.events.clone()));
+            return Ok(Ok(read.page.clone()));
         }
         let mut request = self
             .http
@@ -298,9 +319,8 @@ impl AllsourceClient {
             &resp,
         );
         if let (reqwest::StatusCode::NOT_MODIFIED, Some(read)) = (resp.status(), &cached) {
-            self.reads()
-                .put(key, read.etag.clone(), read.events.clone());
-            return Ok(Ok(read.events.clone()));
+            self.reads().put(key, read.etag.clone(), read.page.clone());
+            return Ok(Ok(read.page.clone()));
         }
         if !resp.status().is_success() {
             return Ok(Err(resp));
@@ -310,23 +330,35 @@ impl AllsourceClient {
             .get(reqwest::header::ETAG)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let events = Arc::new(resp.json::<QueryResponse>().await?.events);
+        let body = resp.json::<QueryResponse>().await?;
+        let page = Page {
+            events: Arc::new(body.events),
+            entity_version: body.entity_version,
+        };
         if let Some(etag) = etag {
-            self.reads().put(key, etag, events.clone());
+            self.reads().put(key, etag, page.clone());
         }
-        Ok(Ok(events))
+        Ok(Ok(page))
     }
 
     /// [`Self::query_events`] with every non-2xx turned into an error.
+    async fn read_page(
+        &self,
+        stream: &str,
+        params: &[(&str, &str)],
+    ) -> Result<Page, AllsourceAuthError> {
+        match self.query_events(stream, params).await? {
+            Ok(page) => Ok(page),
+            Err(resp) => Err(self.error_from(resp).await),
+        }
+    }
+
     async fn read(
         &self,
         stream: &str,
         params: &[(&str, &str)],
     ) -> Result<Arc<Vec<StoredEvent>>, AllsourceAuthError> {
-        match self.query_events(stream, params).await? {
-            Ok(events) => Ok(events),
-            Err(resp) => Err(self.error_from(resp).await),
-        }
+        Ok(self.read_page(stream, params).await?.events)
     }
 
     fn fail_fast(&self) -> Result<(), AllsourceAuthError> {
@@ -522,11 +554,11 @@ impl AllsourceClient {
         entity_id: &str,
         window: usize,
     ) -> Result<Arc<Vec<StoredEvent>>, AllsourceAuthError> {
-        let mut events = self.entity_events(entity_id, window).await?;
-        if events.len() >= window {
-            events = self.entity_events(entity_id, ENTITY_HISTORY_LIMIT).await?;
+        let page = self.entity_page(entity_id, window).await?;
+        if page.events.len() < window || page.holds_head() {
+            return Ok(page.events);
         }
-        Ok(events)
+        self.entity_events(entity_id, ENTITY_HISTORY_LIMIT).await
     }
 
     /// The bounded session read; see [`SESSION_WINDOW`].
@@ -545,7 +577,11 @@ impl AllsourceClient {
         entity_id: &str,
         limit: usize,
     ) -> Result<Arc<Vec<StoredEvent>>, AllsourceAuthError> {
-        self.read(
+        Ok(self.entity_page(entity_id, limit).await?.events)
+    }
+
+    async fn entity_page(&self, entity_id: &str, limit: usize) -> Result<Page, AllsourceAuthError> {
+        self.read_page(
             entity_id,
             &[
                 ("entity_id", entity_id),
@@ -684,7 +720,7 @@ impl AllsourceClient {
             )
             .await?
         {
-            Ok(events) => events,
+            Ok(page) => page.events,
             Err(resp) if matches!(resp.status().as_u16(), 400 | 422) => {
                 return self
                     .find_by_field_scan(event_type_prefix, field, value)

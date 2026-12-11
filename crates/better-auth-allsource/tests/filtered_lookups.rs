@@ -559,7 +559,7 @@ async fn account_lookup_is_filtered_then_checks_current_state() {
     assert_eq!(reads.len(), 2, "{reads:?}");
     assert_eq!(
         query_param(&reads[0], "event_type_prefix").as_deref(),
-        Some("auth.account.")
+        Some("auth.account.created")
     );
     let filter: Value =
         serde_json::from_str(&query_param(&reads[0], "payload_filter").unwrap()).unwrap();
@@ -623,29 +623,116 @@ async fn a_deleted_account_is_hidden_and_its_tombstone_names_the_pair() {
             account(1, "t"),
         );
         if query_param(target, "entity_id").is_some() {
-            return ok(vec![created]);
+            return ok(vec![
+                event(
+                    2,
+                    "auth-account:a1",
+                    "auth.account.deleted",
+                    deleted.clone(),
+                ),
+                created,
+            ]);
         }
-        ok(vec![
-            event(
-                2,
-                "auth-account:a1",
-                "auth.account.deleted",
-                deleted.clone(),
-            ),
-            created,
-        ])
+        ok(vec![created])
     })
     .await;
-    let adapter = recorded.adapter();
-
-    assert!(adapter
+    assert!(recorded
+        .adapter()
         .get_account("google", "google-123")
         .await
         .unwrap()
         .is_none());
 
-    adapter.delete_account("a1").await.unwrap();
-    assert_eq!(recorded.writes()[0]["payload"], tombstone);
+    let live = serve_with(|_| {
+        ok(vec![event(
+            1,
+            "auth-account:a1",
+            "auth.account.created",
+            account(1, "t"),
+        )])
+    })
+    .await;
+    live.adapter().delete_account("a1").await.unwrap();
+    assert_eq!(live.writes()[0]["payload"], tombstone);
+}
+
+/// An account signed into 40 times: one `created` event, 39 `updated` events.
+fn signed_in_account(entity_version: Option<u64>, newest_first: bool) -> impl Fn(&str) -> String {
+    move |target| {
+        if query_param(target, "entity_id").is_none() {
+            return ok(vec![event(
+                1,
+                "auth-account:a1",
+                "auth.account.created",
+                account(1, "t1"),
+            )]);
+        }
+        let limit: usize = query_param(target, "limit").unwrap().parse().unwrap();
+        let mut history: Vec<Value> = (1..=40)
+            .map(|n| {
+                let kind = if n == 1 {
+                    "auth.account.created"
+                } else {
+                    "auth.account.updated"
+                };
+                event(n, "auth-account:a1", kind, account(n, &format!("t{n}")))
+            })
+            .collect();
+        if newest_first {
+            history.reverse();
+        }
+        history.truncate(limit);
+        let count = history.len();
+        let mut body = json!({"events": history, "count": count});
+        if let Some(head) = entity_version {
+            body["entity_version"] = json!(head);
+        }
+        http_response("200 OK", "", &body.to_string())
+    }
+}
+
+#[tokio::test]
+async fn an_account_signed_into_many_times_resolves_without_its_whole_history() {
+    let recorded = serve_with(signed_in_account(Some(40), true)).await;
+
+    let got = recorded
+        .adapter()
+        .get_account("google", "google-123")
+        .await
+        .unwrap()
+        .expect("account");
+    assert_eq!(got.access_token.as_deref(), Some("t40"));
+
+    let reads = recorded.reads();
+    assert_eq!(
+        reads.len(),
+        2,
+        "filtered creation read + one window: {reads:?}"
+    );
+    assert_eq!(query_param(&reads[1], "limit").as_deref(), Some("16"));
+}
+
+#[tokio::test]
+async fn a_full_window_without_the_head_version_falls_back_to_the_whole_history() {
+    for (entity_version, newest_first) in [(None, true), (Some(40), false)] {
+        let recorded = serve_with(signed_in_account(entity_version, newest_first)).await;
+
+        let got = recorded
+            .adapter()
+            .get_account("google", "google-123")
+            .await
+            .unwrap()
+            .expect("account");
+        assert_eq!(got.access_token.as_deref(), Some("t40"));
+
+        let reads = recorded.reads();
+        assert_eq!(
+            reads.len(),
+            3,
+            "{entity_version:?} {newest_first}: {reads:?}"
+        );
+        assert_eq!(query_param(&reads[2], "limit").as_deref(), Some("1000"));
+    }
 }
 
 #[tokio::test]

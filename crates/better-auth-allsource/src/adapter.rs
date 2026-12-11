@@ -682,46 +682,18 @@ impl AccountOps for AllsourceAuthAdapter {
         provider: &str,
         provider_account_id: &str,
     ) -> AuthResult<Option<Account>> {
-        let events = self
-            .client
-            .find_recent_matching(
-                "auth.account.",
-                &[("providerId", provider), ("accountId", provider_account_id)],
-                MATCH_CANDIDATES,
-            )
-            .await
-            .map_err(AuthError::from)?;
-        let mut seen = std::collections::HashSet::new();
-        for event in events {
-            let id = event
-                .payload
-                .get("id")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            if event.payload.get("_deleted").and_then(|v| v.as_bool()) == Some(true) {
-                seen.extend(id);
-                continue;
-            }
-            let Ok(account) = serde_json::from_value::<Account>(event.payload) else {
-                continue;
-            };
-            if seen.insert(account.id.clone()) {
-                // A legacy tombstone may not carry this query's lookup fields.
-                let current: Option<Account> = self
-                    .client
-                    .get_latest_windowed(&account_entity(&account.id), ENTITY_WINDOW)
-                    .await
-                    .map_err(AuthError::from)?;
-                if let Some(current) = current.filter(|current| {
-                    current.id == account.id
-                        && current.provider_id == provider
-                        && current.account_id == provider_account_id
-                }) {
-                    return Ok(Some(current));
-                }
-            }
-        }
-        Ok(None)
+        // Filter on creations only: every sign-in appends an `updated` event
+        // carrying the same lookup fields, so a match on any account event
+        // fills the window with copies of one account.
+        self.find_live_created(
+            "auth.account.created",
+            &[("providerId", provider), ("accountId", provider_account_id)],
+            account_entity,
+            |current: &Account| {
+                current.provider_id == provider && current.account_id == provider_account_id
+            },
+        )
+        .await
     }
 
     async fn get_user_accounts(&self, user_id: &str) -> AuthResult<Vec<Account>> {

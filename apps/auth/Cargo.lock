@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "better-auth-allsource"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "async-trait",
  "better-auth-core",
