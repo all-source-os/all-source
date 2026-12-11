@@ -71,7 +71,7 @@ Grade: A-
 
 + Clean Architecture layering (domain, application, infrastructure)
 + Cloud-native design (K8s, Helm, Cloud Run ready)
-+ Modern tech stack (Rust 1.92, Go 1.26.11, Elixir 1.17)
++ Modern tech stack (Rust 1.92, Go 1.26.12, Elixir 1.17)
 + Security-first (RBAC, JWT, audit logging, multi-tenancy)
 
 - Horizontal scaling needs validation at >1M events/sec

@@ -55,7 +55,7 @@ C4Container
 
     System_Boundary(allsource, "AllSource Platform") {
         Container(web, "Web Dashboard", "Next.js 16, React 19", "Real-time event visualization, management UI, OAuth login, billing UI")
-        Container(controlPlane, "Control Plane", "Go 1.26.11, Gin v1.12.0", "Authentication, RBAC, audit logging, billing webhooks")
+        Container(controlPlane, "Control Plane", "Go 1.26.12, Gin v1.12.0", "Authentication, RBAC, audit logging, billing webhooks")
         Container(authService, "Auth Service", "Rust, better-auth", "OAuth, sessions, user management (event-sourced)")
         Container(core, "Event Store Core", "Rust 1.92, Axum", "High-performance event storage, indexing, schemas, projections")
         Container(queryService, "Query Service", "Elixir 1.17, Phoenix", "Advanced queries, real-time subscriptions, billing state")

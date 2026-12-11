@@ -31,7 +31,7 @@ workspace "AllSource" "AI-native event sourcing platform for temporal data intel
             webDashboard = container "Web Dashboard" "Real-time event visualization, management UI, OAuth login" "Next.js 16, React 19, Tailwind CSS" "Web Browser"
 
             # --- Control Plane ---
-            controlPlane = container "Control Plane" "Authentication, authorization, audit logging, request routing" "Go 1.26.11, Gin v1.12.0" "Service" {
+            controlPlane = container "Control Plane" "Authentication, authorization, audit logging, request routing" "Go 1.26.12, Gin v1.12.0" "Service" {
                 ginRouter = component "Gin Router" "HTTP request routing and middleware chain" "Gin"
                 authHandler = component "Auth Handler" "Login, register, token refresh, user management" "Handler"
                 clusterHandler = component "Cluster Handler" "Health checks, cluster status, metrics export" "Handler"

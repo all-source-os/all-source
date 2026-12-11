@@ -248,7 +248,7 @@ Light:      #f8fafc (Off-white - text on dark)
   <text x="275" y="160" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="10">Fast compilation</text>
   <text x="275" y="180" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="10">Built-in concurrency</text>
   <text x="275" y="200" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="10">Ops-friendly</text>
-  <text x="275" y="230" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="12" font-weight="bold">Go 1.26.11</text>
+  <text x="275" y="230" text-anchor="middle" fill="#fff" font-family="system-ui" font-size="12" font-weight="bold">Go 1.26.12</text>
 
   <!-- Elixir -->
   <rect x="370" y="70" width="150" height="180" fill="#4E2A8E" rx="8"/>
@@ -272,7 +272,7 @@ Light:      #f8fafc (Off-white - text on dark)
 
   <!-- Total -->
   <text x="350" y="280" text-anchor="middle" fill="#4ecdc4" font-family="system-ui" font-size="16" font-weight="bold">
-    Runtimes: Rust 1.92, Go 1.26.11, Elixir 1.17, Next.js 16
+    Runtimes: Rust 1.92, Go 1.26.12, Elixir 1.17, Next.js 16
   </text>
 </svg>
 ```

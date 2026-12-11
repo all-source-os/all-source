@@ -381,7 +381,7 @@ The hosted deployment runs these Fly apps. The `fly.toml` in each directory is t
 
 ### Prerequisites
 
-- **Rust** nightly-2026-07-16 (pinned in `rust-toolchain.toml`) · **Go** 1.26.11 (control plane) · **Elixir** 1.17+ (OTP 27+) · **Bun** 1.3+
+- **Rust** nightly-2026-07-16 (pinned in `rust-toolchain.toml`) · **Go** 1.26.12 (control plane) · **Elixir** 1.17+ (OTP 27+) · **Bun** 1.3+
 
 ### Quick Start
 

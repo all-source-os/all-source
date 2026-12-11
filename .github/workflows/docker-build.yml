@@ -457,7 +457,7 @@ jobs:
       - uses: actions/setup-go@v7
         timeout-minutes: 5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache-dependency-path: apps/control-plane/go.sum
 
       - uses: docker/login-action@v4

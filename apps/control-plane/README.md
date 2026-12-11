@@ -11,7 +11,7 @@ technology: Go
 
 > Auth, RBAC, policy, billing and operations service in front of the AllSource Core event store.
 
-[![Go](https://img.shields.io/badge/go-1.26.11-blue.svg)](https://golang.org/)
+[![Go](https://img.shields.io/badge/go-1.26.12-blue.svg)](https://golang.org/)
 [![Status](https://img.shields.io/badge/status-v0.31.0-green.svg)]()
 [![Framework](https://img.shields.io/badge/framework-gin-orange.svg)](https://gin-gonic.com/)
 [![Auth](https://img.shields.io/badge/auth-JWT-red.svg)]()
@@ -297,7 +297,7 @@ These routes sit behind the admin middleware, which refuses every API credential
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Go 1.26.11 (matches `apps/control-plane/Dockerfile`)
+- Go 1.26.12 (matches `apps/control-plane/Dockerfile`)
 - Core reachable at `CORE_SERVICE_URL` (default `http://localhost:3900`)
 - (Optional) OTLP HTTP endpoint such as Jaeger or Tempo, set with `OTEL_ENDPOINT`
 

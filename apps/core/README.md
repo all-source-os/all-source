@@ -172,7 +172,7 @@ See [Docker Guide](../../docs/deployment/DOCKER.md) · [Release Guide](../../doc
 
 ### Prerequisites
 
-- **Rust** nightly-2026-07-16 (pinned in `rust-toolchain.toml`) · **Go** 1.26.11 (control plane) · **Elixir** 1.17+ (query service) · **Bun** (web)
+- **Rust** nightly-2026-07-16 (pinned in `rust-toolchain.toml`) · **Go** 1.26.12 (control plane) · **Elixir** 1.17+ (query service) · **Bun** (web)
 
 ### Quick Start
 
