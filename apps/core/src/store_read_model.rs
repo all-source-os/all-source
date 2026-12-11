@@ -717,7 +717,9 @@ impl EventStore {
 
     /// Workers poll their view, so after a restart a live queue's backlog
     /// reappears within one poll, not only on its next commit.
+    #[cfg_attr(not(feature = "server"), allow(unused_variables))]
     fn record_view_rows(&self, tenant: &str, name: &str, rows: usize) {
+        #[cfg(feature = "server")]
         if let Some(view) = name.strip_prefix(super::view::VIEW_MODEL_PREFIX) {
             self.metrics.views().record_rows(tenant, view, rows);
         }

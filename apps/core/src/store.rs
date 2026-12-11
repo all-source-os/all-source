@@ -884,6 +884,7 @@ impl EventStore {
             if let Some(expected) = expected_version
                 && current != expected
             {
+                #[cfg(feature = "server")]
                 self.metrics
                     .version_conflicts_total
                     .with_label_values(&[event.event_type_str()])
