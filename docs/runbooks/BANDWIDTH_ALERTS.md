@@ -90,6 +90,18 @@ transport. Alerts do not enforce a transfer cap.
 
 ### Verified deployment
 
+2026-12-11, from main `c2cf56ec`: image
+`registry.fly.io/allsource-bandwidth-alerts@sha256:1f995de78a0bc162830b1dfe5ca95eb86c8532e68525455a3e84bb0190f636ed`
+on machine `1850225cd62968`. `/api/v1/rules` listed all 18 rules in six groups
+(availability, allsource-bandwidth, memory, monitor-health, refusals,
+scrape-health), each `health=ok`, none firing; the `fly-edge` target was `up`.
+Rule file SHA-256: `refusals.yml` `4bc66960d2a397bc93bdc29ce4878d360b867e4e2911afe7bce902dea0ac4b80`,
+`bandwidth.rules.yml` `f5973cf36aa355a6fcda3d93f41dcdbca005af1c3941913806eb9043985af9d5`.
+Email delivery was not re-probed; the last delivery check is the 2026-10-21 one
+below.
+
+The 2026-10-21 deployment:
+
 - Machine: `1850225cd62968`, IAD, restart policy `always`, no public IPs or services.
 - Image: `registry.fly.io/allsource-bandwidth-alerts@sha256:98bc9139c32c1f9075f6099d013044ff2dbbc93495cff1e0fdd74dffac2fcea0`.
 - Canonical and installed bandwidth rule SHA-256:
