@@ -607,9 +607,20 @@ impl EventStore {
         }
     }
 
+    /// Only reads of a defined view record its rows: the Query Service also
+    /// commits a generation marker model under the same prefix
+    /// (`view_folder.ex`), which is not a view. Workers poll their view, so a
+    /// live queue's backlog reappears within one poll after a restart.
+    #[cfg_attr(not(feature = "server"), allow(unused_variables))]
+    fn record_view_rows(&self, tenant: &str, view: &str, rows: usize) {
+        #[cfg(feature = "server")]
+        self.metrics.views().record_rows(tenant, view, rows);
+    }
+
     pub fn view_info(&self, tenant: &str, view: &str) -> ViewResult<ViewInfo> {
         let (generation, definition) = self.live_view(tenant, view)?;
         let meta = self.read_model_meta(tenant, &view_model_name(view))?;
+        self.record_view_rows(tenant, view, meta.rows);
         Ok(ViewInfo {
             view: view.to_owned(),
             definition,
@@ -637,6 +648,7 @@ impl EventStore {
     pub fn view_row(&self, tenant: &str, view: &str, key: &str) -> ViewResult<ViewRowRead> {
         let (generation, _) = self.live_view(tenant, view)?;
         let (meta, row) = self.read_model_row(tenant, &view_model_name(view), key)?;
+        self.record_view_rows(tenant, view, meta.rows);
         Ok(ViewRowRead {
             generation,
             meta,
@@ -654,6 +666,7 @@ impl EventStore {
     ) -> ViewResult<(u64, RowsPage)> {
         let (generation, _) = self.live_view(tenant, view)?;
         let page = self.read_model_rows(tenant, &view_model_name(view), prefix, after, limit)?;
+        self.record_view_rows(tenant, view, page.meta.rows);
         Ok((generation, page))
     }
 
@@ -667,7 +680,10 @@ impl EventStore {
         let (generation, _) = self.live_view(tenant, view)?;
         match self.read_model_changes(tenant, &view_model_name(view), after, limit)? {
             ModelChanges::Reset { .. } => Err(ViewError::Reset { generation }),
-            ModelChanges::Page(page) => Ok((generation, page)),
+            ModelChanges::Page(page) => {
+                self.record_view_rows(tenant, view, page.meta.rows);
+                Ok((generation, page))
+            }
         }
     }
 

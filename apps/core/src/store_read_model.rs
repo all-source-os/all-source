@@ -663,7 +663,6 @@ impl EventStore {
             }
         };
         let meta = next.meta();
-        self.record_view_rows(tenant, name, meta.rows);
         // `VERIFY(commit_cached)`: the commit is durable either way, but a
         // fold that disagrees with the entity version is not cached.
         if next.revision == version {
@@ -711,18 +710,7 @@ impl EventStore {
         self.load_model(&mut models, tenant, &entity, &key, resolved)?;
         let model = models.get_mut(&key).expect("inserted read model");
         model.accessed = Some(std::time::Instant::now());
-        self.record_view_rows(tenant, name, model.rows.len());
         read(model)
-    }
-
-    /// Workers poll their view, so after a restart a live queue's backlog
-    /// reappears within one poll, not only on its next commit.
-    #[cfg_attr(not(feature = "server"), allow(unused_variables))]
-    fn record_view_rows(&self, tenant: &str, name: &str, rows: usize) {
-        #[cfg(feature = "server")]
-        if let Some(view) = name.strip_prefix(super::view::VIEW_MODEL_PREFIX) {
-            self.metrics.views().record_rows(tenant, view, rows);
-        }
     }
 
     pub fn read_model_meta(&self, tenant: &str, name: &str) -> Result<ModelMeta> {

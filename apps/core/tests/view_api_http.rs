@@ -739,7 +739,28 @@ async fn view_rows_changes_outcomes_waiters_and_conflicts_are_metered() {
             json!({"c": {"ok": 1}}),
         )
         .await;
+        admin_commit(
+            &http,
+            &admin,
+            "alice",
+            "view_Gops_status",
+            0,
+            false,
+            json!({"marker": {"generation": 1}}),
+        )
+        .await;
+        assert_eq!(rows(), 0, "commits alone record nothing; reads do");
+        for tenant in [&alice, &bob] {
+            let (status, body) =
+                send(http.get(format!("{tenant}/api/v1/views/ops_status/entities"))).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
         assert_eq!(rows(), 3, "rows sum across tenants");
+        assert_eq!(
+            views.rows.with_label_values(&["Gops_status"]).get(),
+            0,
+            "the Query Service's generation marker is not a view"
+        );
         admin_commit(
             &http,
             &admin,
@@ -750,6 +771,7 @@ async fn view_rows_changes_outcomes_waiters_and_conflicts_are_metered() {
             json!({"a": null}),
         )
         .await;
+        send(http.get(format!("{alice}/api/v1/views/ops_status/entities"))).await;
         assert_eq!(rows(), 2, "a deleted row leaves the gauge");
 
         let (status, _) = send(http.get(format!(
@@ -803,6 +825,7 @@ async fn view_rows_changes_outcomes_waiters_and_conflicts_are_metered() {
             send(http.get(format!("{alice}/api/v1/views/ops_status/changes?after=1"))).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(outcome("reset"), 1);
+        send(http.get(format!("{alice}/api/v1/views/ops_status/entities"))).await;
         assert_eq!(
             rows(),
             2,
