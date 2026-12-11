@@ -42,7 +42,7 @@ Checkout through the API needs an `Idempotency-Key` header of 16 to 128 characte
 | USD Indie monthly with `BUILDPUBLIC50` | Hosted page $12.49 per month "until coupon expires", 50% off for 6 months. First invoice paid: subtotal $24.99, discount $12.50, total $12.49. |
 | EUR Indie monthly checkout | Hosted page €22.99, VAT 20% inclusive €3.83. Paid; tenant subscription `indie`, `active`, provider `stripe`, currency EUR. |
 | Plan change Indie → Studio monthly (`/api/v1/billing/change-plan`) | Stripe item and tenant tier switch to Studio at once, and the prorated difference is invoiced and charged immediately (EUR: −€22.99, +€94.99, invoice €72.00 paid, no pending items), matching the Billing Portal. |
-| Cancellation (subscription deleted in Stripe) | Webhook answered 200; tenant subscription became tier `free`, status `canceled`; `subscription-currency` reports no subscription. The stored `payment_provider` reads `lemonsqueezy` after cancellation. |
+| Cancellation (subscription deleted in Stripe) | Webhook answered 200; tenant subscription became tier `free`, status `canceled`; `subscription-currency` reports no subscription. The canceled primary keeps `payment_provider` `stripe` (replayed `customer.subscription.deleted` against `79793e5a`), so prepaid egress checkout still routes to Stripe. |
 
 The sandbox control plane has no `AUTH_SERVICE_URL`, so password login takes the legacy Core path and signs a token for the email-derived tenant (`tenant-<email>`) rather than the `ws-` workspace created at registration. Use the token returned by registration for sandbox API tests.
 
