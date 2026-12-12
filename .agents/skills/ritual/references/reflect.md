@@ -23,6 +23,11 @@ Which gates caught what. A gate that never failed on this flow is worth a look: 
 ## Drift
 Where the code departs from the design, and which one was updated.
 
+## Feedback
+`ritual-feedback list --epic <id>`: the events by kind. Every correction, rework or friction
+that points at this skill's text carries a `--reference` and a check; record one now where it
+is missing.
+
 ## Next
 Follow-up work as new epics or beads, never as notes.
 ```
@@ -32,12 +37,15 @@ estimates.
 
 ## Drift check
 
-Ask the user to run `/egm:egm-drift-report` against the design, or compare the design's
-interfaces with the code by hand. Fix the design in the same change.
+Compare the design's interfaces with the code by hand; EGM's `/egm:egm-drift-report` does it only
+when the user asks for EGM ([Opt-in: EGM](../SKILL.md#opt-in-egm)). Fix the design in the same
+change. Optionally bind the report into recall:
+`allstack remember --kind decision --source <report> --summary "<what shipped>"`.
 
 ## Close
 
 ```bash
 cn task edit <epic> --append-description "ritual-report: docs/reports/YYYY-MM-DD-<slug>.md" --toon
+ritual-feedback record --agent codex --epic <epic> --step reflect --kind step_done --note "Report at <path>"
 cn done <epic> --toon --reason "Shipped in <PR>; report at <path>"
 ```

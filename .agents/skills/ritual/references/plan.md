@@ -10,12 +10,14 @@ bytes reads as `changed since approval` and sends the flow back to Spec.
 ## Gate first
 
 ```bash
-cos ritual check <epic>
+ritual-check check <epic>
 ```
 
 Exit 0 means approved and unchanged. `unapproved`, `changed since approval` or `missing design`
-means go back to Spec. Without `cos`, compare `git show <branch>:<design> | shasum -a 256` with the
-epic's newest `ritual-approved:` digest and confirm `cn show <epic>` reports it approved.
+means go back to Spec. `diverged` means the local branch and `origin/<branch>` each have
+commits the other lacks: reconcile the branch, then check again. `ritual-check` is this skill's Rust
+binary ([spec.md](spec.md#approve) says how to run it); `cos ritual check <epic>` is an optional
+equivalent.
 
 ## Questions
 

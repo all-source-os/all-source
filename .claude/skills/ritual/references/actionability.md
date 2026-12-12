@@ -99,7 +99,6 @@ After migration:
 3. Search titles, descriptions, and unchecked criteria for non-bead state above.
 4. Confirm every ready bead has an immediate first action and finish condition.
 5. Confirm docs records cover every migrated manual/external action.
-6. Re-run audit after new beads are created.
 
 False positives require judgment. Text that says a feature must *model* human
 approval is executable; a criterion requiring an actual human approval is not.

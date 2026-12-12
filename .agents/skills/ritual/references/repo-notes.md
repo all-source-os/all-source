@@ -2,7 +2,7 @@
 
 What Build and Ship must respect in a particular repository or organisation. The flow is the
 same everywhere; these facts are not. Keep them in one file per organisation,
-`references/<org>.md`, and read the repo's own `CLAUDE.md` first: its rules win.
+`references/<org>.md`, and read the repo's own `AGENTS.md` first: its rules win.
 
 ## What a notes file records
 
