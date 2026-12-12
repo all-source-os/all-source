@@ -89,7 +89,7 @@ func (l *clientKeyLedger) descendants(kid string) []string {
 }
 
 func (l *clientKeyLedger) activeDescendants(kid string) []string {
-	var out []string
+	out := []string{}
 	for _, child := range l.descendants(kid) {
 		if state := l.states[child]; state != nil && state.usable() {
 			out = append(out, child)
