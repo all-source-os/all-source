@@ -583,6 +583,184 @@ paths:
               schema:
                 $ref: "#/components/schemas/TenantStats"
 
+  # --- Client keys (ADR-022) ---
+
+  /api/v1/tenants/{id}/client-keys:
+    post:
+      tags: [Client Keys]
+      summary: Register a client key (owner session) or rotate to a successor (client assertion with proofs)
+      description: >-
+        With the tenant owner's dashboard session the body is {client_id, jwk, scopes}.
+        With an ES256 client assertion the body is {jwk, parent_proof, successor_proof};
+        the successor inherits the parent's client_id. The kid is the RFC 7638 thumbprint.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [jwk]
+              properties:
+                client_id:
+                  type: string
+                jwk:
+                  type: object
+                  required: [kty, crv, x, y]
+                  properties:
+                    kty: {type: string, enum: [EC]}
+                    crv: {type: string, enum: [P-256]}
+                    x: {type: string}
+                    y: {type: string}
+                scopes:
+                  type: array
+                  items: {type: string}
+                parent_proof: {type: string}
+                successor_proof: {type: string}
+      responses:
+        "200":
+          description: Already registered with the same client and scopes
+        "201":
+          description: Registered; returns kid, client_id, scopes, source
+        "400":
+          description: invalid_request, invalid_jwk, private_key_refused, invalid_scopes or invalid_proof
+        "403":
+          description: owner_required, own_key_only or scope_escalation
+        "409":
+          description: kid_revoked, kid_conflict, successor_exists, lineage_active, parent_is_jwks, proof_replayed, key_history_full or authority_conflict
+        "429":
+          description: rotation_too_soon or key_write_rate
+    get:
+      tags: [Client Keys]
+      summary: List the tenant's client keys (owner session)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "{tenant_id, event_count, client_keys: [...]} with public JWKs, source, registered_by_kid and active descendants"
+        "403":
+          description: owner_required
+
+  /api/v1/tenants/{id}/client-keys/{kid}:
+    delete:
+      tags: [Client Keys]
+      summary: Revoke a client key (owner session) or revoke the calling key itself (assertion plus AllSource-Key-Proof)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: kid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: cascade
+          in: query
+          required: false
+          description: Also revoke the key's successors, through revoked keys. Defaults to true for an active key, false for a revoked one. Owner and operator only.
+          schema:
+            type: boolean
+        - name: AllSource-Key-Proof
+          in: header
+          required: false
+          description: Required for self-revocation; a proof signed by the key being revoked.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "{kid, revoked_at, cascaded: [...], already_revoked?}"
+        "403":
+          description: owner_required or own_key_only
+        "404":
+          description: No such kid on this tenant
+
+  /api/v1/tenants/{id}/client-key-source:
+    put:
+      tags: [Client Keys]
+      summary: Set the tenant's JWKS source (owner session)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [jwks_uri, client_id, scopes, revoke_missing]
+              properties:
+                jwks_uri: {type: string, format: uri}
+                client_id: {type: string}
+                scopes:
+                  type: array
+                  items: {type: string}
+                revoke_missing: {type: boolean}
+      responses:
+        "200":
+          description: The stored source
+        "400":
+          description: invalid_source, invalid_client_id or invalid_scopes
+        "409":
+          description: source_limit
+    get:
+      tags: [Client Keys]
+      summary: The tenant's JWKS source and its last sync (owner session)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "{tenant_id, source, status}"
+    delete:
+      tags: [Client Keys]
+      summary: Stop the tenant's JWKS source; registered keys stay (owner session)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+
+  /api/v1/tenants/{id}/client-key-source/sync:
+    post:
+      tags: [Client Keys]
+      summary: Sync the tenant's JWKS source now (owner session, once a minute)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "{tenant_id, result} with outcome, registered, revoked, deferred and skipped kids"
+        "409":
+          description: sync_in_progress
+        "429":
+          description: sync_too_soon
+
   # --- Billing ---
 
   /api/v1/billing/checkout:
