@@ -47,10 +47,11 @@ The tenant is taken from the key — there is no separate tenant argument.
 Registering a key, computing its kid and rotating it: [the registered client keys guide](https://github.com/all-source-os/all-source/blob/main/docs/guides/REGISTERED_CLIENT_KEYS.md).
 
 A service that talks to the hosted gateway can authenticate with a P-256
-keypair instead of a long-lived API key. An operator registers the public key
-on your tenant; the SDK then signs a 60-second ES256 assertion for each
-request. Background:
-[the decision record](../../docs/decisions/2026-11-07-tenant-clients-registered-es256-keys.md).
+keypair instead of a long-lived API key. The tenant's owner registers the
+public key on the tenant; the SDK then signs a 60-second ES256 assertion for
+each request, and the key can rotate and revoke itself (below). Background:
+[the decision record](../../docs/decisions/2026-11-07-tenant-clients-registered-es256-keys.md)
+and [ADR-022](../../docs/adr/022-tenant-self-serve-client-keys.md).
 
 1. Generate a PKCS#8 P-256 private key on the client's machine and keep it in
    your secret store:
@@ -59,10 +60,12 @@ request. Background:
    openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out client-key.pem
    ```
 
-2. Ask an AllSource operator to register the public JWK (`kty`, `crv`, `x`,
-   `y`) for your tenant and client id. Registration is operator-only
-   (`POST /api/v1/admin/tenants/:id/client-keys`); the answer carries the
-   `kid`, the key's RFC 7638 thumbprint. Procedure and rotation:
+2. As the tenant's owner, register the public JWK (`kty`, `crv`, `x`, `y`)
+   for your client id on the dashboard's Client Keys page, or with
+   `POST /api/v1/tenants/:id/client-keys` under your dashboard session. The
+   answer carries the `kid`, the key's RFC 7638 thumbprint. An operator can
+   still register through `POST /api/v1/admin/tenants/:id/client-keys` as the
+   override. Procedure and rotation:
    [CLIENT_KEY_ROTATION.md](../../docs/runbooks/CLIENT_KEY_ROTATION.md).
 
 3. Pass an `Es256AssertionProvider` as `credentials`:

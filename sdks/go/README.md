@@ -23,8 +23,10 @@ client := allsource.New(os.Getenv("ALLSOURCE_API_KEY"), "https://api.all-source.
 Registering a key, computing its kid and rotating it: [the registered client keys guide](https://github.com/all-source-os/all-source/blob/main/docs/guides/REGISTERED_CLIENT_KEYS.md).
 
 A service can instead sign a short-lived ES256 assertion with a P-256 private
-key whose public half is registered on the tenant. Registration is done by an
-AllSource operator, not by the tenant: see
+key whose public half is registered on the tenant. The tenant's owner registers
+it from the dashboard's Client Keys page or `POST /api/v1/tenants/:id/client-keys`;
+the key then rotates and revokes itself (below), and the operator routes stay as
+the override ([ADR-022](../../docs/adr/022-tenant-self-serve-client-keys.md)). See
 [`docs/runbooks/CLIENT_KEY_ROTATION.md`](../../docs/runbooks/CLIENT_KEY_ROTATION.md)
 and the design in
 [`docs/decisions/2026-11-07-tenant-clients-registered-es256-keys.md`](../../docs/decisions/2026-11-07-tenant-clients-registered-es256-keys.md).

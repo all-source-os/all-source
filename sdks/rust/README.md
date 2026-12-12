@@ -168,9 +168,13 @@ The SDK defaults are tuned for typical use. A few things worth knowing:
 Registering a key, computing its kid and rotating it: [the registered client keys guide](https://github.com/all-source-os/all-source/blob/main/docs/guides/REGISTERED_CLIENT_KEYS.md).
 
 A service that talks to the hosted gateway can authenticate without a long-lived
-bearer. It holds a P-256 private key; an AllSource operator registers the public
-half on the tenant and returns its `kid` (the RFC 7638 thumbprint). Registration
-is operator-only; the procedure is in
+bearer. It holds a P-256 private key; the tenant's owner registers the public
+half on the tenant, from the dashboard's Client Keys page or
+`POST /api/v1/tenants/:id/client-keys`, and gets back its `kid` (the RFC 7638
+thumbprint). The key then rotates and revokes itself (below); the operator
+routes stay as the override
+([ADR-022](../../docs/adr/022-tenant-self-serve-client-keys.md)). The procedure
+is in
 [`docs/runbooks/CLIENT_KEY_ROTATION.md`](../../docs/runbooks/CLIENT_KEY_ROTATION.md),
 and the design in
 [`docs/decisions/2026-11-07-tenant-clients-registered-es256-keys.md`](../../docs/decisions/2026-11-07-tenant-clients-registered-es256-keys.md).
@@ -197,8 +201,7 @@ client asks it for a bearer on every request attempt, retries included, and on
 every WebSocket connect. `api_key` may then be empty.
 
 With the `es256-assertion` feature, `Es256AssertionProvider` signs a 60-second
-ES256 assertion with a P-256 key whose public half an operator registered on the
-tenant, and reuses it until 15 seconds before it expires:
+ES256 assertion with a P-256 key whose public half is registered on the tenant, and reuses it until 15 seconds before it expires:
 
 A runnable version is in [`examples/asserted_client.rs`](examples/asserted_client.rs)
 (`cargo run --example asserted_client --features es256-assertion`).

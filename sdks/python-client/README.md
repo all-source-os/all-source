@@ -27,9 +27,13 @@ client = AllSourceClient(
 Registering a key, computing its kid and rotating it: [the registered client keys guide](https://github.com/all-source-os/all-source/blob/main/docs/guides/REGISTERED_CLIENT_KEYS.md).
 
 A service that talks to the hosted gateway can authenticate with a P-256
-keypair instead of a long-lived API key. An operator registers the public key
-on your tenant and gives you its `kid`; the client sends a 60-second ES256
-assertion signed with the private key. Registration is operator-only: see
+keypair instead of a long-lived API key. The tenant's owner registers the
+public key on the tenant, from the dashboard's Client Keys page or
+`POST /api/v1/tenants/:id/client-keys`, and gets back its `kid`; the client
+sends a 60-second ES256 assertion signed with the private key. After that the
+key rotates and revokes itself (below). The operator routes stay as the
+override: see
+[ADR-022](https://github.com/all-source-os/all-source/blob/main/docs/adr/022-tenant-self-serve-client-keys.md),
 [the client key runbook](https://github.com/all-source-os/all-source/blob/main/docs/runbooks/CLIENT_KEY_ROTATION.md) and
 [the decision record](https://github.com/all-source-os/all-source/blob/main/docs/decisions/2026-11-07-tenant-clients-registered-es256-keys.md).
 
