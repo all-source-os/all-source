@@ -333,6 +333,7 @@ These routes answer `{"error", "message"}`.
 | `invalid_jwk`, `private_key_refused`, `invalid_client_id`, `invalid_scopes`, `invalid_proof`, `invalid_source`, `invalid_request` | 400 | the body or a proof failed its checks |
 | `kid_revoked`, `kid_conflict` | 409 | the key was revoked, or is registered with another client or scopes |
 | `successor_exists`, `lineage_active`, `parent_is_jwks`, `proof_replayed` | 409 | a rotation rule (section 5) |
+| `sync_in_progress` | 409 | a JWKS sync of this source is already running on another machine |
 | `key_history_full` | 409 | the tenant's key history is full; ask an operator |
 | `authority_conflict` | 409 | concurrent writes; retry |
 | `source_limit` | 409 | the platform's JWKS source limit is reached |

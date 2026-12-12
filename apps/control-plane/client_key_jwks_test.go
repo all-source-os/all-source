@@ -120,8 +120,10 @@ type jwksServer struct {
 	mu     sync.Mutex
 	body   []byte
 	status int
-	hits   atomic.Int64
-	server *httptest.Server
+	// onFetch runs on each request, before the answer.
+	onFetch func()
+	hits    atomic.Int64
+	server  *httptest.Server
 }
 
 func newJWKSServer(t *testing.T) *jwksServer {
@@ -131,6 +133,9 @@ func newJWKSServer(t *testing.T) *jwksServer {
 		s.hits.Add(1)
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.onFetch != nil {
+			s.onFetch()
+		}
 		w.WriteHeader(s.status)
 		if s.status == http.StatusOK {
 			_, _ = w.Write(s.body)
@@ -293,10 +298,51 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 		t.Fatalf("a host resolving to loopback: %+v", result)
 	}
 
+	// Another machine takes the claim while this one fetches: this sync
+	// writes no event and leaves the other machine's claim alone.
+	s.cp.jwks = server.fetcher(func(netip.Addr) bool { return true })
+	stolen := time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
+	server.mu.Lock()
+	server.onFetch = func() {
+		if err := editConfig(context.Background(), s.cp, clientKeyStatusConfigKey(selfServeTenant), "machine-b", func(status *jwksSyncStatus, _ bool) (bool, error) {
+			status.RunningUntil = stolen
+			return true, nil
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	server.mu.Unlock()
+	server.body, server.status = jwksDocument(t, jwksKey(newClientKeyFixture(t), nil)), http.StatusOK
+	before := len(s.cp.authClient.mustLedger(t, selfServeTenant).states)
+	s.cp.jwksManual = manualSyncLimiter{}
+	if recorder := s.do(t, owner, http.MethodPost, sourcePath+"/sync", "", nil); recorder.Code != http.StatusConflict || errorCode(t, recorder) != "sync_in_progress" {
+		t.Fatalf("a sync that lost its claim: %d %s", recorder.Code, recorder.Body)
+	}
+	raw, _, _, err := s.cp.configRead(t.Context(), clientKeyStatusConfigKey(selfServeTenant))
+	var status jwksSyncStatus
+	if err != nil || json.Unmarshal(raw, &status) != nil || status.RunningUntil != stolen {
+		t.Fatalf("the other machine's claim was overwritten: %v %+v", err, status)
+	}
+	if after := len(s.cp.authClient.mustLedger(t, selfServeTenant).states); after != before {
+		t.Fatalf("a sync that lost its claim wrote %d keys", after-before)
+	}
+	server.mu.Lock()
+	server.onFetch = nil
+	server.mu.Unlock()
+
 	if recorder := s.do(t, owner, http.MethodDelete, sourcePath, "", nil); recorder.Code != http.StatusOK {
 		t.Fatalf("delete source: %d %s", recorder.Code, recorder.Body)
 	}
 	if recorder := s.do(t, tenantAssertion(t, b), http.MethodGet, queryEventsPath, "", nil); recorder.Code != http.StatusOK {
 		t.Fatalf("deleting the source keeps its keys: %d", recorder.Code)
 	}
+}
+
+func (a *AuthClient) mustLedger(t *testing.T, tenant string) *clientKeyLedger {
+	t.Helper()
+	ledger, err := a.clientKeyLedger(t.Context(), tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ledger
 }

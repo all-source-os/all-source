@@ -102,7 +102,7 @@ func (cp *ControlPlane) issueOwnerInvitation(c *gin.Context) {
 	}
 	// A registered workspace's team record is written by its creator's first
 	// login; an operator record written first would lock that login out.
-	if strings.HasPrefix(tenant, "email-") || strings.HasPrefix(tenant, "ws-") {
+	if workspaceIDPattern.MatchString(tenant) || (strings.HasPrefix(tenant, "email-") && authUserIDPattern.MatchString(strings.TrimPrefix(tenant, "email-")) && !strings.Contains(tenant, "-at-")) {
 		c.JSON(http.StatusConflict, gin.H{"error": "team_has_admin", "message": "this workspace belongs to the account that created it"})
 		return
 	}

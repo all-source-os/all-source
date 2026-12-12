@@ -443,15 +443,15 @@ func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *c
 		// A 304 cannot be replayed into keys; fetch the document whole.
 		return cp.syncSource(ctx, tenant, source, nil, renew)
 	}
-	if !renew() {
-		result.Outcome = "authority_conflict"
-		result.ETag = ""
-		return result
-	}
 	digest := uriDigest(source.JWKSURI)
 	a := cp.authClient
 	actor := "jwks:" + digest[:16]
 	landed, err := a.writeClientKeyEvents(ctx, tenant, clientKeySourceJWKS, func(ledger *clientKeyLedger) ([]clientKeyWrite, error) {
+		// Renewed before every write attempt: a sync that lost its claim
+		// writes nothing.
+		if !renew() {
+			return nil, errSyncClaimed
+		}
 		result.Registered, result.Revoked, result.Deferred = nil, nil, nil
 		allowance := ledger.automatedAllowance()
 		stamp := time.Now().UTC().Format(time.RFC3339)
@@ -493,8 +493,12 @@ func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *c
 		}
 		return writes, nil
 	})
+	result.Registered, result.Revoked = nil, nil
+	if errors.Is(err, errSyncClaimed) {
+		result.Outcome = "claim_lost"
+		return result
+	}
 	if err == nil {
-		result.Registered, result.Revoked = nil, nil
 		for _, write := range landed {
 			if write.revocation() {
 				result.Revoked = append(result.Revoked, write.kid)
@@ -587,7 +591,13 @@ func (cp *ControlPlane) runSourceSync(ctx context.Context, tenant string, due bo
 		}) == nil
 	}
 	result := cp.syncSource(ctx, tenant, &source, last, renew)
+	if result.Outcome == "claim_lost" {
+		return nil, errSyncClaimed
+	}
 	err = editConfig(ctx, cp, clientKeyStatusConfigKey(tenant), "jwks-sync", func(status *jwksSyncStatus, _ bool) (bool, error) {
+		if status.RunningUntil != claimUntil {
+			return false, errSyncClaimed
+		}
 		status.Version = 1
 		status.RunningUntil = ""
 		status.NextDueAt = time.Now().UTC().Add(jwksSyncInterval).Format(time.RFC3339Nano)
@@ -826,7 +836,7 @@ func (s *jwksSync) sweep(parent context.Context) {
 		return
 	}
 	order := slices.Clone(index.Tenants)
-	rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] }) //nolint:gosec // sweep order only; not a secret
+	rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] }) //nolint:gosec // math/rand only orders the sweep; nothing depends on it being unpredictable
 	for _, tenant := range order {
 		if ctx.Err() != nil {
 			return
