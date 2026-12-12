@@ -50,6 +50,8 @@ Sandbox `STRIPE_PRICE_MAP`:
 
 The sandbox runs on its own Fly apps, `allsource-core-sandbox` and `allsource-control-plane-sandbox`, configured in `deploy/fly-sandbox/`. They hold test tenants only and run the images production uses. The sandbox secret key, webhook signing secret, shared JWT secret (`JWT_SECRET` on the control plane, `ALLSOURCE_JWT_SECRET` on Core; they must match or sign-up fails with "workspace provisioning unavailable") and the test user's credentials are in the 1Password item "Stripe Sandbox – All Source". Load them into Fly with `op read`, never by pasting.
 
+The sandbox Core machine is kept stopped between test rounds (about $6/month while running). The sandbox control plane starts on request, but it reaches Core over `.internal`, which does not wake a stopped machine. Before a test round run `fly machine start 683d3d94a39618 -a allsource-core-sandbox` and wait for `/health`; stop it again afterwards. Its volume keeps the test tenants while it is stopped.
+
 Checkout through the API needs an `Idempotency-Key` header of 16 to 128 characters.
 
 ### Sandbox results
