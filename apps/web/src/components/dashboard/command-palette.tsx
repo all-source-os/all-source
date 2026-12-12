@@ -8,6 +8,7 @@ import {
   FileText,
   GitBranch,
   Key,
+  KeyRound,
   LayoutDashboard,
   Plus,
   Search,
@@ -68,6 +69,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       icon: Key,
       action: () => router.push("/dashboard/api-keys"),
       shortcut: "G K",
+      group: "Navigation",
+    },
+    {
+      id: "client-keys",
+      name: "Go to Client Keys",
+      icon: KeyRound,
+      action: () => router.push("/dashboard/client-keys"),
       group: "Navigation",
     },
     {
