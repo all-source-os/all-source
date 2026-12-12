@@ -3,6 +3,12 @@ export {
   ASSERTION_REFRESH_SECS,
   type Es256AssertionOptions,
   Es256AssertionProvider,
+  KEY_PROOF_HEADER,
+  type PublicJwk,
+  type RevokedClientKey,
+  type RotatedClientKey,
+  type RotationBody,
+  SuccessorKey,
 } from "./assertion";
 export type { CircuitState } from "./circuit-breaker";
 export { CircuitBreaker } from "./circuit-breaker";

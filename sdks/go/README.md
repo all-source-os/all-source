@@ -69,6 +69,32 @@ client := allsource.New("", baseURL, allsource.WithCredentialProvider(
 A provider error fails the request with a `*allsource.CredentialError` before
 anything is sent, and is not retried.
 
+### Rotating and revoking a key with the key itself
+
+A registered key can register its own successor and revoke itself, with no
+operator ([ADR-022](../../docs/adr/022-tenant-self-serve-client-keys.md)). The
+rotation sends `POST /api/v1/tenants/{tenant}/client-keys` with the parent's
+assertion as the bearer and `{jwk, parent_proof, successor_proof}`: one claim
+set (`aud` `<audience>/client-keys/rotate`, `parent_kid`, `successor_kid`,
+`scopes`, `revoke_self`, `jti`, `iat`, `exp`) signed by each key. The successor
+inherits the parent's client id; `scopes` must be a non-empty subset of the
+parent's. Self-revocation sends `DELETE /api/v1/tenants/{tenant}/client-keys/{kid}`
+with an `AllSource-Key-Proof` header and never revokes successors. Routine
+rotation: register kid2, wait 30 s, switch to kid2, wait 90 s, revoke kid1.
+Every attempt mints new proofs, so a retry is never refused as `proof_replayed`.
+
+```go
+kid1, _ := allsource.NewES256AssertionProvider(pem1, "my-service", "my-tenant", "kid1", allsource.DefaultAssertionAudience)
+kid2, _ := allsource.NewSuccessorKey(pem2)
+rotated, err := client.RotateClientKey(ctx, kid1, kid2, []string{"events:read"}, false)
+// rotated.Kid == kid2.Kid(). Switch to kid2, wait 90 s, then:
+_, err = client.RevokeOwnClientKey(ctx, kid1)
+```
+
+A refusal is an `*APIError` whose `Code` is the gateway's code
+(`scope_escalation`, `rotation_too_soon`, `successor_exists`, `lineage_active`,
+`parent_is_jwks`, `proof_replayed`, `own_key_only`, `key_write_rate`, ...).
+
 ### Legacy key sunset
 
 When the gateway's `ALLSOURCE_LEGACY_KEY_SUNSET` date has passed, a managed

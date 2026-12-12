@@ -143,6 +143,16 @@ type sendOptions struct {
 	// once sends the request a single time: no WithRetry attempts, and the
 	// circuit breaker is neither consulted nor fed.
 	once bool
+	// mint is called once per attempt; its bearer replaces the client's
+	// credential and its body and header replace the request's, so a retry
+	// never resends a single-use proof.
+	mint func(ctx context.Context) (mintedAttempt, error)
+}
+
+type mintedAttempt struct {
+	bearer string
+	body   any
+	header http.Header
 }
 
 func (c *Client) send(ctx context.Context, method, path string, body any, header http.Header) (*response, error) {
@@ -154,7 +164,7 @@ func (c *Client) sendWith(ctx context.Context, method, path string, body any, he
 		if err := ctx.Err(); err != nil {
 			return &response{}, err
 		}
-		return c.doOnce(ctx, method, path, body, header)
+		return c.attempt(ctx, method, path, body, header, opts)
 	}
 
 	// Check circuit breaker before attempting the request.
@@ -189,7 +199,7 @@ func (c *Client) sendWith(ctx context.Context, method, path string, body any, he
 			}
 		}
 
-		resp, err := c.doOnce(ctx, method, path, body, header)
+		resp, err := c.attempt(ctx, method, path, body, header, opts)
 		if err == nil {
 			if c.cb != nil {
 				c.cb.RecordSuccess()
@@ -244,9 +254,22 @@ func (c *Client) shouldRetry(err error, status int) bool {
 	return retryableStatusCodes[status]
 }
 
-func (c *Client) doOnce(ctx context.Context, method, path string, body any, header http.Header) (*response, error) {
-	var bearer string
-	if c.cred != nil {
+func (c *Client) attempt(ctx context.Context, method, path string, body any, header http.Header, opts sendOptions) (*response, error) {
+	if opts.mint == nil {
+		return c.doOnce(ctx, method, path, body, header, "")
+	}
+	m, err := opts.mint(ctx)
+	if err != nil {
+		return &response{}, &CredentialError{Err: err}
+	}
+	return c.doOnce(ctx, method, path, m.body, m.header, m.bearer)
+}
+
+// doOnce sends one request. A non-empty bearer is sent instead of the
+// client's own credential.
+func (c *Client) doOnce(ctx context.Context, method, path string, body any, header http.Header, bearer string) (*response, error) {
+	override := bearer != ""
+	if c.cred != nil && !override {
 		token, err := c.cred.Bearer(ctx)
 		if err != nil {
 			return &response{}, &CredentialError{Err: err}
@@ -272,7 +295,7 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body any, head
 	if err != nil {
 		return &response{}, fmt.Errorf("create request: %w", err)
 	}
-	if c.cred != nil {
+	if c.cred != nil || override {
 		// The Query Service cannot verify an assertion, so it gets no X-API-Key.
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	} else {

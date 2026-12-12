@@ -1,5 +1,12 @@
+import {
+  type Es256AssertionProvider,
+  KEY_PROOF_HEADER,
+  type RevokedClientKey,
+  type RotatedClientKey,
+  type SuccessorKey,
+} from "./assertion";
 import { CircuitBreaker } from "./circuit-breaker";
-import { type CredentialProvider, resolveBearer } from "./credentials";
+import { CredentialError, type CredentialProvider, resolveBearer } from "./credentials";
 import { type EventFolder, foldEvents } from "./fold";
 import { Queue } from "./queue";
 import {
@@ -77,6 +84,18 @@ interface SendOptions {
   /** Non-2xx statuses handed back to the caller instead of thrown. */
   accept?: readonly number[];
   timeoutMs?: number;
+  /**
+   * Called once per attempt; its bearer replaces the client's credential and
+   * its body and headers replace `body` and extend `headers`, so a retry never
+   * resends a single-use proof.
+   */
+  mint?: () => Promise<MintedAttempt>;
+}
+
+interface MintedAttempt {
+  bearer: string;
+  headers?: Record<string, string>;
+  body?: unknown;
 }
 
 type Credential =
@@ -664,6 +683,49 @@ export class AllSourceClient {
     return foldEvents(folder, result.events);
   }
 
+  /**
+   * Register `successor` as a new client key of `parent`'s tenant,
+   * authenticated by `parent` alone: `POST /api/v1/tenants/{tenant}/client-keys`
+   * with `parent`'s assertion as the bearer and a proof signed by each key. The
+   * successor inherits the parent's `client_id` and gets `scopes`, a non-empty
+   * subset of the parent's. With `revokeSelf` the parent is revoked in the same
+   * write; use it for a key you believe leaked. Every attempt mints new proofs.
+   */
+  async rotateClientKey(
+    parent: Es256AssertionProvider,
+    successor: SuccessorKey,
+    scopes: readonly string[],
+    revokeSelf = false
+  ): Promise<RotatedClientKey> {
+    if (scopes.length === 0) throw new CredentialError("a successor needs at least one scope");
+    const res = await this.send("POST", `/api/v1/tenants/${segment(parent.tenant)}/client-keys`, {
+      mint: async () => ({
+        bearer: await parent.bearer(),
+        body: await parent.rotationBody(successor, scopes, revokeSelf),
+      }),
+    });
+    return res.body as RotatedClientKey;
+  }
+
+  /**
+   * Revoke `key` with its own credential: `DELETE
+   * /api/v1/tenants/{tenant}/client-keys/{kid}` with `key`'s assertion and an
+   * `AllSource-Key-Proof` header. A self-revocation never revokes successors.
+   */
+  async revokeOwnClientKey(key: Es256AssertionProvider): Promise<RevokedClientKey> {
+    const res = await this.send(
+      "DELETE",
+      `/api/v1/tenants/${segment(key.tenant)}/client-keys/${segment(key.kid)}`,
+      {
+        mint: async () => ({
+          bearer: await key.bearer(),
+          headers: { [KEY_PROOF_HEADER]: await key.revokeProof() },
+        }),
+      }
+    );
+    return res.body as RevokedClientKey;
+  }
+
   /** Check the health of the AllSource service. */
   async getHealth(): Promise<HealthResponse> {
     return this.request<HealthResponse>("GET", "/health");
@@ -681,7 +743,6 @@ export class AllSourceClient {
   ): Promise<RawResponse> {
     this.circuitBreaker.check();
 
-    const { body } = options;
     const url = `${this.baseUrl}${path}`;
     const accept = options.accept ?? [];
     const timeout = options.timeoutMs ?? this.timeout;
@@ -699,10 +760,13 @@ export class AllSourceClient {
 
       // Resolved per attempt so a short-lived assertion is fresh after a backoff
       // wait. A CredentialError escapes the retry loop and the circuit breaker.
+      const minted = options.mint ? await options.mint() : undefined;
+      const body = minted ? minted.body : options.body;
       const headers: Record<string, string> = {
-        ...(await this.authHeaders()),
+        ...(minted ? { Authorization: `Bearer ${minted.bearer}` } : await this.authHeaders()),
         Accept: "application/json",
         ...options.headers,
+        ...minted?.headers,
       };
       if (body !== undefined) {
         headers["Content-Type"] = "application/json";

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import (
+    TYPE_CHECKING,
     Any,
     AsyncIterator,
     Awaitable,
@@ -47,6 +48,9 @@ from allsource_client.types import (
     ViewRow,
     ViewSummary,
 )
+
+if TYPE_CHECKING:
+    from allsource_client.assertion import Es256AssertionProvider, SuccessorKey
 
 S = TypeVar("S")
 
@@ -495,6 +499,50 @@ class AllSourceAsyncClient:
             raise
         data = result.get("data", result)
         return PrimeProvenance.from_dict(data)
+
+    # --- Client keys ---
+
+    async def rotate_client_key(
+        self,
+        parent: Es256AssertionProvider,
+        successor: SuccessorKey,
+        scopes: Sequence[str],
+        *,
+        revoke_self: bool = False,
+    ) -> Dict[str, Any]:
+        """Register `successor` as a new client key, authenticated by `parent` alone.
+
+        Sends `POST /api/v1/tenants/{tenant}/client-keys` with `parent`'s
+        assertion as the bearer (not the client's credential) and a proof signed
+        by each key. The successor inherits the parent's `client_id` and gets
+        `scopes`, a non-empty subset of the parent's. With `revoke_self` the
+        parent is revoked in the same write. Returns the gateway's answer
+        (`kid`, `tenant_id`, `client_id`, `scopes`, `source`, `revoked_kid`).
+        A refusal raises `AllSourceError` carrying the gateway's `error` code.
+        """
+        from allsource_client.assertion import rotation_request
+
+        request = rotation_request(parent, successor, scopes, revoke_self)
+        return proto.parse_json(await self._send_signed(request))  # type: ignore[no-any-return]
+
+    async def revoke_own_client_key(self, key: Es256AssertionProvider) -> Dict[str, Any]:
+        """Revoke `key` with its own credential and an `AllSource-Key-Proof` header.
+
+        A self-revocation never revokes the key's successors.
+        """
+        from allsource_client.assertion import revoke_request
+
+        return proto.parse_json(await self._send_signed(revoke_request(key)))  # type: ignore[no-any-return]
+
+    async def _send_signed(self, request: proto.Request) -> httpx.Response:
+        # The request carries its own bearer; the client's auth would replace it.
+        return await self._http.request(
+            request.method,
+            request.path,
+            json=request.body,
+            headers=request.headers,
+            auth=None,
+        )
 
     # --- Health ---
 

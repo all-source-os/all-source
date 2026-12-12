@@ -65,6 +65,34 @@ attempt, retries included, and sends only `Authorization: Bearer <token>`.
 `AllSourceAsyncClient` also accepts an `async def` provider. Pass exactly one
 of `api_key` and `credential_provider`.
 
+### Rotating and revoking a key with the key itself
+
+A registered key can register its own successor and revoke itself, with no
+operator ([ADR-022](../../docs/adr/022-tenant-self-serve-client-keys.md)). The
+rotation sends `POST /api/v1/tenants/{tenant}/client-keys` with the parent's
+assertion as the bearer and `{jwk, parent_proof, successor_proof}`: one claim
+set (`aud` `<audience>/client-keys/rotate`, `parent_kid`, `successor_kid`,
+`scopes`, `revoke_self`, `jti`, `iat`, `exp`) signed by each key. The successor
+inherits the parent's client id; `scopes` must be a non-empty subset of the
+parent's. Self-revocation sends `DELETE /api/v1/tenants/{tenant}/client-keys/{kid}`
+with an `AllSource-Key-Proof` header and never revokes successors. Routine
+rotation: register kid2, wait 30 s, switch to kid2, wait 90 s, revoke kid1.
+Both calls send exactly once.
+
+```python
+from allsource_client import Es256AssertionProvider, SuccessorKey
+
+kid1 = Es256AssertionProvider.from_pkcs8_pem(pem1, "my-service", "my-tenant")
+kid2 = SuccessorKey.from_pkcs8_pem(pem2)
+rotated = client.rotate_client_key(kid1, kid2, ["events:read"])
+# rotated["kid"] == kid2.kid. Switch to kid2, wait 90 s, then:
+client.revoke_own_client_key(kid1)
+```
+
+A refusal raises `AllSourceError` whose `body["error"]` is the gateway's code
+(`scope_escalation`, `rotation_too_soon`, `successor_exists`, `lineage_active`,
+`parent_is_jwks`, `proof_replayed`, `own_key_only`, `key_write_rate`, ...).
+
 ### Refusals
 
 A refused credential raises `AllSourceError` with `status_code == 401` and

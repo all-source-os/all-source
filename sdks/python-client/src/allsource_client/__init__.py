@@ -122,8 +122,10 @@ __all__ = [
 if TYPE_CHECKING:
     from allsource_client.assertion import Es256AssertionProvider as Es256AssertionProvider
     from allsource_client.assertion import jwk_thumbprint as jwk_thumbprint
+    from allsource_client.assertion import KEY_PROOF_HEADER as KEY_PROOF_HEADER
+    from allsource_client.assertion import SuccessorKey as SuccessorKey
 
-_ASSERTION_EXPORTS = ("Es256AssertionProvider", "jwk_thumbprint")
+_ASSERTION_EXPORTS = ("Es256AssertionProvider", "jwk_thumbprint", "KEY_PROOF_HEADER", "SuccessorKey")
 
 
 def __getattr__(name: str) -> Any:

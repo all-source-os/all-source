@@ -90,8 +90,9 @@ export class Es256AssertionProvider {
     private readonly subtle: SubtleCrypto,
     private readonly randomUUID: () => string,
     private readonly clientId: string,
-    private readonly tenant: string,
-    private readonly kid: string,
+    readonly tenant: string,
+    /** The registered key's kid. */
+    readonly kid: string,
     private readonly audience: string
   ) {}
 
@@ -160,9 +161,71 @@ export class Es256AssertionProvider {
     return (await this.mint(iat)).token;
   }
 
+  /**
+   * The body of a key-authenticated rotation, `{jwk, parent_proof,
+   * successor_proof}`: one claim set signed once by this key and once by
+   * `successor`. `scopes` must be a non-empty subset of this key's; with
+   * `revokeSelf` the gateway revokes this key in the same write. Each call
+   * mints a new `jti`, so mint a fresh body for every attempt.
+   */
+  async rotationBody(
+    successor: SuccessorKey,
+    scopes: readonly string[],
+    revokeSelf: boolean
+  ): Promise<RotationBody> {
+    return this.rotationBodyAt(successor, scopes, revokeSelf, this.randomUUID(), nowSecs());
+  }
+
+  /** `rotationBody` with a pinned `jti` and issue time, for fixtures. */
+  async rotationBodyAt(
+    successor: SuccessorKey,
+    scopes: readonly string[],
+    revokeSelf: boolean,
+    jti: string,
+    iat: number
+  ): Promise<RotationBody> {
+    if (scopes.length === 0) {
+      throw new CredentialError("a successor needs at least one scope");
+    }
+    const claims = {
+      iss: this.clientId,
+      sub: this.tenant,
+      aud: `${this.audience}/client-keys/rotate`,
+      parent_kid: this.kid,
+      successor_kid: successor.kid,
+      scopes: [...scopes],
+      revoke_self: revokeSelf,
+      jti,
+      iat,
+      exp: iat + ASSERTION_LIFETIME_SECS,
+    };
+    return {
+      jwk: successor.publicJwk(),
+      parent_proof: await sign(this.subtle, this.key, this.kid, claims),
+      successor_proof: await successor.sign(claims),
+    };
+  }
+
+  /** The `AllSource-Key-Proof` value for revoking this key with its own credential. */
+  async revokeProof(): Promise<string> {
+    return this.revokeProofAt(this.randomUUID(), nowSecs());
+  }
+
+  /** `revokeProof` with a pinned `jti` and issue time, for fixtures. */
+  async revokeProofAt(jti: string, iat: number): Promise<string> {
+    return sign(this.subtle, this.key, this.kid, {
+      iss: this.clientId,
+      sub: this.tenant,
+      aud: `${this.audience}/client-keys/revoke`,
+      kid: this.kid,
+      jti,
+      iat,
+      exp: iat + ASSERTION_LIFETIME_SECS,
+    });
+  }
+
   private async mint(iat: number): Promise<Minted> {
     const exp = iat + ASSERTION_LIFETIME_SECS;
-    const header = { typ: "JWT", alg: "ES256", kid: this.kid };
     const claims = {
       iss: this.clientId,
       sub: this.tenant,
@@ -171,19 +234,134 @@ export class Es256AssertionProvider {
       exp,
       jti: this.randomUUID(),
     };
-    const signingInput = `${base64urlJson(header)}.${base64urlJson(claims)}`;
-    let signature: ArrayBuffer;
+    return { token: await sign(this.subtle, this.key, this.kid, claims), exp };
+  }
+}
+
+/** The header that carries a self-revocation proof. */
+export const KEY_PROOF_HEADER = "AllSource-Key-Proof";
+
+/** A P-256 public key as the gateway registers it. */
+export interface PublicJwk {
+  kty: "EC";
+  crv: "P-256";
+  x: string;
+  y: string;
+}
+
+/** The body `rotateClientKey` sends. */
+export interface RotationBody {
+  jwk: PublicJwk;
+  parent_proof: string;
+  successor_proof: string;
+}
+
+/** The gateway's answer to a key-authenticated rotation. */
+export interface RotatedClientKey {
+  /** The successor's kid. */
+  kid: string;
+  tenant_id: string;
+  /** Inherited from the parent. */
+  client_id: string;
+  alg?: string;
+  role?: string;
+  scopes?: string[];
+  /** `key` for a rotation. */
+  source?: string;
+  /** The parent's kid when the request asked for `revoke_self`. */
+  revoked_kid?: string;
+}
+
+/** The gateway's answer to a self-revocation. */
+export interface RevokedClientKey {
+  kid: string;
+  revoked_at?: string;
+  already_revoked?: boolean;
+  /** Always empty for a self-revocation, which never cascades. */
+  cascaded?: string[];
+}
+
+async function sign(
+  subtle: SubtleCrypto,
+  key: CryptoKey,
+  kid: string,
+  claims: Record<string, unknown>
+): Promise<string> {
+  const header = { typ: "JWT", alg: "ES256", kid };
+  const signingInput = `${base64urlJson(header)}.${base64urlJson(claims)}`;
+  let signature: ArrayBuffer;
+  try {
+    // WebCrypto's ECDSA output is raw r||s (IEEE P1363), which is the JWS ES256 encoding.
+    signature = await subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      toArrayBuffer(encoder.encode(signingInput))
+    );
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new CredentialError(`client assertion signing failed: ${detail}`, error);
+  }
+  return `${signingInput}.${base64url(new Uint8Array(signature))}`;
+}
+
+/**
+ * The key a client rotates to: a P-256 private key whose public half the
+ * rotation registers. Its kid is the RFC 7638 thumbprint, computed here,
+ * because the gateway refuses any other.
+ */
+export class SuccessorKey {
+  private constructor(
+    private readonly key: CryptoKey,
+    private readonly subtle: SubtleCrypto,
+    /** The RFC 7638 thumbprint the successor's assertions must carry as `kid`. */
+    readonly kid: string,
+    private readonly x: string,
+    private readonly y: string
+  ) {}
+
+  static async fromPkcs8Pem(pem: string, options: { crypto?: Crypto } = {}): Promise<SuccessorKey> {
+    const crypto = options.crypto ?? globalThis.crypto;
+    if (!crypto?.subtle) {
+      throw new CredentialError(
+        "WebCrypto is unavailable; pass `crypto` (Node 18: require('node:crypto').webcrypto)"
+      );
+    }
+    const der = pkcs8Der(pem);
+    let key: CryptoKey;
+    let jwk: JsonWebKey;
     try {
-      // WebCrypto's ECDSA output is raw r||s (IEEE P1363), which is the JWS ES256 encoding.
-      signature = await this.subtle.sign(
-        { name: "ECDSA", hash: "SHA-256" },
-        this.key,
-        toArrayBuffer(encoder.encode(signingInput))
+      const exportable = await crypto.subtle.importKey(
+        "pkcs8",
+        der,
+        { name: "ECDSA", namedCurve: "P-256" },
+        true,
+        ["sign"]
+      );
+      jwk = await crypto.subtle.exportKey("jwk", exportable);
+      key = await crypto.subtle.importKey(
+        "pkcs8",
+        der,
+        { name: "ECDSA", namedCurve: "P-256" },
+        false,
+        ["sign"]
       );
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      throw new CredentialError(`client assertion signing failed: ${detail}`, error);
+      throw new CredentialError(`successor key is not a P-256 PKCS#8 PEM: ${detail}`, error);
     }
-    return { token: `${signingInput}.${base64url(new Uint8Array(signature))}`, exp };
+    if (!jwk.x || !jwk.y) throw new CredentialError("successor key has no P-256 public half");
+    const canonical = `{"crv":"P-256","kty":"EC","x":"${jwk.x}","y":"${jwk.y}"}`;
+    const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(encoder.encode(canonical)));
+    return new SuccessorKey(key, crypto.subtle, base64url(new Uint8Array(digest)), jwk.x, jwk.y);
+  }
+
+  /** The public JWK the rotation registers: `kty`, `crv`, `x`, `y` only. */
+  publicJwk(): PublicJwk {
+    return { kty: "EC", crv: "P-256", x: this.x, y: this.y };
+  }
+
+  /** @internal */
+  sign(claims: Record<string, unknown>): Promise<string> {
+    return sign(this.subtle, this.key, this.kid, claims);
   }
 }

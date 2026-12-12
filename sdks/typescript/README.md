@@ -97,6 +97,36 @@ The client asks it on every attempt, retries included, and sends only
 `Authorization: Bearer <token>`. If it throws, the request fails with
 `CredentialError` and is not retried.
 
+### Rotating and revoking a key with the key itself
+
+A registered key can register its own successor and revoke itself, with no
+operator ([ADR-022](../../docs/adr/022-tenant-self-serve-client-keys.md)).
+`rotateClientKey` sends `POST /api/v1/tenants/{tenant}/client-keys` with the
+parent's assertion as the bearer and `{jwk, parent_proof, successor_proof}`:
+one claim set (`aud` `<audience>/client-keys/rotate`, `parent_kid`,
+`successor_kid`, `scopes`, `revoke_self`, `jti`, `iat`, `exp`) signed by each
+key. The successor inherits the parent's client id; `scopes` must be a
+non-empty subset of the parent's. `revokeOwnClientKey` sends
+`DELETE /api/v1/tenants/{tenant}/client-keys/{kid}` with an
+`AllSource-Key-Proof` header. Both mint new proofs on every attempt, so a retry
+is never refused as `proof_replayed`.
+
+```typescript
+import { Es256AssertionProvider, SuccessorKey } from "@allsourcedev/client";
+
+const kid1 = await Es256AssertionProvider.fromPkcs8Pem(pem1, {
+  clientId: "my-service", tenant: "my-tenant", kid: "kid1", audience: "https://api.all-source.xyz",
+});
+const kid2 = await SuccessorKey.fromPkcs8Pem(pem2);
+const rotated = await client.rotateClientKey(kid1, kid2, ["events:read"]);
+// rotated.kid === kid2.kid. Switch to kid2, wait 90 s, then:
+await client.revokeOwnClientKey(kid1);
+```
+
+A refusal is an `AllSourceError` whose `body.error` is the gateway's code
+(`scope_escalation`, `rotation_too_soon`, `successor_exists`, `lineage_active`,
+`parent_is_jwks`, `proof_replayed`, `own_key_only`, `key_write_rate`, ...).
+
 ### Legacy key sunset
 
 A deployment can set `ALLSOURCE_LEGACY_KEY_SUNSET`. After that instant, keys
