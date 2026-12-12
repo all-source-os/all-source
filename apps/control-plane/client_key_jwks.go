@@ -44,7 +44,10 @@ const (
 	configPreconditionFailed = "Concurrency error: Configuration precondition failed"
 )
 
-var errConfigConflict = errors.New("configuration changed")
+var (
+	errConfigConflict = errors.New("configuration changed")
+	errSyncClaimed    = refuseClientKey(http.StatusConflict, "sync_in_progress", "a sync of this source is already running or not yet due")
+)
 
 func clientKeySourceConfigKey(tenant string) string { return "clientkey_source_v1." + tenant }
 func clientKeyStatusConfigKey(tenant string) string { return "clientkey_source_status_v1." + tenant }
@@ -395,14 +398,19 @@ func sortedKids(keys map[string]ecJWK) []string {
 // skipAllowed is VERIFY(skip_allowed): the last sync succeeded completely and
 // the source has not changed since.
 func skipAllowed(source *clientKeySource, last *jwksSyncResult, notModified bool, kids []string) bool {
-	if last == nil || last.Outcome != "ok" || len(last.Deferred) > 0 || source.UpdatedAt > last.At {
+	if last == nil || last.Outcome != "ok" || len(last.Deferred) > 0 {
+		return false
+	}
+	updated, err := time.Parse(time.RFC3339Nano, source.UpdatedAt)
+	synced, syncErr := time.Parse(time.RFC3339Nano, last.At)
+	if err != nil || syncErr != nil || updated.After(synced) {
 		return false
 	}
 	return notModified || slices.Equal(last.Kids, kids)
 }
 
 // syncSource runs one sync of tenant's source and answers its result.
-func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *clientKeySource, last *jwksSyncResult) *jwksSyncResult {
+func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *clientKeySource, last *jwksSyncResult, renew func() bool) *jwksSyncResult {
 	now := time.Now().UTC()
 	result := &jwksSyncResult{At: now.Format(time.RFC3339Nano), Kids: []string{}}
 	etag := ""
@@ -433,12 +441,17 @@ func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *c
 	}
 	if notModified {
 		// A 304 cannot be replayed into keys; fetch the document whole.
-		return cp.syncSource(ctx, tenant, source, nil)
+		return cp.syncSource(ctx, tenant, source, nil, renew)
+	}
+	if !renew() {
+		result.Outcome = "authority_conflict"
+		result.ETag = ""
+		return result
 	}
 	digest := uriDigest(source.JWKSURI)
 	a := cp.authClient
 	actor := "jwks:" + digest[:16]
-	_, err := a.writeClientKeyEvents(ctx, tenant, clientKeySourceJWKS, func(ledger *clientKeyLedger) ([]clientKeyWrite, error) {
+	landed, err := a.writeClientKeyEvents(ctx, tenant, clientKeySourceJWKS, func(ledger *clientKeyLedger) ([]clientKeyWrite, error) {
 		result.Registered, result.Revoked, result.Deferred = nil, nil, nil
 		allowance := ledger.automatedAllowance()
 		stamp := time.Now().UTC().Format(time.RFC3339)
@@ -455,7 +468,8 @@ func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *c
 			sort.Strings(missing)
 			for _, kid := range missing {
 				if allowance == 0 {
-					break
+					result.Deferred = append(result.Deferred, kid)
+					continue
 				}
 				allowance--
 				result.Revoked = append(result.Revoked, kid)
@@ -479,6 +493,16 @@ func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *c
 		}
 		return writes, nil
 	})
+	if err == nil {
+		result.Registered, result.Revoked = nil, nil
+		for _, write := range landed {
+			if write.revocation() {
+				result.Revoked = append(result.Revoked, write.kid)
+			} else {
+				result.Registered = append(result.Registered, write.kid)
+			}
+		}
+	}
 	var refusal *clientKeyRefusal
 	switch {
 	case err == nil && len(result.Deferred) > 0:
@@ -528,6 +552,7 @@ func (cp *ControlPlane) runSourceSync(ctx context.Context, tenant string, due bo
 	}
 	var last *jwksSyncResult
 	claimed := false
+	var claimUntil string
 	claim := func(status *jwksSyncStatus, _ bool) (bool, error) {
 		now := time.Now().UTC()
 		if running, err := time.Parse(time.RFC3339Nano, status.RunningUntil); err == nil && now.Before(running) {
@@ -538,6 +563,7 @@ func (cp *ControlPlane) runSourceSync(ctx context.Context, tenant string, due bo
 		}
 		status.Version = 1
 		status.RunningUntil = now.Add(jwksClaimTTL).Format(time.RFC3339Nano)
+		claimUntil = status.RunningUntil
 		last = status.Last
 		claimed = true
 		return true, nil
@@ -546,9 +572,21 @@ func (cp *ControlPlane) runSourceSync(ctx context.Context, tenant string, due bo
 		return nil, err
 	}
 	if !claimed {
-		return last, nil
+		return nil, errSyncClaimed
 	}
-	result := cp.syncSource(ctx, tenant, &source, last)
+	// renew extends this machine's claim; it fails once another machine
+	// has taken the tenant over after a lapse.
+	renew := func() bool {
+		return editConfig(ctx, cp, clientKeyStatusConfigKey(tenant), "jwks-sync", func(status *jwksSyncStatus, _ bool) (bool, error) {
+			if status.RunningUntil != claimUntil {
+				return false, errSyncClaimed
+			}
+			status.RunningUntil = time.Now().UTC().Add(jwksClaimTTL).Format(time.RFC3339Nano)
+			claimUntil = status.RunningUntil
+			return true, nil
+		}) == nil
+	}
+	result := cp.syncSource(ctx, tenant, &source, last, renew)
 	err = editConfig(ctx, cp, clientKeyStatusConfigKey(tenant), "jwks-sync", func(status *jwksSyncStatus, _ bool) (bool, error) {
 		status.Version = 1
 		status.RunningUntil = ""
@@ -788,12 +826,12 @@ func (s *jwksSync) sweep(parent context.Context) {
 		return
 	}
 	order := slices.Clone(index.Tenants)
-	rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] }) //nolint:gosec // spreads machines over tenants
+	rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] }) //nolint:gosec // sweep order only; not a secret
 	for _, tenant := range order {
 		if ctx.Err() != nil {
 			return
 		}
-		if _, err := s.cp.runSourceSync(ctx, tenant, true); err != nil {
+		if _, err := s.cp.runSourceSync(ctx, tenant, true); err != nil && !errors.Is(err, errSyncClaimed) {
 			log.Printf("jwks sync: tenant=%s error=%v", tenant, err) //nolint:gosec // G706: tenant comes from the operator-written index
 		}
 	}

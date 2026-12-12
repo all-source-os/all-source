@@ -394,6 +394,11 @@ func TestOperatorOwnerInvitationAgainstCore(t *testing.T) {
 		t.Fatalf("owner invitation: %d %s", recorder.Code, recorder.Body)
 	}
 	token, _ := decodeBody(t, recorder)["token"].(string)
+	recorder = invite(operator, placeholder, `{"email":"late@example.test"}`)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("a second pending owner invitation: %d %s", recorder.Code, recorder.Body)
+	}
+	lateToken, _ := decodeBody(t, recorder)["token"].(string)
 	if _, _, err := s.cp.acceptTeamInvitation(t.Context(), token, "oauth:google:other", "other@example.test", "Other"); err == nil {
 		t.Fatal("an owner invitation was accepted by another email")
 	}
@@ -403,6 +408,12 @@ func TestOperatorOwnerInvitationAgainstCore(t *testing.T) {
 		t.Fatalf("accept: %s %v %v", tenant, admitted, err)
 	}
 	assertTeamRole(t, s.cp, placeholder, newOwner, roleAdmin)
+	if _, _, err := s.cp.acceptTeamInvitation(t.Context(), lateToken, "oauth:google:late", "late@example.test", "Late"); err == nil {
+		t.Fatal("an owner invitation was accepted after the team got an administrator")
+	}
+	if recorder := invite(operator, "email-someone", `{"email":"x@example.test"}`); recorder.Code != http.StatusConflict {
+		t.Fatalf("a registered workspace got an owner invitation: %d %s", recorder.Code, recorder.Body)
+	}
 	if selected, found, err := s.cp.memberWorkspace(t.Context(), newOwner); err != nil || !found || selected != placeholder {
 		t.Fatalf("the new owner's logins must land on the tenant: %s %v %v", selected, found, err)
 	}

@@ -1,0 +1,12 @@
+groups:
+  - name: client-keys
+    rules:
+      - alert: ClientKeyHistoryNearCap
+        expr: max by (tenant) (control_plane_client_key_history_events{app="allsource-control-plane"}) >= 600
+        for: 5m
+        labels:
+          severity: warning
+          service: allsource-control-plane
+        annotations:
+          summary: A tenant's client-key history passed 600 of the 1,000 events the gateway reads
+          action: Self-serve key writes stop at 900 and every asserted key of the tenant stops verifying past 1,000. Take the read-cap decision in docs/runbooks/CLIENT_KEY_ROTATION.md (History budget) before the tenant reaches 900.

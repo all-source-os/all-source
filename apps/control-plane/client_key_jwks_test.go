@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -256,6 +258,17 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 		t.Fatalf("registrations past the allowance are deferred: %+v", result)
 	}
 
+	// With the allowance spent, a disappearance is deferred, never dropped, and
+	// the next sync cannot skip it.
+	server.serve(http.StatusOK, jwksDocument(t, keys...))
+	result := sync()
+	if result.Outcome != "deferred" || !slices.Contains(result.Deferred, b.kid) || len(result.Revoked) != 0 {
+		t.Fatalf("a disappearance past the allowance: %+v", result)
+	}
+	if result := sync(); result.Outcome != "deferred" || !slices.Contains(result.Deferred, b.kid) {
+		t.Fatalf("a deferred disappearance was skipped: %+v", result)
+	}
+
 	// Another machine holds the claim: no fetch.
 	if err := editConfig(t.Context(), s.cp, clientKeyStatusConfigKey(selfServeTenant), "test", func(status *jwksSyncStatus, _ bool) (bool, error) {
 		status.RunningUntil = time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
@@ -264,7 +277,7 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	hits = server.hits.Load()
-	if _, err := s.cp.runSourceSync(t.Context(), selfServeTenant, true); err != nil || server.hits.Load() != hits {
+	if _, err := s.cp.runSourceSync(t.Context(), selfServeTenant, true); !errors.Is(err, errSyncClaimed) || server.hits.Load() != hits {
 		t.Fatalf("a claimed tenant was fetched again: %v", err)
 	}
 

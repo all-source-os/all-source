@@ -175,14 +175,20 @@ func checkClientKeyBudget(ledger *clientKeyLedger, writer string, writes []clien
 // fresh fold on every attempt and must be idempotent over its own earlier
 // partial writes; each event is appended at the version it was decided against.
 func (a *AuthClient) writeClientKeyEvents(ctx context.Context, tenant, writer string, decide func(*clientKeyLedger) ([]clientKeyWrite, error)) ([]clientKeyWrite, error) {
+	// landed collects every event this call appended, across attempts, so a
+	// retry after a partial write still answers what it wrote.
+	var landed []clientKeyWrite
 	for range clientKeyWriteAttempts {
 		ledger, err := a.clientKeyLedger(ctx, tenant)
 		if err != nil {
 			return nil, err
 		}
 		writes, err := decide(ledger)
-		if err != nil || len(writes) == 0 {
-			return writes, err
+		if err != nil {
+			return nil, err
+		}
+		if len(writes) == 0 {
+			return landed, nil
 		}
 		if refusal := checkClientKeyBudget(ledger, writer, writes); refusal != nil {
 			return nil, refusal
@@ -201,13 +207,14 @@ func (a *AuthClient) writeClientKeyEvents(ctx context.Context, tenant, writer st
 				return nil, err
 			}
 			version++
+			landed = append(landed, write)
 			if write.revocation() {
 				revoked = append(revoked, write.kid)
 			}
 		}
 		a.asserted.observeWrite(tenant, revoked)
 		if !conflict {
-			return writes, nil
+			return landed, nil
 		}
 	}
 	return nil, refuseClientKey(http.StatusConflict, "authority_conflict", "client keys changed concurrently; retry")

@@ -47,7 +47,7 @@ jobs:
         working-directory: apps/control-plane
         env:
           ALLSOURCE_CORE_BINARY: ${{ github.workspace }}/target/debug/allsource-core
-        run: timeout -k 15 300 go test -tags egressintegration -run '^Test(EgressRealCore|ManagedKeyActualCoreRevokeAcrossRestart)' -v -count=1 -timeout=240s .
+        run: timeout -k 15 300 go test -tags egressintegration -run '^Test(EgressRealCore|ManagedKeyActualCoreRevokeAcrossRestart|OwnerManagesClientKeysAgainstCore|KeyRotationAgainstCore|JWKSSourceAgainstCore|OperatorOwnerInvitationAgainstCore)' -v -count=1 -timeout=240s .
       - uses: erlef/setup-beam@v1
         timeout-minutes: 5
         with:

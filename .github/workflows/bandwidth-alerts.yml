@@ -68,7 +68,7 @@ jobs:
           --entrypoint /bin/promtool
           --mount type=bind,source="$PWD/tooling/monitor-stack",target=/monitor,readonly
           --workdir /monitor/tests prom/prometheus:v2.51.0
-          test rules scrape-health.test.yml availability.test.yml memory.test.yml refusals.test.yml monitor-health.test.yml
+          test rules scrape-health.test.yml availability.test.yml memory.test.yml refusals.test.yml monitor-health.test.yml client-keys.test.yml
       - name: Validate deployed rule files
         timeout-minutes: 5
         working-directory: .

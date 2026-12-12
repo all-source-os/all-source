@@ -100,6 +100,12 @@ func (cp *ControlPlane) issueOwnerInvitation(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "message": "body must be {email} with one valid address"})
 		return
 	}
+	// A registered workspace's team record is written by its creator's first
+	// login; an operator record written first would lock that login out.
+	if strings.HasPrefix(tenant, "email-") || strings.HasPrefix(tenant, "ws-") {
+		c.JSON(http.StatusConflict, gin.H{"error": "team_has_admin", "message": "this workspace belongs to the account that created it"})
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
 	exists, err := cp.tenantExists(ctx, tenant)

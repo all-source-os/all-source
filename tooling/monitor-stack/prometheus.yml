@@ -27,6 +27,7 @@ scrape_configs:
         - '{__name__="control_plane_http_requests_total",app="allsource-control-plane"}'
         - '{__name__="control_plane_tenant_requests_total",app="allsource-control-plane"}'
         - '{__name__="control_plane_egress_refusals_total",app="allsource-control-plane"}'
+        - '{__name__="control_plane_client_key_history_events",app="allsource-control-plane"}'
         - '{__name__="vm_memory_total",app="allsource-query"}'
         - '{__name__=~"fly_instance_memory_mem_(total|available)",app=~"allsource-.*"}'
     authorization:

@@ -1,0 +1,31 @@
+rule_files:
+  - ../rules/client-keys.yml
+evaluation_interval: 1m
+tests:
+  - name: a tenant below 600 events stays quiet
+    interval: 1m
+    input_series:
+      - series: 'control_plane_client_key_history_events{app="allsource-control-plane", tenant="t-a", instance="m1"}'
+        values: '599x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ClientKeyHistoryNearCap
+        exp_alerts: []
+  - name: a tenant at 600 events warns once across machines
+    interval: 1m
+    input_series:
+      - series: 'control_plane_client_key_history_events{app="allsource-control-plane", tenant="t-b", instance="m1"}'
+        values: '600x30'
+      - series: 'control_plane_client_key_history_events{app="allsource-control-plane", tenant="t-b", instance="m2"}'
+        values: '598x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ClientKeyHistoryNearCap
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: allsource-control-plane
+              tenant: t-b
+            exp_annotations:
+              summary: A tenant's client-key history passed 600 of the 1,000 events the gateway reads
+              action: Self-serve key writes stop at 900 and every asserted key of the tenant stops verifying past 1,000. Take the read-cap decision in docs/runbooks/CLIENT_KEY_ROTATION.md (History budget) before the tenant reaches 900.
