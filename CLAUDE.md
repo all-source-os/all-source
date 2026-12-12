@@ -193,7 +193,7 @@ Planned work runs as one `ritual-full` flow: Think, Spec, Plan, Build, Review, S
 
 - **Ship follows Git Workflow.** It opens a PR only when the user asked for one (see Exceptions above); otherwise it commits and pushes to `main`.
 - **Design approval is the user's decision.** Approve only after the user tells you to approve in the conversation, and quote that instruction in your report. Never approve on your own initiative.
-- **Approve with** `cos ritual approve <epic> <design> --by "<name>" --review <path> --yes`, or `cn approve <epic>` without `cos`. `--yes` needs decebal/chief-of-staff-v2#23.
+- **Approve in Chronis only.** Digest the design with `ritual-feedback digest <epic>` (or `shasum -a 256 <design>` on the flow's branch), then run `cn task edit <epic> --append-description "ritual-approved: <design> sha256:<digest> by <name>" --toon` and `cn approve <epic> --toon`. Add ` without review` to the line only when the user told you to approve without a clean review. Verify with `ritual-feedback check <epic>`, which exits 0 and prints `approved`.
 - **A bug with a clear reproduction** skips Think and Spec and goes through `systematic-debugging`.
 - **`.claude/skills/ritual*` and `semantic-isa` are vendored.** Do not edit them here; change them upstream in decebal/decebal-claude-skills.
 

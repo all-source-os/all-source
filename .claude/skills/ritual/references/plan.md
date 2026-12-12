@@ -1,21 +1,20 @@
 # Plan
 
-Turn the approved design into stories an agent can finish one at a time. Output:
-`docs/plans/YYYY-MM-DD-<slug>-plan.md` committed on the flow's branch, then beads
-([beads.md](beads.md)).
+Turn the approved design into stories an agent can finish one at a time. Output: the plan on the
+flow record, then beads ([beads.md](beads.md)). No file: the plan is process.
 
-The plan is its own file. Never edit the approved design to add it: any change to the design's
-bytes reads as `changed since approval` and sends the flow back to Spec.
+Never edit the approved ADR to add the plan: any change to its bytes reads as
+`changed since approval` and sends the flow back to Spec.
 
 ## Gate first
 
 ```bash
-cos ritual check <epic>
+ritual-feedback check <epic>     # from any checkout of the repo; --repo <main-checkout> otherwise
 ```
 
 Exit 0 means approved and unchanged. `unapproved`, `changed since approval` or `missing design`
-means go back to Spec. Without `cos`, compare `git show <branch>:<design> | shasum -a 256` with the
-epic's newest `ritual-approved:` digest and confirm `cn show <epic>` reports it approved.
+means go back to Spec. `diverged` means the local branch and `origin/<branch>` each hold commits
+the other lacks: reconcile them and check again.
 
 ## Questions
 
@@ -57,15 +56,25 @@ Which behaviours block merge?
    D. All of these
 ```
 
-## The plan file
+## The plan
 
-`docs/plans/YYYY-MM-DD-<slug>-plan.md`, committed on the flow's branch, indexed, and named on the
-epic with `ritual-plan: <path>`:
+Appended to the flow record as one section, then named on the epic with `ritual-plan: record`:
+
+```bash
+cn task edit <record> --toon --append-description "$(cat <<'EOF'
+## Plan: stories, gates, trophy
+
+Design: docs/adr/NNNN-<slug>.md (approved, sha256 <digest>).
+…the sections below…
+EOF
+)"
+cn task edit <epic> --append-description "ritual-plan: record" --toon
+```
 
 ```markdown
-# <Name>: plan
+## Plan: stories, gates, trophy
 
-Design: docs/plans/YYYY-MM-DD-<slug>-design.md (approved, sha256 <digest>).
+Design: docs/adr/NNNN-<slug>.md (approved, sha256 <digest>).
 
 ### Quality gates
 
@@ -99,8 +108,6 @@ As a <user>, I want <capability> so that <benefit>.
 - [ ] <story-level gate, if one applies>
 - [ ] All tests green: <command>
 
-Mark each item [x] as you complete it. Only close when all are checked.
-
 ### Functional requirements
 - FR-1: The system must …
 
@@ -121,5 +128,8 @@ Mark each item [x] as you complete it. Only close when all are checked.
 - Every story names its own tests, written first. No "add tests" story at the end.
 - UI stories carry a contract test for the data shape they consume.
 - Epic-level gates never appear inside a story.
+- One story edits the product docs named in Spec: the existing page a user or operator reads for
+  this area, saying what the feature does for them and where it sits in the product. It is the
+  only doc a story writes besides the ADR; no story writes a report, a status line or a flow doc.
 
 Then cut the beads ([beads.md](beads.md)).
