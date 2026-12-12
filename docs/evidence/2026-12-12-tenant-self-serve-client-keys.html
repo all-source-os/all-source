@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tenants manage client keys</title>
+<style>
+  :root{color-scheme:light;--paper:#f5f4ef;--ink:#18342e;--muted:#586963;--line:#ced7ce;--panel:#fff;--green:#17694e;--green-bg:#e9f4ed;--amber:#785015;--amber-bg:#fff3d9;--red:#973e32;--red-bg:#fcebe7;--radius:12px;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;scroll-padding-top:80px}
+  body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+  .wrap{max-width:900px;margin:0 auto;padding:0 28px}
+  a{color:var(--green);text-underline-offset:3px}
+  a:focus-visible,summary:focus-visible,button:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+  .skip{position:absolute;left:-9999px}.skip:focus{position:fixed;left:12px;top:12px;background:#fff;padding:10px;z-index:50}
+  header{padding:54px 0 10px}
+  h1{font-size:40px;line-height:1.15;margin:0 0 14px}
+  .eyebrow{font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+  section{padding:40px 0;border-bottom:1px solid var(--line)}
+  h2{font-size:25px;line-height:1.25;margin:0 0 14px}
+  h3{font-size:17px;margin:26px 0 8px}
+  code{font:12px/1.4 var(--mono);padding:2px 4px;background:#eef0eb;border-radius:3px;overflow-wrap:anywhere}
+  pre{margin:0;font:12px/1.65 var(--mono);background:#12241f;color:#dbeae3;padding:16px 18px;border-radius:9px;overflow-x:auto}
+  pre .del{color:#f0a89b;display:block}pre .add{color:#8fd3ad;display:block}
+  pre .ctx{color:#9ab3aa;display:block}pre .hdr{color:#7f9d93;display:block}
+  .tag{display:inline-block;font:600 11px var(--mono);letter-spacing:.05em;padding:3px 8px;border-radius:999px}
+  .tag.good{background:var(--green-bg);color:var(--green)}
+  .tag.bad{background:var(--red-bg);color:var(--red)}
+  .tag.warn{background:var(--amber-bg);color:var(--amber)}
+  .ba{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:stretch}
+  .ba>div{display:flex;flex-direction:column;gap:10px}
+  .ba h4{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);display:flex;gap:9px;align-items:center;margin:0}
+  .copy{position:relative;margin:12px 0}
+  .copy button.cp{position:absolute;top:8px;right:8px;font:600 11px var(--mono);padding:5px 10px;border:1px solid #2f4a42;border-radius:6px;background:#1b332c;color:#cfe3da;cursor:pointer}
+  .copy button.cp.done{background:var(--green);border-color:var(--green);color:#fff}
+  figure{margin:0 0 22px}
+  figure img{width:100%;height:auto;border:1px solid var(--line);border-radius:9px;display:block}
+  figcaption{font-size:13px;line-height:1.6;color:var(--muted);padding-top:11px}
+  .capture-gap{border:1px dashed #aabbb0;border-radius:9px;min-height:180px;padding:26px;background:#eef1eb;display:flex;flex-direction:column;justify-content:center}
+  .step{display:grid;grid-template-columns:38px 1fr;gap:14px;padding:18px 0;border-top:1px solid var(--line)}
+  .step .n{font:700 15px var(--mono);color:var(--green)}
+  .pass{background:var(--green-bg);border-left:3px solid var(--green);padding:10px 14px;margin-top:10px;font-size:14px}
+  details{border:1px solid var(--line);background:var(--panel);border-radius:8px;margin-top:12px}
+  summary{cursor:pointer;padding:15px;font-weight:650;font-size:14px}
+  details>div{padding:0 18px 18px;font-size:14px}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+  footer{padding:28px 0 50px;color:var(--muted);font-size:12px}
+  @media(max-width:850px){.wrap{padding:0 18px}.ba{grid-template-columns:1fr}h1{font-size:31px}}
+  @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  @media print{.skip{display:none}body{background:#fff}details>div{display:block}figure,.step,table{break-inside:avoid}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap">
+  <p class="eyebrow">Issue #468 · all-source-os/all-source · 2026-12-12 · ADR-022</p>
+  <h1>A tenant owner registers, rotates and revokes its own client keys, and a key rotates itself, with no operator.</h1>
+  <p>For tenants whose services authenticate with registered ES256 client keys. Before this, every registration, rotation and revocation needed a platform operator. Now the tenant's team administrator does it from the dashboard or the API, a running service rotates to a new key with a signed call, a tenant JWKS URL feeds registrations, and an operator can give a tenant onboarded with a placeholder email a real owner.</p>
+</header>
+
+<main id="main">
+
+<section class="wrap">
+  <p class="eyebrow">01 / Before and after</p>
+  <h2>The owner session that got 403 from the admin routes now owns its tenant's keys.</h2>
+  <div class="ba">
+    <div>
+      <h4><span class="tag bad">Before</span> <code>6ff244cc</code></h4>
+      <pre><span class="hdr">POST /api/v1/admin/tenants/T/client-keys</span>
+<span class="ctx">Authorization: Bearer &lt;tenant owner session&gt;</span>
+<span class="del">403 "client keys are managed by platform operators only"</span>
+<span class="hdr">rotation kid1 → kid2</span>
+<span class="del">operator registers kid2, operator revokes kid1</span>
+<span class="hdr">onboard-jbt-fit-at-jbt-fit-fly-dev</span>
+<span class="del">no team record: nobody can sign in as owner</span></pre>
+    </div>
+    <div>
+      <h4><span class="tag good">After</span> <code>9c135292</code></h4>
+      <pre><span class="hdr">POST /api/v1/tenants/T/client-keys</span>
+<span class="ctx">Authorization: Bearer &lt;tenant owner session&gt;</span>
+<span class="add">201 {"kid": "&lt;RFC 7638 thumbprint&gt;", "source": "owner"}</span>
+<span class="hdr">rotation kid1 → kid2</span>
+<span class="add">kid1 bearer + parent and successor proofs → 201</span>
+<span class="hdr">admin-less tenant</span>
+<span class="add">operator owner invitation → verified join → team admin</span></pre>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">02 / What a person actually sees</p>
+  <h2>The Client Keys page lists real lineage from Core and registers a pasted key.</h2>
+
+  <figure id="shot-1">
+    <a href="assets/2026-12-12-tenant-self-serve-client-keys/01-client-keys-page.jpg"><img src="assets/2026-12-12-tenant-self-serve-client-keys/01-client-keys-page.jpg"
+       alt="Client keys page: key history 11 of 900 entries used, a green notice that key cnFs2KJMmJ was revoked, and a table listing iap-mirror keys added by JWKS, e2e-service keys added by Owner and by Rotation (rotated from IUssr4-jYB), all with their state." loading="lazy"></a>
+    <figcaption><strong>Chrome tab 956396706 · 12 December 2026, 03:45 UTC.</strong>
+      <code>next dev</code> of <code>apps/web</code> at 0ba5ad62 on localhost:3972, proxying to a local control-plane binary built at 9c135292 (127.0.0.1:3971) over a local multi-tenant Core (127.0.0.1:3970). Tenant <code>onboard-e2e-at-placeholder-test</code>, owner <code>oauth:google:e2e-owner</code>. The rotation row and the JWKS rows were written by the e2e driver runs below.</figcaption>
+  </figure>
+
+  <figure id="shot-2">
+    <a href="assets/2026-12-12-tenant-self-serve-client-keys/02-registered.jpg"><img src="assets/2026-12-12-tenant-self-serve-client-keys/02-registered.jpg"
+       alt="Register a client key form after submission: notice 'Registered for dashboard-e2e. Your service signs with key id cnFs2KJMmJmHq85Z-1Nv4Vh_3ggE4Y5a4jxMfWifrtU'." loading="lazy"></a>
+    <figcaption><strong>Same tab · 03:44:31 UTC.</strong> A public JWK generated with the guide's openssl steps, pasted and registered. The kid shown equals the thumbprint computed locally (<code>cnFs2KJMmJmHq85Z-1Nv4Vh_3ggE4Y5a4jxMfWifrtU</code>).</figcaption>
+  </figure>
+
+  <figure id="shot-3">
+    <a href="assets/2026-12-12-tenant-self-serve-client-keys/03-jwks-synced.jpg"><img src="assets/2026-12-12-tenant-self-serve-client-keys/03-jwks-synced.jpg"
+       alt="JWKS source panel showing URL https://www.gstatic.com/iap/verify/public_key-jwk, client id iap-mirror, scope events:read, 'Synced 12/12/2026, 03:44:37', next scheduled sync 04:44:37." loading="lazy"></a>
+    <figcaption><strong>Same tab · 03:44:37 UTC.</strong> Sync now against the public Google IAP JWKS (five P-256 keys), answered by the control plane's <code>{status: {next_due_at, last}}</code>.</figcaption>
+  </figure>
+
+  <figure>
+    <div class="capture-gap">
+      <span class="tag warn">Not captured</span>
+      <h3 style="margin:12px 0 6px">The admin panel's cascade preview and owner-invitation action against the real control plane.</h3>
+      <p style="margin:0;font-size:14px;color:var(--muted)">The admin app was tested by its lane against a mock control plane only. The same routes were exercised against the real control plane by the e2e driver (owner invitation, cascade), not through the admin UI.</p>
+    </div>
+  </figure>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">03 / Prove it yourself</p>
+  <h2>Two driver runs an hour apart exercise every writer against real binaries.</h2>
+
+  <div class="step">
+    <span class="n">1</span>
+    <div>
+      <h3 style="margin-top:0">Build a multi-tenant Core and the control plane.</h3>
+      <div class="copy"><button class="cp" data-copy="cargo build --locked --manifest-path apps/core/Cargo.toml --features multi-tenant --bin allsource-core">Copy</button><pre>cargo build --locked --manifest-path apps/core/Cargo.toml --features multi-tenant --bin allsource-core</pre></div>
+      <div class="copy"><button class="cp" data-copy="(cd apps/control-plane &amp;&amp; go build -o /tmp/cp .)">Copy</button><pre>(cd apps/control-plane &amp;&amp; go build -o /tmp/cp .)</pre></div>
+      <p class="pass"><strong>Pass:</strong> both commands exit 0; <code>target/debug/allsource-core</code> and <code>/tmp/cp</code> exist.</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <span class="n">2</span>
+    <div>
+      <h3 style="margin-top:0">The gateway's own suites run against that Core.</h3>
+      <div class="copy"><button class="cp" data-copy="cd apps/control-plane &amp;&amp; ALLSOURCE_CORE_BINARY=$PWD/../../target/debug/allsource-core go test -count=1 -v -run &#x27;^Test(OwnerManagesClientKeysAgainstCore|KeyRotationAgainstCore|JWKSSourceAgainstCore|OperatorOwnerInvitationAgainstCore|SDKMintedKeyProofsAreAccepted)$&#x27; .">Copy</button><pre>cd apps/control-plane &amp;&amp; ALLSOURCE_CORE_BINARY=$PWD/../../target/debug/allsource-core go test -count=1 -v -run &#x27;^Test(OwnerManagesClientKeysAgainstCore|KeyRotationAgainstCore|JWKSSourceAgainstCore|OperatorOwnerInvitationAgainstCore|SDKMintedKeyProofsAreAccepted)$&#x27; .</pre></div>
+      <p class="pass"><strong>Pass:</strong> five <code>--- PASS</code> lines and no <code>SKIP</code>. A SKIP means <code>ALLSOURCE_CORE_BINARY</code> was not set.</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <span class="n">3</span>
+    <div>
+      <h3 style="margin-top:0">Run both binaries with one secret, then the driver's setup phase.</h3>
+      <p>Start Core on 127.0.0.1:3970 and the control plane on :3971 with the same <code>ALLSOURCE_JWT_SECRET</code>/<code>JWT_SECRET</code> and <code>ALLSOURCE_KEY_AUTHORITY_MODE=enforce</code>; put the secret in <code>$E2E_DIR/secret</code>, and kid1/kid2 PEMs, <code>kid1.jwk.json</code> and <code>kid1.kid</code> from the guide's steps 1-2 beside it.</p>
+      <div class="copy"><button class="cp" data-copy="cd tooling/client-keys-e2e &amp;&amp; E2E_DIR=/path/to/e2e cargo run -- setup">Copy</button><pre>cd tooling/client-keys-e2e &amp;&amp; E2E_DIR=/path/to/e2e cargo run -- setup</pre></div>
+      <p class="pass"><strong>Pass:</strong> nine <code>PASS</code> lines, from "admin-less tenant answers owner_required" to "kid1 assertion reaches the data plane".</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <span class="n">4</span>
+    <div>
+      <h3 style="margin-top:0">One hour later, rotate.</h3>
+      <div class="copy"><button class="cp" data-copy="cd tooling/client-keys-e2e &amp;&amp; E2E_DIR=/path/to/e2e cargo run -- rotate">Copy</button><pre>cd tooling/client-keys-e2e &amp;&amp; E2E_DIR=/path/to/e2e cargo run -- rotate</pre></div>
+      <p class="pass"><strong>Pass:</strong> nine <code>PASS</code> lines, including "owner cascade from revoked kid1 reaches kid2" and "kid2 refused after cascade". Run before the hour: <code>429 rotation_too_soon</code>.</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <span class="n">5</span>
+    <div>
+      <h3 style="margin-top:0">Click through the dashboard.</h3>
+      <p>With <code>apps/web</code> running against the control plane and an <code>auth_token</code> cookie for the owner: <strong>Client Keys</strong> in the sidebar → paste a public JWK → <strong>Register key</strong> → <strong>Revoke</strong> on that row → <strong>Revoke key</strong>; in <strong>JWKS source</strong>, <strong>Sync now</strong>.</p>
+      <p class="pass"><strong>Pass:</strong> the notice shows the kid you computed; the row turns <em>revoked</em>; the history count goes up by two; the source shows a new "Synced" time.</p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">04 / Traps</p>
+  <h2>Three local failures look like the feature and are not.</h2>
+  <table>
+    <thead><tr><th>Symptom</th><th>Its tell</th><th>What it actually is</th></tr></thead>
+    <tbody>
+      <tr><td>Real-Core tests "pass" in under a second</td><td><code>--- SKIP</code> in <code>-v</code> output</td><td><code>ALLSOURCE_CORE_BINARY</code> unset; nothing ran</td></tr>
+      <tr><td>Owner invitation or tenant creation 404</td><td><code>POST /api/v1/tenants</code> 404 on Core</td><td>Core built without <code>--features multi-tenant</code></td></tr>
+      <tr><td><code>/api/v1/teams/join</code> 503 <code>egress_budget_unavailable</code></td><td>control-plane log: <code>egress lease command dropped ... status=404</code></td><td>the session's own tenant does not exist in Core; onboard it first</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">05 / What this proves that the tests cannot</p>
+  <h2>Three separately built pieces agree on the wire.</h2>
+  <p>The Go suites drive handlers through the real middleware against a real Core, but they mint their own sessions and proofs. The driver signs with the released Rust SDK, the dashboard renders the shapes the control plane actually answers (the sync answer had to change for it), and the JWKS step fetched a third party's document over the internet. The rotate phase also ran against the one-hour age rule as shipped, with no test seam.</p>
+  <details>
+    <summary>Driver output, both phases</summary>
+    <div>
+      <p>Setup (00:04 UTC): placeholder tenant onboarded; admin-less tenant answers owner_required; operator issues owner invitation; new owner joins with matching verified email; second owner invitation refused (team_has_admin); owner registers kid1; server kid equals local thumbprint; JWK with d refused (private_key_refused); kid1 assertion reaches the data plane.</p>
+      <p>Rotate (01:07 UTC): kid1-signed call rotates to kid2; kid2 reaches the data plane; kid1 revokes itself with a proof; kid2 outlives its self-revoked parent; owner cascade from revoked kid1 reaches kid2; kid2 refused after cascade; owner sets a public JWKS source; JWKS sync registers 5 published P-256 keys; fetched keys are ordinary registrations with source jwks.</p>
+    </div>
+  </details>
+</section>
+
+<section class="wrap">
+  <p class="eyebrow">06 / Limits</p>
+  <h2>What I have NOT checked.</h2>
+  <ul>
+    <li>Production. Nothing here ran on Fly; the JWKS fetch from a Fly machine (egress, DNS, the public-address dialer there) is unobserved.</li>
+    <li>The dashboard ran under <code>next dev</code>, not the production build, and its session shell was answered by a local stub for the Query Service's <code>/api/auth/me</code> and <code>/api/tenant</code>; every client-key call went to the real control plane.</li>
+    <li>The admin app's cascade preview and owner-invitation UI against the real control plane (mock only).</li>
+    <li>The TypeScript, Python and Go SDK rotation calls over HTTP; they pass the shared proof fixture the gateway verifies, but only the Rust SDK was run against the gateway.</li>
+    <li>Several control-plane machines: the JWKS claim and the 30-second cache across machines were tested within one process against one Core.</li>
+    <li>The 900/1,000-event budget and the 8-per-24-hours rate were exercised by unit and fake-Core tests, not by filling a real tenant.</li>
+    <li>The ClientKeyHistoryNearCap alert ran in promtool only; the alerter on Fly has not loaded it.</li>
+  </ul>
+</section>
+
+</main>
+
+<footer class="wrap">Evidence for issue #468 (commit-to-trunk; no PR). Committed in the repository; not a hosted page.</footer>
+
+<script>
+  document.querySelectorAll("button.cp").forEach((b) => {
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+      } catch {
+        // Clipboard permission can be refused; select the text so it stays copyable by hand.
+        const r = document.createRange();
+        r.selectNodeContents(b.parentElement.querySelector("pre"));
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+        return;
+      }
+      const was = b.textContent;
+      b.textContent = "Copied";
+      b.classList.add("done");
+      setTimeout(() => { b.textContent = was; b.classList.remove("done"); }, 1400);
+    });
+  });
+</script>
+</body>
+</html>

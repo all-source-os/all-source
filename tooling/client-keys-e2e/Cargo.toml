@@ -1,0 +1,17 @@
+# Standalone crate — kept out of the root Cargo workspace (repo convention for
+# tooling/). Drives ADR-022 against a local Core + control plane over HTTP.
+[workspace]
+
+[package]
+name = "client-keys-e2e"
+version = "0.1.0"
+edition = "2024"
+description = "End-to-end run of tenant self-serve client keys (ADR-022) against a local Core and control plane: owner invitation, owner registration, key rotation, self-revocation, cascade and a JWKS source."
+publish = false
+
+[dependencies]
+allsource = { path = "../../sdks/rust", features = ["es256-assertion", "rustls"] }
+jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
