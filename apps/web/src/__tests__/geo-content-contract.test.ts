@@ -105,9 +105,15 @@ describe("GEO canonical product facts", () => {
   it("keeps llms.txt aligned with current prices, tool counts, and benchmark scope", () => {
     const llms = source("public/llms.txt");
 
-    expect(llms).toContain("£18.99/mo; £181.99/year");
-    expect(llms).toContain("£78.99/mo; £757.99/year");
-    expect(llms).toContain("£298.99/mo; £2,869.99/year");
+    expect(llms).toContain(
+      "Indie £18.99 / $24.99 / €22.99 per month, £181.99 / $239.99 / €219.99 per year"
+    );
+    expect(llms).toContain(
+      "Studio £78.99 / $104.99 / €94.99 per month, £757.99 / $1,007.99 / €909.99 per year"
+    );
+    expect(llms).toContain(
+      "Scale £298.99 / $399.99 / €359.99 per month, £2,869.99 / $3,839.99 / €3,455.99 per year"
+    );
     expect(llms).toContain("55  default (remote, writes enabled)");
     expect(llms).toContain("64  with ALLSOURCE_CONTROL_URL set");
     expect(llms).toContain("11.9us p99 indexed reads");

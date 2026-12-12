@@ -206,23 +206,29 @@ is still MIT — a deliberate carve-out — so both answers appear in our own tr
 
 ## Tiers
 Five plans. There is no free hosted tier; self-hosting is the free option.
-Live prices come from GET /api/v1/billing/catalog and remain authoritative.
-The GBP figures below were verified against that endpoint on 2026-08-14.
+Live prices come from GET /api/v1/billing/catalog?currency=GBP|USD|EUR and
+remain authoritative. Visitors in the UK see GBP, EU member states EUR, and
+everyone else USD. Prices include tax. The figures below were verified against
+that endpoint on 2026-12-12.
 
 - Self-Host (free, your infra): unlimited events, forever retention,
   unlimited streams, full MCP, Apache-2.0. Not sold — you run it.
-- Indie (£18.99/mo; £181.99/year): 500K events/month, 14-day retention, 3 streams,
-  hosted MCP read, 50K x402 calls
-- Studio (£78.99/mo; £757.99/year): 5M events/month, 90-day retention, unlimited streams,
-  hosted MCP read + write, 500K x402 calls
-- Scale (£298.99/mo; £2,869.99/year): 50M events/month, 365-day retention, unlimited streams,
+- Indie (£18.99 / $24.99 / €22.99 per month; £181.99 / $239.99 / €219.99 per year):
+  500K events/month, 25 GB outbound data/month, 3 streams, hosted MCP read, 50K x402 calls
+- Studio (£78.99 / $104.99 / €94.99 per month; £757.99 / $1,007.99 / €909.99 per year):
+  5M events/month, 150 GB outbound data/month, unlimited streams, hosted MCP read + write,
+  500K x402 calls
+- Scale (£298.99 / $399.99 / €359.99 per month; £2,869.99 / $3,839.99 / €3,455.99 per year):
+  50M events/month, 750 GB outbound data/month, unlimited streams,
   hosted MCP read + write + dedicated, 5M x402 calls
-- Enterprise (custom): negotiated volume, unlimited retention, dedicated MCP
+- Enterprise (custom): negotiated volume, finite outbound data allowance, dedicated MCP
   cluster, SLA and compliance
-- New signups: 14-day trial (1,000 events), then pick a plan.
-# Tier names, quotas and retention per siteConfig.pricing in
-# apps/web/src/lib/config.ts. Charged prices come from LemonSqueezy via
-# /api/v1/billing/catalog.
+- Data retention is not limited by plan tier.
+- Prepaid outbound data packs: 100 GB (£10 / $12.99 / €11.99), 1 TB (£75 / $97.99 / €89.99).
+  No automatic top-ups.
+- New signups: 14-day trial (1,000 events), no card needed, then pick a plan.
+# Tier names and quotas per siteConfig.pricing in apps/web/src/lib/config.ts.
+# Charged prices come from Stripe via /api/v1/billing/catalog.
 # Earlier hosted tier names and quotas are retired; use only the catalog above.
 
 ## SDKs (optional — plain HTTP works fine)

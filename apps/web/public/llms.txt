@@ -5,7 +5,7 @@
 Canonical site: https://www.all-source.xyz
 Source: https://github.com/all-source-os/all-source
 Detailed machine reference: https://www.all-source.xyz/llms-full.txt
-Last verified: 2026-09-10
+Last verified: 2026-12-12
 
 ## Direct answer
 
@@ -20,7 +20,7 @@ AllSource at all-source.xyz is unrelated to Esri ArcGIS AllSource, all-source in
 - Published reference: 11.9µs p99 Core indexed reads.
 - MCP: 45 read-only tools, 55 default tools, 73 with fleet and administration.
 - Prime MCP: separate memory registry; never add its tool count to event-store MCP.
-- Hosted plans: Indie £18.99/mo; £181.99/year. Studio £78.99/mo; £757.99/year. Scale £298.99/mo; £2,869.99/year.
+- Hosted plans (tax included; UK GBP, EU EUR, elsewhere USD): Indie £18.99 / $24.99 / €22.99 per month, £181.99 / $239.99 / €219.99 per year. Studio £78.99 / $104.99 / €94.99 per month, £757.99 / $1,007.99 / €909.99 per year. Scale £298.99 / $399.99 / €359.99 per month, £2,869.99 / $3,839.99 / €3,455.99 per year.
 - Event-store MCP registry: 55  default (remote, writes enabled); 64  with ALLSOURCE_CONTROL_URL set.
 - Core/community licence: Apache-2.0; designated enterprise components use BSL 1.1.
 - No PostgreSQL required by current AllSource services; Core owns durable event history.

@@ -16,7 +16,6 @@ import { FadeIn } from "@/components/ui/fade-in";
 import { useApiKeys } from "@/hooks/use-api-keys";
 import { useDashboardStats } from "@/hooks/use-dashboard-stats";
 import type { ApiKeyWithSecret } from "@/lib/api/client";
-import { apiClient } from "@/lib/api/client";
 import { useAuthStore } from "@/lib/stores/auth-store";
 import { canonicalTier } from "@/lib/tier";
 
@@ -99,18 +98,9 @@ export default function DashboardPage() {
     setConfirmRevoke(null);
   };
 
-  const handleUpgrade = async () => {
-    try {
-      const response = await apiClient.createCheckout("studio");
-      if (response.data?.checkout_url) {
-        window.location.href = response.data.checkout_url;
-        return;
-      }
-    } catch (error) {
-      console.error("Failed to create checkout:", error);
-    }
-    // Fallback: navigate to billing page if checkout fails
-    window.location.href = "/dashboard/billing";
+  // Checkout needs the catalog's currency and period, which the billing page resolves.
+  const handleUpgrade = () => {
+    window.location.href = "/dashboard/billing?plan=studio";
   };
 
   return (

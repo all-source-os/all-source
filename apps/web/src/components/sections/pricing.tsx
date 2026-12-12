@@ -65,7 +65,7 @@ export default function PricingSection({
     <Section
       title={title}
       headingLevel={headingLevel}
-      subtitle="Pay for the events your agents write. Start with a 14-day trial — no charge until it ends."
+      subtitle="Pay for the events your agents write. Start with a 14-day trial, no card needed."
     >
       {/* Billing toggle — single unambiguous label per state. */}
       <div className="flex justify-center mb-10">
