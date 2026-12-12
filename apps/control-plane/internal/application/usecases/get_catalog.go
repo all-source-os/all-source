@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,14 +112,24 @@ func currencySymbol(code string) string {
 	}
 }
 
-// formatCents renders cents as a price string in the given currency: whole units
-// drop the decimals ("£19"), otherwise two decimals ("£18.99").
+// formatCents renders cents as a price string in the given currency with
+// thousands separators: whole units drop the decimals ("£19"), otherwise two
+// decimals ("£18.99", "£2,869.99").
 func formatCents(cents int, currency string) string {
 	sym := currencySymbol(currency)
+	units := groupThousands(cents / 100)
 	if cents%100 == 0 {
-		return fmt.Sprintf("%s%d", sym, cents/100)
+		return sym + units
 	}
-	return fmt.Sprintf("%s%.2f", sym, float64(cents)/100)
+	return fmt.Sprintf("%s%s.%02d", sym, units, cents%100)
+}
+
+func groupThousands(n int) string {
+	digits := strconv.Itoa(n)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
 }
 
 // Execute serves cached prices immediately. On a cold cache it waits for one
