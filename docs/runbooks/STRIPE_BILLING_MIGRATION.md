@@ -12,6 +12,25 @@ Lemon Squeezy stops processing transactions, including renewals, on 31 March 202
 - Stripe price catalogs, checkout, subscription synchronization and signed webhook handling are implemented behind configuration. Checkout remains disabled until `STRIPE_CHECKOUT_ENABLED=true` and must not be enabled before the migration gates pass.
 - On 11 December 2026 the control plane (release v140), web (v40) and admin (v6) ran the Stripe code in production with both cutover switches off. The live Lemon Squeezy store still had no subscriptions.
 
+## Stripe live account (12 December 2026)
+
+Live sales use account `acct_1U0JXSLKmF2tPQXl` (WOLVEN TECH, GB, GBP settlement). The account also sells other products, so AllSource objects carry `allsource_*` metadata.
+
+- Six plan products (`txcd_10103001`) with the approved amounts as their default prices: USD default, GBP and EUR options, tax-inclusive, lookup keys `indie_monthly` … `scale_annual`. All 18 amounts were read back from the live API and match the table below.
+- Two egress pack products (`txcd_10103001`) with one-time, tax-inclusive prices: 100 GB £10.00 / $12.99 / €11.99 (`price_1UldYfLKmF2tPQXlrCHhIyxD`) and 1 TB £75.00 / $97.99 / €89.99 (`price_1UldYgLKmF2tPQXlxxRri7g1`). The control plane verifies a paid pack against the price's amount in the session currency, so the Stripe price is the source of truth for pack amounts.
+- Webhook endpoint `we_1UlcK4LKmF2tPQXly1ZoRXdI` at `https://api.all-source.xyz/api/v1/webhooks/stripe`, the ten events below, API version `2025-03-31.basil`.
+- Billing Portal configuration `bpc_1UlcJ9LKmF2tPQXlI9TjJkcq` is the account default (portal sessions use the default). It allows switching between the six plan prices with immediate invoiced proration, cancels at period end, and returns to `https://all-source.xyz/dashboard/billing`. Any other product on the account that opens a portal session without a configuration gets this one.
+- `BUILDPUBLIC50` must be created by the owner in the dashboard: 50% off for six months, restricted to the Indie Monthly product `prod_VnCh1LtoaBwBl4`.
+- The secret key (full access except money movement), webhook signing secret, plan price map and pack price map are in the 1Password item "Stripe - All Source". The production control plane holds `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_MAP` and `STRIPE_EGRESS_PACK_PRICE_MAP` from that item since release v147; `STRIPE_CHECKOUT_ENABLED` is still unset.
+
+Live `STRIPE_PRICE_MAP`:
+
+```json
+{"indie:annual":"price_1UlcI5LKmF2tPQXlhPZmyh5u","indie:monthly":"price_1UlcI5LKmF2tPQXlK0QP2So7","scale:annual":"price_1UlcI9LKmF2tPQXlKtJB0s52","scale:monthly":"price_1UlcI8LKmF2tPQXl7XjgplGa","studio:annual":"price_1UlcI7LKmF2tPQXlxhc9ZS4X","studio:monthly":"price_1UlcI6LKmF2tPQXlPfmdYCTZ"}
+```
+
+Load secrets with a guard that refuses empty values: when the 1Password CLI times out, `op` prints nothing and `fly secrets import` sets empty secrets.
+
 ## Stripe sandbox (11 December 2026)
 
 The migration hub copied the store into the Stripe sandbox of account `acct_1UkqKQDG16Atpfcq` (All Source, WOLVEN TECH), and the Lemon Squeezy Migration Toolkit app is installed on the live account.
