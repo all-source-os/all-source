@@ -176,12 +176,12 @@ func (s *jwksServer) fetcher(allow func(netip.Addr) bool) *jwksFetcher {
 func syncResult(t *testing.T, recorder *httptest.ResponseRecorder) *jwksSyncResult {
 	t.Helper()
 	var body struct {
-		Result *jwksSyncResult `json:"result"`
+		Status *jwksSyncStatus `json:"status"`
 	}
-	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &body) != nil || body.Result == nil {
+	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &body) != nil || body.Status == nil || body.Status.Last == nil || body.Status.NextDueAt == "" {
 		t.Fatalf("sync: %d %s", recorder.Code, recorder.Body)
 	}
-	return body.Result
+	return body.Status.Last
 }
 
 func TestJWKSSourceAgainstCore(t *testing.T) {

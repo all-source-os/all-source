@@ -758,7 +758,9 @@ func (cp *ControlPlane) syncClientKeySource(c *gin.Context) {
 		clientKeyWriteFailure(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"tenant_id": tenant, "result": result})
+	// The answer has the shape of GET's status, with last = this sync.
+	c.JSON(http.StatusOK, gin.H{"tenant_id": tenant, "status": jwksSyncStatus{Version: 1,
+		NextDueAt: time.Now().UTC().Add(jwksSyncInterval).Format(time.RFC3339Nano), Last: result}})
 }
 
 // manualSyncLimiter spaces on-demand syncs per tenant on this machine.

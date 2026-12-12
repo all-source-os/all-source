@@ -755,7 +755,7 @@ paths:
             type: string
       responses:
         "200":
-          description: "{tenant_id, result} with outcome, registered, revoked, deferred and skipped kids"
+          description: "{tenant_id, status: {next_due_at, last}}; last is this sync: outcome, registered, revoked, deferred and skipped kids"
         "409":
           description: sync_in_progress
         "429":
