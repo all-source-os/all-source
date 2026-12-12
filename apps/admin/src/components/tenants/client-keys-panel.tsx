@@ -30,6 +30,7 @@ import {
   fetchClientKeys,
   parsePublicJwk,
   type RegisterClientKeyResult,
+  type RevokeClientKeyResult,
   registerClientKey,
   revokeClientKey,
 } from "@/lib/tenants-api";
@@ -76,16 +77,20 @@ interface ClientKeysPanelProps {
 
 export function ClientKeysPanel({ tenantId, tenantName }: ClientKeysPanelProps) {
   const [keys, setKeys] = useState<ClientKey[]>([]);
+  const [eventCount, setEventCount] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadKeys = useCallback(async () => {
     setIsLoading(true);
     try {
-      setKeys(await fetchClientKeys(tenantId));
+      const list = await fetchClientKeys(tenantId);
+      setKeys(list.keys);
+      setEventCount(list.eventCount);
       setLoadError(null);
     } catch (err) {
       setKeys([]);
+      setEventCount(null);
       setLoadError(err instanceof Error ? err.message : "Failed to load client keys");
     } finally {
       setIsLoading(false);
@@ -145,6 +150,8 @@ export function ClientKeysPanel({ tenantId, tenantName }: ClientKeysPanelProps) 
   // ── Revoke ──────────────────────────────────────────────────────────
   const [revokeTarget, setRevokeTarget] = useState<ClientKey | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
+  const [revokeCascade, setRevokeCascade] = useState(true);
+  const [revokeResult, setRevokeResult] = useState<RevokeClientKeyResult | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const confirmRevoke = useCallback(async () => {
@@ -152,7 +159,7 @@ export function ClientKeysPanel({ tenantId, tenantName }: ClientKeysPanelProps) 
     setRevokeBusy(true);
     setRevokeError(null);
     try {
-      await revokeClientKey(tenantId, revokeTarget.kid);
+      setRevokeResult(await revokeClientKey(tenantId, revokeTarget.kid, revokeCascade));
       setRevokeTarget(null);
       await loadKeys();
     } catch (err) {
@@ -160,7 +167,14 @@ export function ClientKeysPanel({ tenantId, tenantName }: ClientKeysPanelProps) 
     } finally {
       setRevokeBusy(false);
     }
-  }, [tenantId, revokeTarget, loadKeys]);
+  }, [tenantId, revokeTarget, revokeCascade, loadKeys]);
+
+  const openRevoke = (key: ClientKey) => {
+    setRevokeError(null);
+    setRevokeCascade(true);
+    setRevokeTarget(key);
+  };
+  const revokeDescendants = revokeTarget?.descendants ?? [];
 
   const closeRevoke = () => {
     if (revokeBusy) return;
@@ -178,9 +192,34 @@ export function ClientKeysPanel({ tenantId, tenantName }: ClientKeysPanelProps) 
         <CardDescription>
           Registered ES256 public keys. A client signs a 60-second JWT with the private key; the
           gateway checks it against the key registered here. Role and scopes come from this record.
+          {eventCount !== null && (
+            <span className="block mt-1" data-testid="client-keys-history-count">
+              Key history: {eventCount} of 1,000 entries (self-serve writes stop at 900).
+            </span>
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-8">
+        {revokeResult && (
+          <div
+            className="flex items-start justify-between gap-2 rounded-md border p-3 text-sm"
+            data-testid="client-key-revoke-result"
+          >
+            <span>
+              {revokeResult.already_revoked ? "Already revoked: " : "Revoked: "}
+              <span className="font-mono break-all">{revokeResult.kid}</span>
+              {revokeResult.cascaded.length > 0 && (
+                <>
+                  . Successors revoked ({revokeResult.cascaded.length}):{" "}
+                  <span className="font-mono break-all">{revokeResult.cascaded.join(", ")}</span>
+                </>
+              )}
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setRevokeResult(null)}>
+              Dismiss
+            </Button>
+          </div>
+        )}
         <section className="space-y-3" data-testid="client-keys-list">
           {isLoading ? (
             <div className="space-y-2" data-testid="client-keys-loading">
@@ -224,11 +263,24 @@ export function ClientKeysPanel({ tenantId, tenantName }: ClientKeysPanelProps) 
                   const keyScopes = Array.isArray(key.scopes) ? key.scopes : [];
                   return (
                     <TableRow key={key.kid} data-testid={`client-key-row-${key.kid}`}>
-                      <TableCell className="font-medium">{key.client_id || "—"}</TableCell>
+                      <TableCell className="font-medium">
+                        {key.client_id || "—"}
+                        {key.source && (
+                          <p className="text-xs font-normal text-muted-foreground">
+                            via {key.source}
+                          </p>
+                        )}
+                      </TableCell>
                       <TableCell>
                         <span className="font-mono text-xs break-all" title={key.kid}>
                           {key.kid}
                         </span>
+                        {key.registered_by_kid && (
+                          <p className="text-xs text-muted-foreground">
+                            rotated from{" "}
+                            <span className="font-mono break-all">{key.registered_by_kid}</span>
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
@@ -261,20 +313,26 @@ export function ClientKeysPanel({ tenantId, tenantName }: ClientKeysPanelProps) 
                         )}
                       </TableCell>
                       <TableCell className="text-right">
-                        {!key.revoked && (
+                        {!key.revoked ? (
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => {
-                              setRevokeError(null);
-                              setRevokeTarget(key);
-                            }}
+                            onClick={() => openRevoke(key)}
                             data-testid={`client-key-revoke-btn-${key.kid}`}
                           >
                             <Trash2 className="mr-2 h-4 w-4" />
                             Revoke
                           </Button>
-                        )}
+                        ) : (key.descendants?.length ?? 0) > 0 ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openRevoke(key)}
+                            data-testid={`client-key-revoke-successors-btn-${key.kid}`}
+                          >
+                            Revoke successors ({key.descendants?.length})
+                          </Button>
+                        ) : null}
                       </TableCell>
                     </TableRow>
                   );
@@ -389,15 +447,52 @@ export function ClientKeysPanel({ tenantId, tenantName }: ClientKeysPanelProps) 
           />
           <Card className="relative z-50 w-full max-w-md mx-4">
             <CardHeader>
-              <CardTitle>Revoke client key</CardTitle>
+              <CardTitle>
+                {revokeTarget.revoked ? "Revoke successors" : "Revoke client key"}
+              </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
               <p className="text-sm text-muted-foreground">
-                Revoke <strong>{revokeTarget.client_id || "this key"}</strong> on {tenantName}? Its
-                tokens are refused from then on. A revoked key cannot be registered again; the
-                client needs a new keypair.
+                {revokeTarget.revoked ? (
+                  <>
+                    This key is already revoked. Its active successors on {tenantName} are revoked
+                    now.
+                  </>
+                ) : (
+                  <>
+                    Revoke <strong>{revokeTarget.client_id || "this key"}</strong> on {tenantName}?
+                    Its tokens are refused from then on. A revoked key cannot be registered again;
+                    the client needs a new keypair.
+                  </>
+                )}
               </p>
               <p className="font-mono text-xs break-all">{revokeTarget.kid}</p>
+              {revokeDescendants.length > 0 && (
+                <div
+                  className="space-y-1 rounded-md border p-2"
+                  data-testid="client-key-cascade-preview"
+                >
+                  {!revokeTarget.revoked && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={revokeCascade}
+                        onChange={(e) => setRevokeCascade(e.target.checked)}
+                        data-testid="client-key-cascade-toggle"
+                      />
+                      Also revoke {revokeDescendants.length} active successor
+                      {revokeDescendants.length === 1 ? "" : "s"}
+                    </label>
+                  )}
+                  <ul className="space-y-0.5">
+                    {revokeDescendants.map((kid) => (
+                      <li key={kid} className="font-mono text-xs break-all">
+                        {kid}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {revokeError && (
                 <p className="text-sm text-red-500" data-testid="client-key-revoke-error">
                   {revokeError}

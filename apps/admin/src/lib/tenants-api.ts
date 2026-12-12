@@ -271,8 +271,8 @@ export async function unsuspendTenant(id: string): Promise<void> {
 }
 
 // ── Registered client keys (operator-only ES256 registration) ─────────
-// Routes: apps/control-plane/client_keys_admin.go. Registration is an operator
-// action by design; tenants cannot register their own keys.
+// Routes: apps/control-plane/client_keys_admin.go. The tenant owner manages the
+// same stream from the dashboard (ADR-022); these are the operator override.
 
 /** The managed key scopes the Control Plane accepts (managed_keys.go validKeyScopes). */
 export const CLIENT_KEY_SCOPES = [
@@ -308,6 +308,16 @@ export interface ClientKey {
   revoked_at?: string;
   revoked_by?: string;
   jwk?: PublicJwk;
+  source?: "operator" | "owner" | "key" | "jwks";
+  registered_by_kid?: string;
+  cascade_of?: string;
+  /** Active kids reachable through registered_by_kid, revoked links included. */
+  descendants?: string[];
+}
+
+export interface ClientKeyList {
+  keys: ClientKey[];
+  eventCount: number | null;
 }
 
 export type ClientKeyState = "active" | "revoked" | "invalid" | "inactive";
@@ -339,6 +349,7 @@ export interface RevokeClientKeyResult {
   tenant_id: string;
   revoked_at?: string;
   already_revoked?: boolean;
+  cascaded: string[];
 }
 
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
@@ -399,13 +410,19 @@ function clientKeysUrl(tenantId: string, kid?: string): string {
   return kid ? `${base}/${encodeURIComponent(kid)}` : base;
 }
 
-export async function fetchClientKeys(tenantId: string): Promise<ClientKey[]> {
+export async function fetchClientKeys(tenantId: string): Promise<ClientKeyList> {
   const res = await fetch(clientKeysUrl(tenantId), { credentials: "include" });
   if (!res.ok) {
     throw new Error(await clientKeyError(res, "load client keys"));
   }
   const data = (await res.json()) ?? {};
-  return asList<ClientKey>(data, "client_keys");
+  return {
+    keys: asList<ClientKey>(data, "client_keys").map((key) => ({
+      ...key,
+      descendants: asList<string>(key.descendants).filter((kid) => typeof kid === "string"),
+    })),
+    eventCount: typeof data.event_count === "number" ? data.event_count : null,
+  };
 }
 
 export async function registerClientKey(
@@ -428,18 +445,77 @@ export async function registerClientKey(
   return res.json();
 }
 
+/**
+ * `cascade` omitted lets the Control Plane default it: true for an active kid,
+ * false for a revoked one.
+ */
 export async function revokeClientKey(
   tenantId: string,
-  kid: string
+  kid: string,
+  cascade?: boolean
 ): Promise<RevokeClientKeyResult> {
-  const res = await fetch(clientKeysUrl(tenantId, kid), {
+  const query = cascade === undefined ? "" : `?cascade=${cascade}`;
+  const res = await fetch(`${clientKeysUrl(tenantId, kid)}${query}`, {
     method: "DELETE",
     credentials: "include",
   });
   if (!res.ok) {
     throw new Error(await clientKeyError(res, "revoke client key"));
   }
-  return res.json();
+  const data = (await res.json()) ?? {};
+  return { ...data, cascaded: asList<string>(data, "cascaded") };
+}
+
+// ── Owner invitation (ADR-022 §4) ─────────────────────────────────────
+// For a tenant with no team administrator. The token is shown once and handed
+// to the new owner out of band; it is accepted through the dashboard join flow.
+
+export interface OwnerInvitation {
+  token: string;
+  email: string;
+  expires_at: string;
+}
+
+function ownerInvitationsUrl(tenantId: string): string {
+  return `${getApiUrl()}/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/owner-invitations`;
+}
+
+export async function issueOwnerInvitation(
+  tenantId: string,
+  email: string
+): Promise<OwnerInvitation> {
+  const res = await fetch(ownerInvitationsUrl(tenantId), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  });
+  if (!res.ok) {
+    throw new Error(await clientKeyError(res, "issue owner invitation"));
+  }
+  const data = (await res.json()) ?? {};
+  if (typeof data.token !== "string" || !data.token) {
+    throw new Error("Failed to issue owner invitation: no token returned");
+  }
+  return {
+    token: data.token,
+    email: String(data.email ?? ""),
+    expires_at: String(data.expires_at ?? ""),
+  };
+}
+
+/** Removes every pending operator-issued invitation; answers how many went. */
+export async function withdrawOwnerInvitations(tenantId: string): Promise<number> {
+  const res = await fetch(ownerInvitationsUrl(tenantId), {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(await clientKeyError(res, "withdraw owner invitations"));
+  }
+  if (res.status === 204) return 0;
+  const data = (await res.json().catch(() => null)) ?? {};
+  return typeof data.withdrawn === "number" ? data.withdrawn : 0;
 }
 
 // ── List fetcher ──────────────────────────────────────────────────────

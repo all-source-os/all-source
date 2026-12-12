@@ -39,6 +39,7 @@ import { HealthChip } from "@/components/fleet/health-chip";
 import { ClientKeysPanel } from "@/components/tenants/client-keys-panel";
 import { CommsPanel } from "@/components/tenants/comms-panel";
 import { OperationsPanel } from "@/components/tenants/operations-panel";
+import { OwnerInvitationPanel } from "@/components/tenants/owner-invitation-panel";
 import { TenantHealthPanel } from "@/components/tenants/tenant-health-panel";
 import { UsageBar } from "@/components/tenants/usage-bar";
 import { ViewAsButton } from "@/components/tenants/view-as-button";
@@ -576,6 +577,8 @@ export default function TenantDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      <OwnerInvitationPanel tenantId={tenant.id} />
 
       {/* API keys */}
       <Card data-testid="tenant-apikeys-card">

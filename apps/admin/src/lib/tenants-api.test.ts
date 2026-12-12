@@ -4,9 +4,11 @@ import {
   type ClientKey,
   clientKeyState,
   fetchClientKeys,
+  issueOwnerInvitation,
   parsePublicJwk,
   registerClientKey,
   revokeClientKey,
+  withdrawOwnerInvitations,
 } from "./tenants-api";
 
 const X = "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU";
@@ -74,17 +76,22 @@ describe("client key fetchers", () => {
   test("lists the tenant's keys from the client_keys wrapper", async () => {
     stubFetch(200, {
       tenant_id: "acme",
-      client_keys: [{ kid: "abc", revoked: false, invalid: false, active: true }],
+      event_count: 7,
+      client_keys: [
+        { kid: "abc", revoked: false, invalid: false, active: true, descendants: ["def"] },
+      ],
     });
-    const keys = await fetchClientKeys("acme");
+    const { keys, eventCount } = await fetchClientKeys("acme");
     expect(keys).toHaveLength(1);
     expect(keys[0]?.kid).toBe("abc");
+    expect(keys[0]?.descendants).toEqual(["def"]);
+    expect(eventCount).toBe(7);
     expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants/acme/client-keys");
   });
 
   test("a null list body resolves to an empty array", async () => {
     stubFetch(200, { tenant_id: "acme", client_keys: null });
-    expect(await fetchClientKeys("acme")).toEqual([]);
+    expect(await fetchClientKeys("acme")).toEqual({ keys: [], eventCount: null });
   });
 
   test("register posts exactly {client_id, jwk, scopes}", async () => {
@@ -127,6 +134,16 @@ describe("client key fetchers", () => {
     expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants/acme/client-keys/a%2Fb");
   });
 
+  test("revoke passes the cascade parameter and returns the cascaded kids", async () => {
+    stubFetch(200, { kid: "abc", already_revoked: true, cascaded: ["def", "ghi"] });
+    const result = await revokeClientKey("acme", "abc", true);
+    expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants/acme/client-keys/abc?cascade=true");
+    expect(result.cascaded).toEqual(["def", "ghi"]);
+    stubFetch(200, { kid: "abc", revoked_at: "2026-12-11T00:00:00Z" });
+    expect((await revokeClientKey("acme", "abc", false)).cascaded).toEqual([]);
+    expect(calls[0]?.url).toEndWith("/client-keys/abc?cascade=false");
+  });
+
   test("a non-JSON error body falls back to the status", async () => {
     stubFetch(503, "upstream down");
     await expect(revokeClientKey("acme", "abc")).rejects.toThrow(
@@ -144,5 +161,39 @@ describe("client key fetchers", () => {
       "schemas:read",
       "schemas:write",
     ]);
+  });
+});
+
+describe("owner invitation", () => {
+  test("issue posts the lower-cased email and returns the one-time token", async () => {
+    stubFetch(201, {
+      token: "t".repeat(32),
+      email: "owner@example.com",
+      expires_at: "2026-12-14T00:00:00Z",
+    });
+    const invitation = await issueOwnerInvitation("onboard-acme", " Owner@Example.com ");
+    expect(invitation.token).toBe("t".repeat(32));
+    expect(calls[0]?.init?.method).toBe("POST");
+    expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants/onboard-acme/owner-invitations");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ email: "owner@example.com" });
+  });
+
+  test("issue surfaces team_has_admin", async () => {
+    stubFetch(409, { error: "team_has_admin", message: "this tenant already has an owner" });
+    await expect(issueOwnerInvitation("acme", "a@b.co")).rejects.toThrow(
+      "Failed to issue owner invitation: this tenant already has an owner"
+    );
+  });
+
+  test("issue refuses an answer without a token", async () => {
+    stubFetch(201, { email: "a@b.co" });
+    await expect(issueOwnerInvitation("acme", "a@b.co")).rejects.toThrow("no token");
+  });
+
+  test("withdraw sends DELETE and returns the count", async () => {
+    stubFetch(200, { withdrawn: 2 });
+    expect(await withdrawOwnerInvitations("acme")).toBe(2);
+    expect(calls[0]?.init?.method).toBe("DELETE");
+    expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants/acme/owner-invitations");
   });
 });
