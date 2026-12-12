@@ -237,6 +237,14 @@ jobs:
       - name: Verify public backdrop matches supplied logo
         run: bun --cwd apps/web test src/__tests__/brand-background.test.ts
 
+      - name: Verify client-keys dashboard page and proxy
+        working-directory: apps/web
+        run: timeout -k 15 240 bunx vitest run src/__tests__/client-keys-proxy.test.ts src/__tests__/client-keys-ui.test.tsx
+
+      - name: Verify admin client-keys and owner-invitation API calls
+        working-directory: apps/admin
+        run: timeout -k 15 120 bun test src/lib/tenants-api.test.ts
+
   admin-regional-pricing:
     name: Admin Regional Pricing
     needs: [workflow-lint, workflow-validate, changes]

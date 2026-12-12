@@ -410,7 +410,7 @@ func skipAllowed(source *clientKeySource, last *jwksSyncResult, notModified bool
 }
 
 // syncSource runs one sync of tenant's source and answers its result.
-func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *clientKeySource, last *jwksSyncResult, renew func() bool) *jwksSyncResult {
+func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *clientKeySource, last *jwksSyncResult, renew func() error) *jwksSyncResult {
 	now := time.Now().UTC()
 	result := &jwksSyncResult{At: now.Format(time.RFC3339Nano), Kids: []string{}}
 	etag := ""
@@ -449,8 +449,8 @@ func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *c
 	landed, err := a.writeClientKeyEvents(ctx, tenant, clientKeySourceJWKS, func(ledger *clientKeyLedger) ([]clientKeyWrite, error) {
 		// Renewed before every write attempt: a sync that lost its claim
 		// writes nothing.
-		if !renew() {
-			return nil, errSyncClaimed
+		if err := renew(); err != nil {
+			return nil, err
 		}
 		result.Registered, result.Revoked, result.Deferred = nil, nil, nil
 		allowance := ledger.automatedAllowance()
@@ -532,14 +532,6 @@ func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *c
 	return result
 }
 
-func sameSyncResult(a, b *jwksSyncResult) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.Outcome == b.Outcome && a.ETag == b.ETag && slices.Equal(a.Kids, b.Kids) &&
-		len(a.Registered) == 0 && len(a.Revoked) == 0 && len(a.Deferred) == len(b.Deferred)
-}
-
 // runSourceSync claims the tenant through its status record, syncs, and
 // records the outcome. due=false runs even before next_due_at (on demand).
 func (cp *ControlPlane) runSourceSync(ctx context.Context, tenant string, due bool) (*jwksSyncResult, error) {
@@ -580,7 +572,7 @@ func (cp *ControlPlane) runSourceSync(ctx context.Context, tenant string, due bo
 	}
 	// renew extends this machine's claim; it fails once another machine
 	// has taken the tenant over after a lapse.
-	renew := func() bool {
+	renew := func() error {
 		return editConfig(ctx, cp, clientKeyStatusConfigKey(tenant), "jwks-sync", func(status *jwksSyncStatus, _ bool) (bool, error) {
 			if status.RunningUntil != claimUntil {
 				return false, errSyncClaimed
@@ -588,7 +580,7 @@ func (cp *ControlPlane) runSourceSync(ctx context.Context, tenant string, due bo
 			status.RunningUntil = time.Now().UTC().Add(jwksClaimTTL).Format(time.RFC3339Nano)
 			claimUntil = status.RunningUntil
 			return true, nil
-		}) == nil
+		})
 	}
 	result := cp.syncSource(ctx, tenant, &source, last, renew)
 	if result.Outcome == "claim_lost" {
@@ -601,9 +593,7 @@ func (cp *ControlPlane) runSourceSync(ctx context.Context, tenant string, due bo
 		status.Version = 1
 		status.RunningUntil = ""
 		status.NextDueAt = time.Now().UTC().Add(jwksSyncInterval).Format(time.RFC3339Nano)
-		if !sameSyncResult(result, status.Last) {
-			status.Last = result
-		}
+		status.Last = result
 		return true, nil
 	})
 	return result, err

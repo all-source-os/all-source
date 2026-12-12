@@ -224,8 +224,12 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 		t.Fatalf("a JWKS key authenticates: %d %s", recorder.Code, recorder.Body)
 	}
 	hits := server.hits.Load()
-	if result := sync(); result.Outcome != "ok" || len(result.Registered) != 0 || server.hits.Load() != hits+1 {
-		t.Fatalf("an unchanged document: %+v", result)
+	unchanged := sync()
+	if unchanged.Outcome != "ok" || len(unchanged.Registered) != 0 || server.hits.Load() != hits+1 {
+		t.Fatalf("an unchanged document: %+v", unchanged)
+	}
+	if recorder := s.do(t, owner, http.MethodGet, sourcePath, "", nil); !strings.Contains(recorder.Body.String(), unchanged.At) {
+		t.Fatalf("the stored status must show the latest sync time %s: %s", unchanged.At, recorder.Body)
 	}
 	if recorder := s.do(t, owner, http.MethodPost, sourcePath+"/sync", "", nil); recorder.Code != http.StatusTooManyRequests {
 		t.Fatalf("on-demand sync spacing: %d", recorder.Code)

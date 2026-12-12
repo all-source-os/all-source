@@ -118,6 +118,7 @@ const MESSAGES: Record<string, string> = {
   authority_unavailable: "The key service is briefly unavailable. Try again in a few seconds.",
   source_limit: "The JWKS source service is full. Contact support.",
   sync_too_soon: "A sync ran less than a minute ago. Wait a minute and sync again.",
+  sync_in_progress: "A sync of this source is already running. Try again in a minute.",
   unavailable: "The key service could not be reached. Try again.",
   not_found: "That action is not available.",
 };
