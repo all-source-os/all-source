@@ -9,11 +9,9 @@
 # STATELESS in production: this app runs http+hosted mode (CORE_URL +
 # PRIME_API_KEY set as Fly secrets), so it owns no durable store — every request
 # is served tenant-scoped through HostedPrime over the remote Core. The embedded
-# Prime store is never opened in this mode (see main.rs), so the volume below is
-# MOUNTED BUT UNUSED. It is retained only because removing a mount from a live
-# machine requires destroying + recreating it (prod downtime); dropping the
-# prime_data volume is a deferred follow-up. PRIME_DATA_DIR is the embedded
-# stdio binary's default; unused in hosted mode.
+# Prime store is never opened in this mode (see main.rs), so the app has no
+# volume. PRIME_DATA_DIR is the embedded stdio binary's default; unused in
+# hosted mode. One machine: 2 public requests in the 7 days to 2026-12-12.
 
 app = "allsource-prime"
 primary_region = "iad"
@@ -52,9 +50,3 @@ primary_region = "iad"
   size = "shared-cpu-1x"
   # Peak RSS 15 MB over 2 days (2026-11-08).
   memory = "256mb"
-
-# Mounted but UNUSED in hosted mode (see header). Retained so deploys don't have
-# to destroy+recreate the live machine; remove in a maintenance window.
-[mounts]
-  source = "prime_data"
-  destination = "/data"
