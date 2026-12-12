@@ -2,8 +2,15 @@ package usecases
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/allsource/control-plane/internal/application/dto"
+	"github.com/allsource/control-plane/internal/domain/entities"
+	"github.com/allsource/control-plane/internal/domain/repositories"
 	"github.com/allsource/control-plane/internal/infrastructure/clients"
 )
 
@@ -26,5 +33,42 @@ func TestMemberCountsSupportAtomicTeamState(t *testing.T) {
 	}
 	if _, ok := memberCountFromCore(t.Context(), memberCountCore{value: map[string]any{"schema_version": 3, "members": members}}, "team"); ok {
 		t.Fatal("accepted unknown team state")
+	}
+}
+
+func (m memberCountCore) GetTenantStats(context.Context, string) (*clients.TenantStatsResponse, error) {
+	return nil, errors.New("no stats")
+}
+
+type detailTenants struct {
+	repositories.TenantRepository
+}
+
+func (detailTenants) FindByID(id string) (*entities.Tenant, error) {
+	return &entities.Tenant{ID: id, Metadata: map[string]any{"member_count": 7.0}}, nil
+}
+
+func TestAdminTenantDetailListsTheMembersItCounts(t *testing.T) {
+	owner := map[string]any{"user_id": "oauth:google:owner", "email": "owner@example.test", "name": "Owner", "role": "admin", "joined_at": "2026-12-12T00:00:00Z"}
+	for _, value := range []any{[]any{owner}, map[string]any{"schema_version": 2, "members": []any{owner}, "invitations": map[string]any{}}} {
+		detail, err := NewGetAdminTenantDetailUseCase(detailTenants{}, memberCountCore{value: value}).Execute(t.Context(), "tenant")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []dto.AdminTenantMember{{ID: "oauth:google:owner", Email: "owner@example.test", Name: "Owner", Role: "admin", JoinedAt: "2026-12-12T00:00:00Z"}}
+		if detail.MemberCount != 1 || !reflect.DeepEqual(detail.Members, want) {
+			t.Fatalf("members %+v, count %d", detail.Members, detail.MemberCount)
+		}
+	}
+	detail, err := NewGetAdminTenantDetailUseCase(detailTenants{}, memberCountCore{value: nil}).Execute(t.Context(), "tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.MemberCount != 0 || !strings.Contains(string(body), `"members":[]`) {
+		t.Fatalf("an unset team must answer an empty list, not null: %s", body)
 	}
 }

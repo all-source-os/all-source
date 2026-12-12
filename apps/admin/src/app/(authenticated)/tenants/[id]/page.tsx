@@ -60,6 +60,7 @@ import {
   type TenantInvoice,
   type TenantStatus,
   type TenantUsage,
+  tenantMembersView,
   unsuspendTenant,
   updateTenantQuotas,
 } from "@/lib/tenants-api";
@@ -196,7 +197,7 @@ export default function TenantDetailPage() {
 
   // Guard every list (§6) — the fetchers already array-guard, but re-assert here
   // so a stale state shape can never crash a .map.
-  const members = Array.isArray(tenant.members) ? tenant.members : [];
+  const members = tenantMembersView(tenant);
   const apiKeys = Array.isArray(tenant.api_keys) ? tenant.api_keys : [];
   const auditLog = Array.isArray(tenant.audit_log) ? tenant.audit_log : [];
   const daily = Array.isArray(usage?.daily) ? usage.daily : [];
@@ -290,7 +291,7 @@ export default function TenantDetailPage() {
             <div className="flex justify-between">
               <span className="text-sm text-muted-foreground">Members</span>
               <span className="text-sm" data-testid="identity-member-count">
-                {tenant.member_count ?? members.length ?? 0}
+                {members.count}
               </span>
             </div>
             <div className="flex justify-between">
@@ -547,11 +548,18 @@ export default function TenantDetailPage() {
             Members
           </CardTitle>
           <CardDescription>
-            {members.length} member{members.length !== 1 ? "s" : ""}
+            {members.count} member{members.count !== 1 ? "s" : ""}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {members.length === 0 ? (
+          {members.listUnavailable ? (
+            <div className="py-4 text-center text-sm text-muted-foreground">
+              <p>The member list could not be read from Core. Reload to try again.</p>
+              <Button variant="outline" size="sm" className="mt-2" onClick={() => loadData()}>
+                Reload
+              </Button>
+            </div>
+          ) : members.rows.length === 0 ? (
             <p className="text-sm text-muted-foreground py-4 text-center">No members found.</p>
           ) : (
             <Table>
@@ -563,7 +571,7 @@ export default function TenantDetailPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {members.map((member) => (
+                {members.rows.map((member) => (
                   <TableRow key={member.id} data-testid={`member-row-${member.id}`}>
                     <TableCell className="font-medium">{member.email}</TableCell>
                     <TableCell>

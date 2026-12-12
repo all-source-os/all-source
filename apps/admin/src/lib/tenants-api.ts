@@ -184,6 +184,26 @@ export async function fetchTenantDetail(id: string): Promise<TenantDetail> {
   };
 }
 
+export interface TenantMembersView {
+  count: number;
+  rows: TenantMember[];
+  /** The CP counted members but could not list them (Core unreachable). */
+  listUnavailable: boolean;
+}
+
+/**
+ * One member count for the Identity row and the Members card. The CP detail
+ * lists `members` beside `member_count`; when Core could not answer, the count
+ * falls back to the metadata mirror and the list comes back empty.
+ */
+export function tenantMembersView(
+  tenant: Pick<TenantDetail, "members" | "member_count">
+): TenantMembersView {
+  const rows = asList<TenantMember>(tenant.members);
+  const count = tenant.member_count ?? rows.length;
+  return { count, rows, listUnavailable: rows.length === 0 && count > 0 };
+}
+
 // ── Per-tenant invoices (Pillar A — Subscription/billing section) ─────────
 // Same-origin BFF read of the existing admin billing endpoint, filtered to this
 // tenant. Mirrors billing-api.ts fetchInvoices but scoped + array-guarded so the

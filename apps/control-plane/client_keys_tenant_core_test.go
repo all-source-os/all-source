@@ -11,7 +11,10 @@ import (
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-gonic/gin"
 
+	"github.com/allsource/control-plane/internal/application/usecases"
 	"github.com/allsource/control-plane/internal/domain/entities"
+	"github.com/allsource/control-plane/internal/infrastructure/clients"
+	"github.com/allsource/control-plane/internal/infrastructure/persistence"
 	httphandlers "github.com/allsource/control-plane/internal/interfaces/http"
 )
 
@@ -408,6 +411,7 @@ func TestOperatorOwnerInvitationAgainstCore(t *testing.T) {
 		t.Fatalf("accept: %s %v %v", tenant, admitted, err)
 	}
 	assertTeamRole(t, s.cp, placeholder, newOwner, roleAdmin)
+	assertAdminDetailMembers(t, s.cp, placeholder, newOwner)
 	if _, _, err := s.cp.acceptTeamInvitation(t.Context(), lateToken, "oauth:google:late", "late@example.test", "Late"); err == nil {
 		t.Fatal("an owner invitation was accepted after the team got an administrator")
 	}
@@ -440,6 +444,24 @@ func TestOperatorOwnerInvitationAgainstCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertTeamRole(t, s.cp, memberOnly, selfServeMember, roleAdmin)
+}
+
+// assertAdminDetailMembers reads the operator tenant detail through the typed
+// Core client, the path GET /api/v1/admin/tenants/:id serves.
+func assertAdminDetailMembers(t *testing.T, cp *ControlPlane, tenant, admin string) {
+	t.Helper()
+	token, err := cp.authClient.SignAPIKey("synthetic-admin", "test", entities.RoleAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := clients.NewCoreClientWithJWT(cp.client.BaseURL, token)
+	detail, err := usecases.NewGetAdminTenantDetailUseCase(persistence.NewCoreTenantRepository(core), core).Execute(t.Context(), tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.MemberCount != 1 || len(detail.Members) != 1 || detail.Members[0].ID != admin || detail.Members[0].Role != roleAdmin {
+		t.Fatalf("admin detail of %s: count %d, members %+v", tenant, detail.MemberCount, detail.Members)
+	}
 }
 
 func assertTeamRole(t *testing.T, cp *ControlPlane, tenant, subject, role string) {

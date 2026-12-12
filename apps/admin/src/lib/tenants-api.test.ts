@@ -4,10 +4,12 @@ import {
   type ClientKey,
   clientKeyState,
   fetchClientKeys,
+  fetchTenantDetail,
   issueOwnerInvitation,
   parsePublicJwk,
   registerClientKey,
   revokeClientKey,
+  tenantMembersView,
   withdrawOwnerInvitations,
 } from "./tenants-api";
 
@@ -195,5 +197,29 @@ describe("owner invitation", () => {
     expect(await withdrawOwnerInvitations("acme")).toBe(2);
     expect(calls[0]?.init?.method).toBe("DELETE");
     expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants/acme/owner-invitations");
+  });
+});
+
+describe("tenant members", () => {
+  const owner = {
+    id: "oauth:google:owner",
+    email: "owner@example.test",
+    role: "admin",
+    joined_at: "2026-12-12T00:00:00Z",
+  };
+
+  test("the detail keeps the members list the Control Plane counts", async () => {
+    stubFetch(200, { id: "t", member_count: 1, members: [owner] });
+    const view = tenantMembersView(await fetchTenantDetail("t"));
+    expect(view).toEqual({ count: 1, rows: [owner], listUnavailable: false });
+  });
+
+  test("a count without a list is unavailable, not an empty team", () => {
+    expect(tenantMembersView({ member_count: 2, members: [] })).toEqual({
+      count: 2,
+      rows: [],
+      listUnavailable: true,
+    });
+    expect(tenantMembersView({ member_count: 0, members: [] }).listUnavailable).toBe(false);
   });
 });

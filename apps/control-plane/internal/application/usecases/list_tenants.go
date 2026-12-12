@@ -318,18 +318,25 @@ func (uc *ListTenantsUseCase) memberCountForTenant(ctx context.Context, t *entit
 // number of members. ok is false when the client errors so the caller can fall
 // back; a present-but-empty / unset member list is a valid 0 (ok=true).
 func memberCountFromCore(ctx context.Context, core clients.CoreClient, tenantID string) (int, bool) {
+	members, ok := membersFromCore(ctx, core, tenantID)
+	return len(members), ok
+}
+
+// membersFromCore reads team:<id>:members in either stored shape (a bare
+// array, or schema_version 2 state). ok is false when Core errors or the
+// state is unrecognised; an unset list is a valid empty one.
+func membersFromCore(ctx context.Context, core clients.CoreClient, tenantID string) ([]json.RawMessage, bool) {
 	entry, err := core.GetConfig(ctx, teamMembersConfigKey(tenantID))
 	if err != nil {
-		return 0, false
+		return nil, false
 	}
 	if entry == nil || entry.Value == nil {
-		return 0, true // no member list stored yet → a clean 0
+		return nil, true
 	}
-	// entry.Value is the JSON array of members; count its elements without
-	// importing the team-member struct (which lives in package main).
+	// Decoded as raw entries: the team-member struct lives in package main.
 	b, err := json.Marshal(entry.Value)
 	if err != nil {
-		return 0, false
+		return nil, false
 	}
 	var members []json.RawMessage
 	if err := json.Unmarshal(b, &members); err != nil {
@@ -339,11 +346,11 @@ func memberCountFromCore(ctx context.Context, core clients.CoreClient, tenantID 
 			Invitations map[string]json.RawMessage `json:"invitations"`
 		}
 		if json.Unmarshal(b, &state) != nil || state.Version != 2 || state.Members == nil || state.Invitations == nil {
-			return 0, false
+			return nil, false
 		}
 		members = state.Members
 	}
-	return len(members), true
+	return members, true
 }
 
 // extractEventCount reads the events_used from tenant metadata quotas.

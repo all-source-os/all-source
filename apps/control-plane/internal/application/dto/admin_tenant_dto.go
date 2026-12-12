@@ -26,6 +26,19 @@ type AdminTenantDetailResponse struct {
 	// for a zero-usage tenant, never omitted.
 	EventCount  int64 `json:"event_count"`
 	MemberCount int   `json:"member_count"`
+
+	// Members is the team list MemberCount counts. It is [] when Core could
+	// not answer; MemberCount then falls back to the metadata mirror.
+	Members []AdminTenantMember `json:"members"`
+}
+
+// AdminTenantMember is one entry of team:<tenant>:members.
+type AdminTenantMember struct {
+	ID       string `json:"id"`
+	Email    string `json:"email"`
+	Name     string `json:"name,omitempty"`
+	Role     string `json:"role"`
+	JoinedAt string `json:"joined_at"`
 }
 
 // PlanInfo holds plan-level details for a tenant.

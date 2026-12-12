@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/allsource/control-plane/internal/application/dto"
 	"github.com/allsource/control-plane/internal/domain/entities"
@@ -43,12 +44,14 @@ func (uc *GetAdminTenantDetailUseCase) Execute(ctx context.Context, id string) (
 	// mirror on any miss so a count is always a guarded number.
 	events := extractEventCount(tenant)
 	members := extractMemberCount(tenant)
+	list := []dto.AdminTenantMember{}
 	if uc.coreClient != nil {
 		if stats, statsErr := uc.coreClient.GetTenantStats(ctx, id); statsErr == nil && stats != nil {
 			events = stats.EventCount
 		}
-		if n, ok := memberCountFromCore(ctx, uc.coreClient, id); ok {
-			members = n
+		if raw, ok := membersFromCore(ctx, uc.coreClient, id); ok {
+			members = len(raw)
+			list = adminTenantMembers(raw)
 		}
 	}
 
@@ -65,7 +68,27 @@ func (uc *GetAdminTenantDetailUseCase) Execute(ctx context.Context, id string) (
 		Subscription: subscription,
 		EventCount:   events,
 		MemberCount:  members,
+		Members:      list,
 	}, nil
+}
+
+// adminTenantMembers maps stored team members (package main TeamMember) to the
+// admin DTO. An entry that does not decode keeps its slot with empty fields so
+// the list length still equals MemberCount.
+func adminTenantMembers(raw []json.RawMessage) []dto.AdminTenantMember {
+	list := make([]dto.AdminTenantMember, 0, len(raw))
+	for _, entry := range raw {
+		var member struct {
+			UserID   string `json:"user_id"`
+			Email    string `json:"email"`
+			Name     string `json:"name"`
+			Role     string `json:"role"`
+			JoinedAt string `json:"joined_at"`
+		}
+		_ = json.Unmarshal(entry, &member) //nolint:errcheck // undecodable entry keeps an empty slot
+		list = append(list, dto.AdminTenantMember{ID: member.UserID, Email: member.Email, Name: member.Name, Role: member.Role, JoinedAt: member.JoinedAt})
+	}
+	return list
 }
 
 // extractPlanInfoFromTenant pulls plan details from tenant metadata.
