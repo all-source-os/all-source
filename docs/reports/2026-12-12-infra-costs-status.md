@@ -106,7 +106,23 @@ sponsor-ledger-uk#33.
 saved-ledger is not local-first: its nginx proxies every API route to
 `saved-ledger-api.internal`, and `GET /mcp` on savedledger.com was returning 502.
 Its API and Core were started again on 2026-12-13 and stay always-on (+$8.89 a
-month back), until its nginx config is rebuilt to use Flycast.
+month back), until its nginx config is rebuilt to use Flycast. That rebuild is
+wolven-tech/saved-ledger#46: nginx and the API reach their upstreams over
+Flycast, and all three machines stop when idle (a cold `/mcp` answered in 1.9 s).
+
+Later on 2026-12-13:
+
+- **edit-scope-ledger-uk and sponsor-ledger-uk are parked on Cloudflare
+  Workers.** No payment was ever taken on either. Their apex, `www` and `app`
+  hosts are served by a static Worker built from the live Fly image (`app` links
+  redirect to a `/paused` notice), and no route returns `fly-request-id`. The
+  Fly stacks and Core volumes still exist, scaled to zero, so the saving lands
+  only when they are destroyed after a quiet period. The Core data is exported.
+  Configuration: wolven-tech/edit-scope-ledger-uk#57 and sponsor-ledger-uk#34.
+- **talk-run-card-uk caches HTML, 404s and redirects at the edge** (release v34,
+  wolven-tech/talk-run-card-uk#39), so repeat page loads and bot probes no longer
+  wake its web machine. `runmytalk.com` and `talktiming.com` are not proxied by
+  Cloudflare, so their redirects still reach Fly.
 
 ## Sources
 
