@@ -14,9 +14,10 @@ A stopped machine still bills its root filesystem, a few cents a month.
   12-11 (+$6.84 running) and is now stopped between test rounds (−$6.69). Prime went
   from two machines and two volumes to one machine and none (−$2.24). Auth went from
   two machines to one (−$1.94).
-- **Other orgs on the account: −$61.90 a month.** Four idle personal app stacks are
-  stopped (−$35.56), and two test/preview stacks and three orphan volumes are deleted
-  (−$26.34).
+- **Other orgs on the account: about −$53 a month.** Three idle personal app stacks
+  now scale to zero and wake on request (up to −$26.67 while idle), and two
+  test/preview stacks and three orphan volumes are deleted (−$26.34). saved-ledger
+  went back to always-on (below).
 - **Core stays at 12 GB.** It is 80% of the AllSource bill and the only cut there
   worth more than a few dollars. 8 GB does not hold the measured burst (below).
 - **Longhand's API on dedicated CPU costs about $40 a month more than shared.** Its
@@ -83,15 +84,29 @@ a measurement taken inside the machine.
 |---|---|---|
 | `edit-scope-ledger-uk` api + core | stopped (4 API requests in 7 days) | −$8.89 |
 | `talk-run-card-uk` api + core | stopped (3) | −$8.89 |
-| `saved-ledger` api + core | stopped (0) | −$8.89 |
+| `saved-ledger` api + core | stopped (0), restarted 12-13 | $0 |
 | `sponsor-ledger-uk` api + core | stopped (0) | −$8.89 |
 | `wolventech-billing-test` api + core + 1 GB volume | app deleted | −$9.04 |
 | `ready-play-days` api-preview + core-preview + 3 GB volume + web preview | apps deleted | −$16.85 |
 | 3 unattached 1 GB volumes in `aplaceahead-core` and `aplaceahead-recovery` | deleted | −$0.45 |
 
-The stopped stacks start again with `fly machine start <id> -a <app>`. Their web
-apps still suspend and wake on request, but any page that calls the API fails
-until the API and its Core are started.
+Stopping them broke the paid path. The web and app surfaces are static Dioxus
+WASM and work offline, but checkout, checkout verification and entitlement go
+API → Core. Each API reached its Core at `<app>-core.internal`, which bypasses
+the Fly proxy, so a stopped Core never woke; edit-scope's API auto-started on
+2026-12-13 and failed `/ready` every 31 s against it.
+
+Fixed on 2026-12-13 for the three UK ledger stacks: Core got a private Flycast
+TCP service (autostart, stop on idle) and the API calls `<app>-core.flycast`
+with `min_machines_running = 0`. A request to a fully stopped stack answered in
+about 3 s; idle, the stack bills only volumes and root filesystems. Config is in
+wolven-tech/edit-scope-ledger-uk#56, talk-run-card-uk#38 and
+sponsor-ledger-uk#33.
+
+saved-ledger is not local-first: its nginx proxies every API route to
+`saved-ledger-api.internal`, and `GET /mcp` on savedledger.com was returning 502.
+Its API and Core were started again on 2026-12-13 and stay always-on (+$8.89 a
+month back), until its nginx config is rebuilt to use Flycast.
 
 ## Sources
 
@@ -111,4 +126,4 @@ until the API and its Core are started.
 - The Fly invoice. Every figure is list price × what runs.
 - Third-party services billed outside Fly: Nylas, Resend, Lemon Squeezy and Stripe
   fees, domains.
-- Whether anyone relies on the stopped personal stacks.
+- How often the scale-to-zero stacks wake, so the real saving is unmeasured.
