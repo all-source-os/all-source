@@ -99,18 +99,18 @@ By caller, Longhand's tenant: `lh.skill_catalog` 4.68 GB, `lh.member_access` 3.9
 
 | Piece | State on 2026-12-13 | Gap |
 |---|---|---|
-| `deploy/prometheus/bandwidth.rules.yml` | Identical to `tooling/monitor-stack/rules/bandwidth.rules.yml`; `provision_tests.rs` enforces that, and CI runs `promtool test rules` on `bandwidth.rules.test.yml` | Watches `allsource-control-plane` only |
-| Evaluator (`allsource-bandwidth-alerts`, iad) | Machine started 2026-12-12 09:08Z. 19 rules, all `health: ok`, `state: inactive`, last evaluated 03:01Z. Warning at 10 GB/24 h, critical at 50 GB/24 h and at 1 MB/s for 10 minutes, plus a missing-metrics rule | Web and auth are public and unwatched. Web is 25% of current egress |
+| `deploy/prometheus/bandwidth.rules.yml` | Identical to `tooling/monitor-stack/rules/bandwidth.rules.yml`; `provision_tests.rs` enforces that, and CI runs `promtool test rules` on `bandwidth.rules.test.yml` | Closed 2026-12-13: `FleetDailyBandwidthWarning` and `FleetDailyBandwidthCritical` sum `fly_edge_data_out` over every `allsource-*` app at the same 10 GB and 50 GB per 24 h thresholds |
+| Evaluator (`allsource-bandwidth-alerts`, iad) | Machine started 2026-12-12 09:08Z. 19 rules, all `health: ok`, `state: inactive`, last evaluated 03:01Z. Warning at 10 GB/24 h, critical at 50 GB/24 h and at 1 MB/s for 10 minutes, plus a missing-metrics rule | Closed 2026-12-13: the evaluator now federates `fly_edge_data_out` for every `allsource-*` app, so web, auth and admin are scraped. Redeployed; 21 rules, all `health: ok`, `state: inactive`. The fleet daily window fills over the first 24 hours after the deploy |
 | Alert delivery | Email through Alertmanager; 0 notifications and 0 failures since the restart | Delivery not re-proven since the restart. `src/probe.rs` holds a synthetic firing-and-recovery rule for this |
-| Grafana dashboards (Fly managed Grafana, org 1483699) | All six uids present. Availability, Engineering Detail, Traffic & Outage Report and Work Queues match the repo's panel counts | Egress Attribution is v4 (2026-10-26), missing "Wire bytes by caller". Business Questions is v6 (2026-10-25), with the plan-revenue double count |
+| Grafana dashboards (Fly managed Grafana, org 1483699) | All six uids present. Availability, Engineering Detail, Traffic & Outage Report and Work Queues match the repo's panel counts | Closed 2026-12-13: both re-imported from main (`2cc245d6`). Egress Attribution is v5 with "Wire bytes by caller"; Business Questions is v7 with plan revenue counted once per tenant. Panel titles and queries match the repo JSON |
 | History | Fly Prometheus keeps about 10 days; the evaluator's own TSDB keeps 2 days | Month-over-month comparison depends on the dated reports and the Fly invoice |
 
 ## Recommended actions
 
-1. **Re-import Egress Attribution and Business Questions from the repo** (rock).
+1. **Re-import Egress Attribution and Business Questions from the repo** (done 2026-12-13).
    The JSON is reviewed and current; Grafana is behind. Without it, the
    bandwidth-alert email links to a dashboard that cannot name the caller.
-2. **Optionally sum the daily bandwidth rules over every public app** (rock). At
+2. **Sum the daily bandwidth rules over every public app** (done 2026-12-13). At
    today's volumes the control-plane rule covers the realistic failure. A web
    regression would have to send more than 10 GB a day before it cost $6 a month.
 3. **Longhand's `skill_catalog` and `member_access` reads** stay with Longhand,

@@ -41,3 +41,23 @@ groups:
         annotations:
           summary: Control-plane bandwidth measurements are unavailable
           action: Check Fly datasource authentication and metric availability; missing samples do not establish zero usage.
+      - alert: FleetDailyBandwidthWarning
+        expr: sum(increase(fly_edge_data_out{app=~"allsource-.*"}[24h])) > 10000000000
+        for: 5m
+        labels:
+          severity: warning
+          service: allsource-fleet
+        annotations:
+          summary: Edge output across all public AllSource apps exceeded 10 GB in 24 hours
+          action: Open Engineering Detail, Traffic by app and region, to find the app sending the bytes. For the control plane, continue in Egress Attribution.
+          dashboard: https://fly-metrics.net/d/allsource-engineering?orgId=1483699
+      - alert: FleetDailyBandwidthCritical
+        expr: sum(increase(fly_edge_data_out{app=~"allsource-.*"}[24h])) > 50000000000
+        for: 5m
+        labels:
+          severity: critical
+          service: allsource-fleet
+        annotations:
+          summary: Edge output across all public AllSource apps exceeded 50 GB in 24 hours
+          action: Open Engineering Detail, Traffic by app and region, to find the app sending the bytes, then contain that app's source of traffic.
+          dashboard: https://fly-metrics.net/d/allsource-engineering?orgId=1483699

@@ -100,3 +100,53 @@ tests:
             exp_annotations:
               summary: Control-plane bandwidth measurements are unavailable
               action: Check Fly datasource authentication and metric availability; missing samples do not establish zero usage.
+  - name: fleet rules sum every public app
+    interval: 1m
+    input_series:
+      - series: 'fly_edge_data_out{app="allsource-web", instance="one"}'
+        values: '0+40000000x180'
+      - series: 'fly_edge_data_out{app="allsource-auth", instance="one"}'
+        values: '0+30000000x180'
+      - series: 'fly_edge_data_out{app="allsource-control-plane", instance="one"}'
+        values: '0+600000x180'
+      - series: 'fly_edge_data_out{app="other-org-app", instance="one"}'
+        values: '0+300000000x180'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: FleetDailyBandwidthWarning
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: FleetDailyBandwidthWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: allsource-fleet
+            exp_annotations:
+              summary: Edge output across all public AllSource apps exceeded 10 GB in 24 hours
+              action: Open Engineering Detail, Traffic by app and region, to find the app sending the bytes. For the control plane, continue in Egress Attribution.
+              dashboard: https://fly-metrics.net/d/allsource-engineering?orgId=1483699
+      - eval_time: 180m
+        alertname: FleetDailyBandwidthCritical
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: ControlPlaneDailyBandwidthWarning
+        exp_alerts: []
+  - name: fleet critical fires on runaway web traffic
+    interval: 1m
+    input_series:
+      - series: 'fly_edge_data_out{app="allsource-web", instance="one"}'
+        values: '0+300000000x180'
+    alert_rule_test:
+      - eval_time: 180m
+        alertname: FleetDailyBandwidthCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: allsource-fleet
+            exp_annotations:
+              summary: Edge output across all public AllSource apps exceeded 50 GB in 24 hours
+              action: Open Engineering Detail, Traffic by app and region, to find the app sending the bytes, then contain that app's source of traffic.
+              dashboard: https://fly-metrics.net/d/allsource-engineering?orgId=1483699
+      - eval_time: 180m
+        alertname: ControlPlaneDailyBandwidthCritical
+        exp_alerts: []

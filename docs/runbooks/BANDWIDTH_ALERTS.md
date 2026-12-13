@@ -16,6 +16,11 @@ invoice reconciliation or a determination that usage is abusive.
 | Daily critical | More than 50 GB in rolling 24 hours | 5 minutes |
 | Sustained critical | More than 1 MB/s, averaged over 5 minutes | 10 minutes |
 | Missing measurements | No edge-output samples for 15 minutes | 5 minutes |
+| Fleet daily warning | More than 10 GB in rolling 24 hours, summed over every `allsource-*` app | 5 minutes |
+| Fleet daily critical | More than 50 GB in rolling 24 hours, summed over every `allsource-*` app | 5 minutes |
+
+The first four watch `allsource-control-plane` and link to Egress Attribution.
+The fleet rules link to Engineering Detail, whose traffic panel names the app.
 
 These are initial operational thresholds. Review them against measured successful
 workload after the read optimizations are deployed. The rules aggregate instances

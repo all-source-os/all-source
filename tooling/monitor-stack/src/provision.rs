@@ -103,6 +103,9 @@ pub fn email_config(from: &str, to: &str, password_file: &str, dashboard: &str) 
         "inhibit_rules": [{
             "source_matchers": ["alertname=ControlPlaneDailyBandwidthCritical"],
             "target_matchers": ["alertname=ControlPlaneDailyBandwidthWarning"], "equal": ["service"]
+        }, {
+            "source_matchers": ["alertname=FleetDailyBandwidthCritical"],
+            "target_matchers": ["alertname=FleetDailyBandwidthWarning"], "equal": ["service"]
         }]
     })
 }
