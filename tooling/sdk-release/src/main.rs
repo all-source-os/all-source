@@ -91,9 +91,16 @@ fn status(root: &Path, version: Option<&str>) -> Res<ExitCode> {
     for s in sdk::ALL {
         let head = head_version(root, s)?;
         let want = version.unwrap_or(&head);
-        let state = match published(s, want)? {
-            true => "published",
-            false => "missing",
+        let tagged = || -> Res<bool> {
+            let t = s.tags(want).pop().unwrap_or_default();
+            Ok(!git(root, &["ls-remote", "origin", &format!("refs/tags/{t}")])?.is_empty())
+        };
+        let state = if !s.probe_before_tag() && !tagged()? {
+            "untagged"
+        } else if published(s, want)? {
+            "published"
+        } else {
+            "missing"
         };
         println!("{:<11} {:<9} {:<9} {state}", s.name(), head, want);
     }
@@ -124,7 +131,7 @@ fn release(root: &Path, version: &str, sdks: &[Sdk]) -> Res<()> {
                 s.version_file()
             ));
         }
-        if published(s, version)? {
+        if s.probe_before_tag() && published(s, version)? {
             return Err(format!("{} {version} is already on the registry", s.name()));
         }
         for t in s.tags(version) {

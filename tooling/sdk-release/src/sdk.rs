@@ -91,6 +91,14 @@ impl Sdk {
     pub fn published_by_tag(self) -> bool {
         self != Sdk::Rust
     }
+
+    /// Whether the registry may be asked about a version before its tag
+    /// exists. The Go proxy and sum.golang.org cache a lookup of an unknown
+    /// version as "not found" for a while, so asking first delays the
+    /// release; the tag check already proves Go was not released.
+    pub fn probe_before_tag(self) -> bool {
+        self != Sdk::Go
+    }
 }
 
 pub fn is_semver(v: &str) -> bool {

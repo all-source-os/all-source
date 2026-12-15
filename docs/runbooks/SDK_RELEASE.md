@@ -95,6 +95,13 @@ cargo run --quiet -- wait --version 0.31.1 typescript python go
 - **`go` job: `go get` fails with `unknown revision`.** The tag is not
   `sdks/go/v<X>`, or `sdks/go/go.mod` does not declare
   `module github.com/all-source-os/all-source/sdks/go`.
+- **`go` job: `unknown revision sdks/go/v<X>` although the tag is on origin.**
+  Someone asked the proxy for `v<X>` before the tag existed, and
+  proxy.golang.org and sum.golang.org cache that "not found" for up to about
+  30 minutes. `sdk-release` never asks about an untagged Go version. Confirm
+  the tag itself works with `GOPROXY=direct GONOSUMDB=github.com/all-source-os
+  go get github.com/all-source-os/all-source/sdks/go@v<X>`, then re-run the job
+  once the cache expires.
 - **A version file and the tag disagree.** Each job checks this first and fails
   before publishing. Delete the remote tag only if nothing was published, fix
   the version file, push, and release again.
