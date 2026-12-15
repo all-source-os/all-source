@@ -29,7 +29,7 @@ sdks/              — Client SDKs — ALL languages, NO EXCEPTIONS
   rust/            — Rust SDK
   go/              — Go SDK
   python-client/   — Python SDK
-  typescript/      — TypeScript SDK (@allsource/client)
+  typescript/      — TypeScript SDK (@allsourcedev/client)
 packages/          — Shared non-Rust packages (NOT SDKs, NOT crates)
   ui/              — Shared UI component library
 docs/
