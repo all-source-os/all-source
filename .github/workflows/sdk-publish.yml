@@ -39,11 +39,10 @@ jobs:
           bun install --frozen-lockfile --filter @allsourcedev/client
           bun --cwd sdks/typescript run type-check
           bun --cwd sdks/typescript test
-      # Trusted publishing needs npm >= 11.5.1; the runner image ships npm 10.
+      # Trusted publishing needs npm >= 11.5.1; the runner image ships npm 10,
+      # and a global install fails without root, so run the newer npm via npx.
       - name: Publish
-        run: |
-          npm install -g npm@11.6.2
-          npm publish --provenance --access public
+        run: npx --yes npm@11.6.2 publish --provenance --access public
 
   python:
     if: startsWith(github.ref_name, 'sdk-python-v')
