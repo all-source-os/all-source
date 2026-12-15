@@ -123,6 +123,49 @@ async fn run(qs: &QueryClient) -> Result<(), allsource::Error> {
 
 `sync` re-reads the entity pages (with `batch.reset == true`) when the view was reset past your checkpoint, and waits out `Retry-After` on 429 and 503. `feed(...)` and `read_model(name).page(...)` / `.commit(...)` expose the event feed and read-model protocol a custom folder needs.
 
+## Search
+
+Hybrid (semantic plus keyword) and semantic search over the calling tenant's
+events, through the same gateway and key as every other `QueryClient` call. The
+tenant comes from the credential; the SDK never sends `tenant_id`.
+
+```rust,no_run
+use allsource::{HybridSearchParams, QueryClient, SemanticSearchParams};
+
+# async fn run(client: QueryClient) -> Result<(), allsource::Error> {
+let result = client
+    .search_hybrid(
+        HybridSearchParams::new("invoice overdue")
+            .limit(5)
+            .event_type("note.created"), // also entity_id, semantic_weight, keyword_weight
+    )
+    .await?;
+for hit in &result.hits {
+    println!("{} {} {}", hit.score, hit.entity_id, hit.payload);
+}
+
+client
+    .search_semantic(SemanticSearchParams::new("late payment").limit(3).min_similarity(0.5))
+    .await?;
+# Ok(())
+# }
+```
+
+Each `SearchHit` carries `event_id`, `score`, `event_type`, `entity_id`,
+`timestamp` and the event's `payload`; hybrid hits add `semantic_score` and
+`keyword_score`. `result.partial` is true when the tenant reached its index cap
+and results cover only what is indexed. `result.mode` is `Some("keyword")` when
+the server has no embedder and hybrid answered keyword-only. Only resident
+events are searchable, not archived ones.
+
+A tenant's first search enrolls it and its index then builds: Core answers
+`503 index_building` with `Retry-After`. The search methods read that header
+and wait it out for `ClientConfig::search_index_wait` (default 30s), then
+return `Error::SearchIndexBuilding`. `search_capacity` and `search_unavailable`
+return `Error::SearchCapacity` and `Error::SearchUnavailable` at once, without
+retry. Search failures never count toward the circuit breaker, so a building
+index never blocks the same client's other calls.
+
 ## Work queues (feature `queue`)
 
 ```rust,ignore
@@ -375,6 +418,7 @@ For a deeper guide on projection design, operational concerns, and migration fro
 | `QueryClient` | `query_events` | Filter events |
 | `QueryClient` | `query_and_fold::<F: EventFolder>` | Fold → state in one call |
 | `QueryClient` | `list_entities`, `detect_duplicates` | Entity discovery |
+| `QueryClient` | `search_hybrid`, `search_semantic` | Hybrid and semantic event search |
 | `ProjectionWorker` | `builder(core)` | Start configuring a worker |
 | `ProjectionHandle` | `state()`, `get_state(id)`, `is_caught_up()`, `stop()` | Control running worker |
 

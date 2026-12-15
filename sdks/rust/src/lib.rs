@@ -126,6 +126,7 @@ pub mod projection_worker;
 pub mod queue;
 mod read_id;
 mod response_meta;
+mod search;
 mod streams;
 mod types;
 #[cfg(feature = "ws")]
@@ -156,6 +157,9 @@ pub use queue::{
 };
 pub use read_id::{InvalidReadId, ReadId};
 pub use response_meta::{EventsQuery, ResponseMeta};
+pub use search::{
+    HybridSearchParams, SearchHit, SearchResult, SemanticSearchParams, DEFAULT_SEARCH_INDEX_WAIT,
+};
 pub use streams::{ListStreamsResponse, StreamInfo, StreamSort, StreamsParams, TenantStats};
 pub use types::*;
 

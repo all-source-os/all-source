@@ -16,6 +16,10 @@ use crate::{
     response_meta::{
         is_rate_limit_refusal, parse_retry_after, refusal_scope, EventsQuery, ResponseMeta,
     },
+    search::{
+        search_error, HybridSearchParams, SearchBody, SearchResult, SemanticSearchParams,
+        DEFAULT_SEARCH_INDEX_WAIT,
+    },
     types::*,
 };
 
@@ -77,6 +81,10 @@ pub struct ClientConfig {
     pub circuit_breaker_recovery: Duration,
     /// Default `x-allsource-caller` on every request. Default: none.
     pub caller: Option<&'static str>,
+    /// How long `search_hybrid`/`search_semantic` wait out `503
+    /// index_building`, honouring `Retry-After`, before returning
+    /// [`Error::SearchIndexBuilding`]. Default: 30s.
+    pub search_index_wait: Duration,
 }
 
 impl ClientConfig {
@@ -89,6 +97,7 @@ impl ClientConfig {
             circuit_breaker_threshold: 5,
             circuit_breaker_recovery: Duration::from_secs(30),
             caller: None,
+            search_index_wait: DEFAULT_SEARCH_INDEX_WAIT,
         }
     }
 
@@ -120,6 +129,7 @@ pub(crate) struct HttpTransport {
     http: reqwest::Client,
     retry: RetryConfig,
     circuit_breaker: CircuitBreaker,
+    search_index_wait: Duration,
     /// The instant before which every call fails fast with
     /// [`Error::RateLimited`], and the scope of the refusal that set it.
     not_before: Mutex<Option<(Instant, Option<String>)>>,
@@ -164,6 +174,7 @@ impl HttpTransport {
                 config.circuit_breaker_threshold,
                 config.circuit_breaker_recovery,
             ),
+            search_index_wait: config.search_index_wait,
             not_before: Mutex::new(None),
         })
     }
@@ -434,6 +445,82 @@ impl HttpTransport {
         }
     }
 
+    /// Search's own retry (ADR-023 section 6): `index_building` is resent
+    /// after its `Retry-After` until `search_index_wait` is spent, the other
+    /// search codes return at once, other transient failures get
+    /// `max_retries` backed-off resends, and the circuit breaker is neither
+    /// consulted nor fed, so a building index never blocks this client's
+    /// other calls.
+    pub(crate) async fn search<B: Serialize>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&B>,
+    ) -> Result<SearchResult, Error> {
+        if let Some(err) = self.pending_rate_limit() {
+            return Err(err);
+        }
+        let started = Instant::now();
+        let mut attempt = 0;
+        loop {
+            let err = match self.search_once(&method, path, query, body).await {
+                Ok(result) => return Ok(result),
+                Err(err) => err,
+            };
+            let delay = match &err {
+                Error::SearchIndexBuilding { retry_after, .. }
+                    if started.elapsed() + *retry_after <= self.search_index_wait =>
+                {
+                    *retry_after
+                }
+                Error::RateLimited { .. } => {
+                    self.note_rate_limit(&err);
+                    return Err(err);
+                }
+                Error::Api { .. } | Error::Http(_)
+                    if err.is_retryable() && attempt < self.retry.max_retries =>
+                {
+                    attempt += 1;
+                    self.retry
+                        .base_delay
+                        .mul_f64(self.retry.backoff_factor.powi(attempt as i32 - 1))
+                        .min(self.retry.max_delay)
+                }
+                _ => return Err(err),
+            };
+            tokio::time::sleep(delay).await;
+        }
+    }
+
+    async fn search_once<B: Serialize>(
+        &self,
+        method: &reqwest::Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&B>,
+    ) -> Result<SearchResult, Error> {
+        let url = format!("{}{}", self.base_url, path);
+        let mut req = self.http.request(method.clone(), &url);
+        if !query.is_empty() {
+            req = req.query(query);
+        }
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        let resp = self.authorize(req)?.send().await?;
+        let status = resp.status().as_u16();
+        let headers = resp.headers().clone();
+        if !(200..300).contains(&status) {
+            let retry_after = parse_retry_after(&headers);
+            let body: Option<serde_json::Value> = resp.json().await.ok();
+            return Err(search_error(status, retry_after, body.as_ref())
+                .unwrap_or_else(|| error_for_status(status, retry_after, body)));
+        }
+        let body: SearchBody = resp.json().await?;
+        Ok(SearchResult::from_parts(body, &headers))
+    }
+
     async fn handle_response<T: for<'de> Deserialize<'de>>(
         &self,
         resp: reqwest::Response,
@@ -691,6 +778,40 @@ impl QueryClient {
 
     pub(crate) fn http(&self) -> &Arc<HttpTransport> {
         &self.transport
+    }
+
+    /// Hybrid (semantic plus keyword) search over the calling tenant's
+    /// resident events. The first search enrolls the tenant; while its index
+    /// builds, `503 index_building` is waited out for
+    /// [`ClientConfig::search_index_wait`], then [`Error::SearchIndexBuilding`]
+    /// is returned. [`Error::SearchCapacity`] and [`Error::SearchUnavailable`]
+    /// are returned without retry. Search failures never count toward the
+    /// circuit breaker.
+    pub async fn search_hybrid(&self, params: HybridSearchParams) -> Result<SearchResult, Error> {
+        self.transport
+            .search(
+                reqwest::Method::POST,
+                "/api/v1/search/hybrid",
+                &[],
+                Some(&params),
+            )
+            .await
+    }
+
+    /// Semantic search over the calling tenant's resident events, with the
+    /// same waiting rule as [`Self::search_hybrid`].
+    pub async fn search_semantic(
+        &self,
+        params: SemanticSearchParams,
+    ) -> Result<SearchResult, Error> {
+        self.transport
+            .search::<()>(
+                reqwest::Method::GET,
+                "/api/v1/search/semantic",
+                &params.to_query_pairs(),
+                None,
+            )
+            .await
     }
 
     /// Get all events for a specific entity.

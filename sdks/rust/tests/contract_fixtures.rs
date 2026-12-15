@@ -12,9 +12,10 @@ use std::{
 };
 
 use allsource::{
-    ClientConfig, Conditional, EntityStateParams, Error, FeedCursor, FeedParams, LatestRow,
-    QueryClient, QueryEventsParams, ReadModelCommit, ReadModelPageParams, SyncChange, SyncOptions,
-    ViewChangesParams, ViewEntitiesParams,
+    CircuitState, ClientConfig, Conditional, EntityStateParams, Error, FeedCursor, FeedParams,
+    HybridSearchParams, LatestRow, QueryClient, QueryEventsParams, ReadModelCommit,
+    ReadModelPageParams, SemanticSearchParams, SyncChange, SyncOptions, ViewChangesParams,
+    ViewEntitiesParams,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -695,12 +696,123 @@ async fn run_case(fixture: &Fixture) {
             assert_eq!(resp.entity_version, Some(3));
             assert_eq!(resp.meta.etag, etag);
         }
+        "search_hybrid" => {
+            let result = served(fixture, |c| async move {
+                c.search_hybrid(hybrid_params()).await
+            })
+            .await
+            .unwrap();
+            assert!(!result.partial);
+            assert_eq!(result.mode.as_deref(), Some("keyword"));
+            let hits: Vec<_> = result
+                .hits
+                .iter()
+                .map(|h| (h.event_id.as_str(), h.entity_id.as_str(), h.keyword_score))
+                .collect();
+            assert_eq!(
+                hits,
+                [
+                    (
+                        "0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d01",
+                        "note:41",
+                        Some(0.91)
+                    ),
+                    ("0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d02", "note:17", Some(0.4)),
+                ]
+            );
+            assert_eq!(result.hits[0].semantic_score, None);
+            assert_eq!(result.hits[0].payload, note_41());
+        }
+        "search_semantic" => {
+            let result = served(fixture, |c| async move {
+                c.search_semantic(semantic_params()).await
+            })
+            .await
+            .unwrap();
+            assert!(result.partial);
+            assert_eq!(result.mode, None);
+            assert_eq!(result.hits.len(), 1);
+            let hit = &result.hits[0];
+            assert_eq!(hit.score, 0.83);
+            assert_eq!(hit.event_type, "note.created");
+            assert_eq!(hit.timestamp, "2026-12-01T09:30:00Z");
+            assert_eq!((hit.semantic_score, hit.keyword_score), (None, None));
+            assert_eq!(hit.payload, note_41());
+        }
+        "search_index_building" => {
+            let answer = load("search_hybrid");
+            let server = MockServer::start().await;
+            Mock::given(any())
+                .respond_with(fixture.template())
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+            Mock::given(any())
+                .respond_with(answer.template())
+                .mount(&server)
+                .await;
+            let client = breaker_of_one(&server);
+            let started = Instant::now();
+            let result = client.search_hybrid(hybrid_params()).await.unwrap();
+            assert!(
+                started.elapsed() >= Duration::from_secs(2),
+                "waited out Retry-After: 2"
+            );
+            assert_eq!(result.hits.len(), 2);
+            assert_eq!(client.circuit_state(), CircuitState::Closed);
+            let requests = server.received_requests().await.unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_request(fixture, &requests[0]);
+            assert_request(&answer, &requests[1]);
+        }
+        "search_capacity" => {
+            let server = MockServer::start().await;
+            mount(&server, fixture, Mock::given(any())).await;
+            let client = breaker_of_one(&server);
+            let err = client.search_semantic(semantic_params()).await.unwrap_err();
+            assert!(
+                matches!(&err, Error::SearchCapacity { message }
+                    if message == "search capacity is full; no new tenant can be indexed"),
+                "{err:?}"
+            );
+            assert_eq!(client.circuit_state(), CircuitState::Closed);
+            let requests = server.received_requests().await.unwrap();
+            assert_eq!(requests.len(), 1, "search_capacity is never retried");
+            assert_request(fixture, &requests[0]);
+        }
         name if name.starts_with("queue_") => queue_case(fixture).await,
         other => panic!(
             "fixture {other} has no case in tests/contract_fixtures.rs: {}",
             fixture.description
         ),
     }
+}
+
+fn hybrid_params() -> HybridSearchParams {
+    HybridSearchParams::new("invoice overdue")
+        .limit(5)
+        .event_type("note.created")
+        .semantic_weight(0.7)
+        .keyword_weight(0.3)
+}
+
+fn semantic_params() -> SemanticSearchParams {
+    SemanticSearchParams::new("late payment")
+        .limit(3)
+        .event_type("note.created")
+        .min_similarity(0.5)
+}
+
+fn note_41() -> Value {
+    json!({"title": "Invoice 1042 overdue", "body": "Chase the client on Friday."})
+}
+
+/// A client whose breaker opens on one recorded failure, with retries on.
+fn breaker_of_one(server: &MockServer) -> QueryClient {
+    let mut config = ClientConfig::new(&server.uri(), "test-key");
+    config.retry.base_delay = Duration::from_millis(1);
+    config.circuit_breaker_threshold = 1;
+    QueryClient::with_config(config).unwrap()
 }
 
 #[tokio::test]

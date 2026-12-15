@@ -89,6 +89,25 @@ pub enum Error {
     #[error("event feed epoch changed from {expected} to {current}; rebuild from position 0")]
     FeedEpochChanged { expected: u64, current: u64 },
 
+    /// A search answered `503 index_building` past the client's
+    /// `search_index_wait`: the tenant's index is still being built.
+    /// `retry_after` is the last `Retry-After` (2 s when absent).
+    #[error("search index is building: {message} (retry after {retry_after:?})")]
+    SearchIndexBuilding {
+        message: String,
+        retry_after: Duration,
+    },
+
+    /// `503 search_capacity`: Core's search index is full and this tenant
+    /// cannot enroll. Not retried.
+    #[error("search capacity reached: {message}")]
+    SearchCapacity { message: String },
+
+    /// `503 search_unavailable`: no embedder, the index failed to start, or
+    /// the query embedding failed. Not retried.
+    #[error("search unavailable: {message}")]
+    SearchUnavailable { message: String },
+
     /// WebSocket transport error.
     #[cfg(feature = "ws")]
     #[error("WebSocket error: {0}")]
@@ -168,10 +187,12 @@ impl Error {
         )
     }
 
-    /// The `Retry-After` a rate-limit refusal carried, if any.
+    /// The `Retry-After` a rate-limit refusal or a search `index_building`
+    /// answer carried, if any.
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
             Error::RateLimited { retry_after, .. } => *retry_after,
+            Error::SearchIndexBuilding { retry_after, .. } => Some(*retry_after),
             _ => None,
         }
     }

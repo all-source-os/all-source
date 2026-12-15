@@ -6,6 +6,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+### Added
+
+- `QueryClient::search_hybrid` and `search_semantic` (ADR-023): a
+  `SearchResult` of `SearchHit`s with `payload`, plus `partial` and `mode`
+  from the `X-Allsource-Search-Partial` and `X-Allsource-Search-Mode`
+  headers. No `tenant_id` is sent.
+- `503 index_building` is waited out per its `Retry-After` for
+  `ClientConfig::search_index_wait` (default 30s), then returns
+  `Error::SearchIndexBuilding`. `search_capacity` and `search_unavailable`
+  return `Error::SearchCapacity` and `Error::SearchUnavailable` without retry.
+  Search failures never count toward the circuit breaker.
+
 ## [0.31.1] — 2026-12-11
 
 ### Added
