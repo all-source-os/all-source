@@ -6,6 +6,18 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+### Added
+
+- `SearchHybrid` and `SearchSemantic` (ADR-023): a `SearchResult` of
+  `SearchHit`s with `Payload`, plus `Partial` and `Mode` from the
+  `X-Allsource-Search-Partial` and `X-Allsource-Search-Mode` headers. No
+  `tenant_id` is sent.
+- `503 index_building` is waited out per `Retry-After` for
+  `WithSearchIndexWait` (default 30s), then returns `*SearchError` matching
+  `ErrSearchIndexBuilding`. `search_capacity` and `search_unavailable` return
+  `ErrSearchCapacity` and `ErrSearchUnavailable` without retry. Search
+  failures never count toward the circuit breaker.
+
 ## [0.31.1] - 2026-12-15
 
 Parity with the Rust SDK 0.31.1.

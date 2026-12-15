@@ -94,6 +94,11 @@ type Client struct {
 	http    *http.Client
 	retry   *RetryConfig
 	cb      *CircuitBreaker
+	// searchIndexWait overrides DefaultSearchIndexWait; searchNow and
+	// searchSleep are the search retry's test seams.
+	searchIndexWait *time.Duration
+	searchNow       func() time.Time
+	searchSleep     func(context.Context, time.Duration) error
 	// queues holds one *queueShared per queue name, so every Queue value
 	// for a name shares its view check and its changes long-poll.
 	queues sync.Map

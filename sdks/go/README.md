@@ -276,6 +276,43 @@ the projection replay calls (`AnalyzeProjectionReplay`,
 `StartProjectionReplay`, `ListProjectionReplays`, `GetProjectionReplay`,
 `CancelProjectionReplay`) cover the rest of the read surface.
 
+## Search
+
+Hybrid (semantic plus keyword) and semantic search over the calling tenant's
+events, through the same gateway and key as every other call. The tenant comes
+from the credential; the SDK never sends `tenant_id`.
+
+```go
+res, err := client.SearchHybrid(ctx, allsource.HybridSearchParams{
+    Query:     "invoice overdue",
+    Limit:     5,
+    EventType: "note.created", // optional; also EntityID, SemanticWeight, KeywordWeight
+})
+for _, hit := range res.Hits {
+    fmt.Println(hit.Score, hit.EntityID, hit.Payload)
+}
+
+minSim := 0.5
+res, err = client.SearchSemantic(ctx, allsource.SemanticSearchParams{
+    Query: "late payment", Limit: 3, MinSimilarity: &minSim,
+})
+```
+
+Each `SearchHit` carries `EventID`, `Score`, `EventType`, `EntityID`,
+`Timestamp` and the event's `Payload`; hybrid hits add `SemanticScore` and
+`KeywordScore`. `res.Partial` is true when the tenant reached its index cap and
+results cover only what is indexed. `res.Mode` is `"keyword"` when the server
+has no embedder and hybrid answered keyword-only, otherwise empty. Only resident
+events are searchable, not archived ones.
+
+A tenant's first search enrolls it and its index then builds: Core answers
+`503 index_building` with `Retry-After`. The search methods wait that out for
+`WithSearchIndexWait` (default 30s), then return a `*SearchError` matching
+`ErrSearchIndexBuilding`. `search_capacity` and `search_unavailable` return at
+once, without retry, matching `ErrSearchCapacity` and `ErrSearchUnavailable`
+under `errors.Is`. Search failures never count toward the circuit breaker, so a
+building index never blocks the same client's ingest.
+
 ## Core restarts
 
 With `WithRetry(allsource.DefaultRetryConfig())` a call resends for up to
