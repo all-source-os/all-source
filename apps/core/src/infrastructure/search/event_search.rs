@@ -44,6 +44,12 @@ const RESCAN_PAGE: usize = 1000;
 /// Turns text into the vector space events are indexed in.
 pub trait QueryEmbedder: Send + Sync {
     fn embed(&self, text: &str) -> Result<Vec<f32>>;
+
+    /// One embedding per input, in order. An embedder that can batch
+    /// overrides this; the error is the first failure.
+    fn embed_many(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        texts.iter().map(|text| self.embed(text)).collect()
+    }
 }
 
 #[cfg(feature = "prime-vectors")]

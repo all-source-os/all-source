@@ -81,6 +81,10 @@ prime = ["embedded"]
 prime-vectors = ["prime", "vector-search"]
 prime-full = ["prime", "prime-vectors"]
 prime-recall = ["prime", "dep:reqwest"]
+# Event search embeds through an OpenAI-compatible endpoint (ALLSOURCE_EMBED_ENDPOINT,
+# the allsource-embed app) instead of fastembed: no onnxruntime, so musl builds
+# can embed. Only gates code; reqwest comes from `server`. ADR-023.
+search-remote-embed = []
 # Remote/pluggable embedder: route text→vector to an OpenAI- or Ollama-compatible
 # HTTP endpoint (PRIME_EMBED_ENDPOINT) instead of the in-process fastembed model.
 # Honors *_PROXY env vars via reqwest. See docs/proposals/PLUGGABLE_EMBEDDER_DESIGN.md.

@@ -5,6 +5,8 @@
 //! credential's; a `tenant_id` in the query or body is accepted only when it
 //! names that same tenant.
 
+#[cfg(feature = "search-remote-embed")]
+use crate::infrastructure::search::remote_embedder;
 use crate::infrastructure::{
     search::{
         EventSearch, EventSearchError, EventSearchHit, HybridSearchParams, SemanticSearchParams,
@@ -61,7 +63,8 @@ where
 /// background task starts keeping the index caught up with ingest. With
 /// `prime-vectors` it first loads the embedding model; without it, or when the
 /// model fails to load, hybrid search answers keyword-only and semantic search
-/// answers 503.
+/// answers 503. With `search-remote-embed` and `ALLSOURCE_EMBED_ENDPOINT` set,
+/// the remote embedder is installed from boot instead, once its probe passes.
 pub fn start(store: Arc<crate::store::EventStore>) -> SearchApiState {
     let search = match EventSearch::new(store) {
         Ok(search) => search,
@@ -72,19 +75,37 @@ pub fn start(store: Arc<crate::store::EventStore>) -> SearchApiState {
     };
     let state = SearchApiState::new(Some(Arc::clone(&search)));
 
+    // A configured endpoint wins over the in-process model, even when the
+    // binary also has `prime-vectors`.
+    #[cfg(feature = "search-remote-embed")]
+    let remote_configured = match remote_embedder::RemoteEmbedConfig::from_env() {
+        Some(Ok(config)) => {
+            let installing = Arc::clone(&search);
+            tokio::spawn(remote_embedder::install(
+                config,
+                remote_embedder::INSTALL_RETRY,
+                move |embedder| installing.set_embedder(embedder),
+            ));
+            true
+        }
+        Some(Err(e)) => {
+            tracing::error!("event search remote embedder disabled: {e}");
+            true
+        }
+        None => false,
+    };
+    #[cfg(not(feature = "search-remote-embed"))]
+    let remote_configured = false;
+
     let demand = Arc::clone(&state.demand);
     tokio::spawn(async move {
         demand.notified().await;
         #[cfg(feature = "prime-vectors")]
-        match tokio::task::spawn_blocking(crate::prime::vectors::TextEmbedder::new).await {
-            Ok(Ok(embedder)) => search.set_embedder(Arc::new(embedder)),
-            Ok(Err(e)) => {
-                tracing::warn!("event search is keyword-only: embedding model failed to load: {e}");
-            }
-            Err(e) => {
-                tracing::warn!("event search is keyword-only: embedding model load panicked: {e}");
-            }
+        if !remote_configured {
+            load_in_process_embedder(&search).await;
         }
+        #[cfg(not(feature = "prime-vectors"))]
+        let _ = remote_configured;
         loop {
             if let Err(e) = search.catch_up().await {
                 tracing::warn!("event search indexing failed: {e}");
@@ -94,6 +115,19 @@ pub fn start(store: Arc<crate::store::EventStore>) -> SearchApiState {
     });
 
     state
+}
+
+#[cfg(feature = "prime-vectors")]
+async fn load_in_process_embedder(search: &EventSearch) {
+    match tokio::task::spawn_blocking(crate::prime::vectors::TextEmbedder::new).await {
+        Ok(Ok(embedder)) => search.set_embedder(Arc::new(embedder)),
+        Ok(Err(e)) => {
+            tracing::warn!("event search is keyword-only: embedding model failed to load: {e}");
+        }
+        Err(e) => {
+            tracing::warn!("event search is keyword-only: embedding model load panicked: {e}");
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
