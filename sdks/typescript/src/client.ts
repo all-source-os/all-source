@@ -82,6 +82,18 @@ import {
   type ViewSyncItem,
   type ViewSyncOptions,
 } from "./types";
+import {
+  DEFAULT_INDEX_BUILDING_RETRY_MS,
+  DEFAULT_SEARCH_INDEX_WAIT_MS,
+  type HybridSearchParams,
+  hybridBody,
+  SearchIndexBuildingError,
+  type SearchResult,
+  type SemanticSearchParams,
+  searchError,
+  searchResult,
+  semanticQuery,
+} from "./search";
 import { EventStreamClient, encodeSegment } from "./ws";
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -315,6 +327,7 @@ export class AllSourceClient {
   private readonly timeout: number;
   private readonly retryConfig: Required<RetryConfig>;
   private readonly circuitBreaker: CircuitBreaker;
+  private readonly searchIndexWait: number;
   private readonly fetch: typeof globalThis.fetch;
   private readonly queueShared = new Map<string, QueueShared>();
   private readonly encodingHeader: Record<string, string>;
@@ -346,6 +359,7 @@ export class AllSourceClient {
     };
 
     this.circuitBreaker = new CircuitBreaker(config.circuitBreaker);
+    this.searchIndexWait = config.searchIndexWait ?? DEFAULT_SEARCH_INDEX_WAIT_MS;
     this.fetch = config.fetch ?? globalThis.fetch;
     this.encodingHeader = config.gzip === false ? {} : { "Accept-Encoding": "gzip" };
     this.webSocket = config.webSocket;
@@ -617,6 +631,59 @@ export class AllSourceClient {
       oldest: (body.oldest_event as string | null | undefined) ?? null,
       newest: (body.newest_event as string | null | undefined) ?? null,
     };
+  }
+
+  /**
+   * Hybrid (semantic plus keyword) search over the calling tenant's resident
+   * events. The first search enrolls the tenant; while its index builds, Core
+   * answers `503 index_building`, which this waits out for `searchIndexWait`.
+   */
+  async searchHybrid(params: HybridSearchParams): Promise<SearchResult> {
+    const res = await this.searchSend("POST", "/api/v1/search/hybrid", hybridBody(params));
+    return searchResult(res.body, res.headers);
+  }
+
+  /** Semantic search over the calling tenant's resident events; same waiting rule as `searchHybrid`. */
+  async searchSemantic(params: SemanticSearchParams): Promise<SearchResult> {
+    const path = withQuery("/api/v1/search/semantic", semanticQuery(params));
+    const res = await this.searchSend("GET", path);
+    return searchResult(res.body, res.headers);
+  }
+
+  /**
+   * `send` for search: `index_building` is resent after `Retry-After` until
+   * `searchIndexWait` is spent, `search_capacity`/`search_unavailable` raise
+   * at once, and nothing reaches the circuit breaker, so a building index
+   * never blocks the same client's ingest.
+   */
+  private async searchSend(method: string, path: string, body?: unknown): Promise<RawResponse> {
+    const started = Date.now();
+    let attempt = 0;
+    for (;;) {
+      try {
+        return await this.attempt(method, path, { body }, await this.authHeaders(), undefined);
+      } catch (error) {
+        const typed = error instanceof AllSourceError ? searchError(error) : undefined;
+        if (typed instanceof SearchIndexBuildingError) {
+          const delay = typed.retryAfterMs ?? DEFAULT_INDEX_BUILDING_RETRY_MS;
+          if (Date.now() - started + delay > this.searchIndexWait) throw typed;
+          await sleep(delay);
+          continue;
+        }
+        if (typed) throw typed;
+        const retryable =
+          !(error instanceof AllSourceError) ||
+          error.status === 0 ||
+          RETRYABLE_STATUS_CODES.has(error.status);
+        if (retryable && attempt < this.retryConfig.maxRetries) {
+          attempt++;
+          const retryAfter = error instanceof AllSourceError ? error.retryAfterMs : undefined;
+          await sleep(retryAfter ?? this.computeDelay(attempt));
+          continue;
+        }
+        throw error;
+      }
+    }
   }
 
   private async data<T>(method: string, path: string, body?: unknown): Promise<T> {

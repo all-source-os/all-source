@@ -182,6 +182,7 @@ console.log("Status:", health.status);
 | `retry`          | `object`   | No       | —       | Retry/backoff overrides              |
 | `circuitBreaker` | `object`   | No       | —       | Circuit-breaker overrides            |
 | `fetch`          | `function` | No       | global  | Custom `fetch` implementation        |
+| `searchIndexWait` | `number`  | No       | `30000` | Milliseconds search waits out `index_building` |
 
 ### `client.ingestEvent(event)` → `Event`
 
@@ -357,6 +358,38 @@ The worker checkpoints during replay, so a restart replays only what came
 after, skips versions an entity already applied, and reconnects with backoff.
 `eventStream().connect(consumerId, filters)` gives the raw stream. Both use the
 runtime's `WebSocket` (Node 22+, Bun) or `config.webSocket`.
+
+### Search
+
+Hybrid (semantic plus keyword) and semantic search over the calling tenant's
+events, through the same gateway and credential as every other call. The tenant
+comes from the credential; the SDK never sends `tenant_id`.
+
+```typescript
+const { hits, partial, mode } = await client.searchHybrid({
+  query: "invoice overdue",
+  limit: 5,
+  eventType: "note.created", // optional; also entityId, semanticWeight, keywordWeight
+});
+for (const hit of hits) console.log(hit.score, hit.entity_id, hit.payload);
+
+await client.searchSemantic({ query: "late payment", limit: 3, minSimilarity: 0.5 });
+```
+
+Each hit carries `event_id`, `score`, `event_type`, `entity_id`, `timestamp` and
+the event's `payload`; hybrid hits add `semantic_score` and `keyword_score`.
+`partial` is true when the tenant reached its index cap and results cover only
+what is indexed. `mode` is `"keyword"` when the server has no embedder and
+hybrid answered keyword-only, otherwise `null`. Only resident events are
+searchable, not archived ones.
+
+A tenant's first search enrolls it, and its index then builds: Core answers
+`503 index_building` with `Retry-After`. The search methods wait that out for
+`searchIndexWait` (30 s) and then throw `SearchIndexBuildingError`.
+`search_capacity` and `search_unavailable` throw `SearchCapacityError` and
+`SearchUnavailableError` at once, without retry. All are `SearchError`s with
+Core's `code`. Search failures never count toward the circuit breaker, so a
+building index never blocks the same client's ingest.
 
 ### `client.getHealth()` → `HealthResponse`
 

@@ -38,6 +38,12 @@ export interface AllSourceConfigBase {
   retry?: Partial<RetryConfig>;
   /** Circuit breaker configuration. Uses sensible defaults if omitted. */
   circuitBreaker?: Partial<CircuitBreakerConfig>;
+  /**
+   * Milliseconds `searchHybrid`/`searchSemantic` keep waiting out
+   * `503 index_building` (honouring `Retry-After`) before raising
+   * `SearchIndexBuildingError`. Defaults to 30000. `0` raises at once.
+   */
+  searchIndexWait?: number;
   /** Custom fetch function. Defaults to globalThis.fetch. */
   fetch?: typeof globalThis.fetch;
   /**

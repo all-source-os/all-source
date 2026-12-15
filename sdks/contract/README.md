@@ -195,3 +195,24 @@ A queue's life must be derivable from the fixtures alone:
 
 After steps 1 to 3 the claimed item's entity is at version 3 and has no row,
 and nothing in the queue is held by `worker-1`.
+
+## Search fixtures
+
+The `search_*` files pin hosted event search
+([ADR-023](../../docs/adr/023-hosted-event-search.md), sections 4 and 6).
+
+- `search_hybrid` and `search_semantic` carry no `tenant_id` in the body or
+  query; the gateway takes the tenant from the credential. Each hit has
+  `payload`. `partial` comes from `X-Allsource-Search-Partial: true` (false
+  when absent) and `mode` from `X-Allsource-Search-Mode` (null when absent).
+- `search_index_building`: a `503 {"error":"index_building"}` with
+  `Retry-After: 2`. The runner serves it, then `search_hybrid`'s answer; the
+  SDK waits at least 2 s and repeats the identical request. A suite with a
+  sleep seam asserts one recorded sleep of 2 s.
+- `search_capacity`: a `503 {"error":"search_capacity"}`. Exactly one request,
+  the SDK's typed capacity error, no retry.
+- For both 503 files the suite configures the circuit breaker to open on one
+  failure and asserts it is still closed afterwards: search never counts
+  toward the breaker.
+- Search error bodies are `{"error": "<code>", "message": "<text>"}` and never
+  carry `scope`.

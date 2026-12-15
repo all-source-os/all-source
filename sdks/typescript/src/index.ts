@@ -83,6 +83,16 @@ export {
 } from "./queue-job";
 export { queueViewDefinition } from "./queue-wire";
 export {
+  type HybridSearchParams,
+  SearchCapacityError,
+  SearchError,
+  type SearchHit,
+  SearchIndexBuildingError,
+  type SearchResult,
+  SearchUnavailableError,
+  type SemanticSearchParams,
+} from "./search";
+export {
   type AllSourceConfig,
   type AllSourceConfigBase,
   AllSourceError,

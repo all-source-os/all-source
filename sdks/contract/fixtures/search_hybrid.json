@@ -1,0 +1,46 @@
+{
+  "name": "search_hybrid",
+  "description": "searchHybrid({query: \"invoice overdue\", limit: 5, eventType: \"note.created\", semanticWeight: 0.7, keywordWeight: 0.3}). The SDK sends no tenant_id; the gateway takes the tenant from the credential. Core answered keyword-only (no embedder), so the SDK returns both hits with payload, partial false (no X-Allsource-Search-Partial header) and mode \"keyword\" from X-Allsource-Search-Mode.",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/search/hybrid",
+    "query": {},
+    "headers": {},
+    "body": {
+      "query": "invoice overdue",
+      "limit": 5,
+      "event_type": "note.created",
+      "semantic_weight": 0.7,
+      "keyword_weight": 0.3
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "X-Allsource-Search-Mode": "keyword" },
+    "body": {
+      "results": [
+        {
+          "event_id": "0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d01",
+          "score": 0.91,
+          "semantic_score": null,
+          "keyword_score": 0.91,
+          "event_type": "note.created",
+          "entity_id": "note:41",
+          "timestamp": "2026-12-01T09:30:00Z",
+          "payload": { "title": "Invoice 1042 overdue", "body": "Chase the client on Friday." }
+        },
+        {
+          "event_id": "0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d02",
+          "score": 0.4,
+          "semantic_score": null,
+          "keyword_score": 0.4,
+          "event_type": "note.created",
+          "entity_id": "note:17",
+          "timestamp": "2026-11-20T16:05:00Z",
+          "payload": { "title": "Overdue items", "body": "Invoice batch for November." }
+        }
+      ],
+      "count": 2
+    }
+  }
+}

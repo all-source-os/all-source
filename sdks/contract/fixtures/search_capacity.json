@@ -1,0 +1,24 @@
+{
+  "name": "search_capacity",
+  "description": "The search_semantic request answered 503 search_capacity: Core's search index is full and the tenant could not enroll. The SDK sends exactly one request, does not retry, raises its typed search-capacity error carrying the message, and leaves the circuit breaker untouched. search_unavailable is handled the same way with its own typed error.",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/search/semantic",
+    "query": {
+      "query": "late payment",
+      "limit": "3",
+      "event_type": "note.created",
+      "min_similarity": "0.5"
+    },
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 503,
+    "headers": {},
+    "body": {
+      "error": "search_capacity",
+      "message": "search capacity is full; no new tenant can be indexed"
+    }
+  }
+}

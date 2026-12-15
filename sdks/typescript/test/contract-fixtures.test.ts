@@ -8,10 +8,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AllSourceClient,
+  type AllSourceConfigBase,
   EpochChangedError,
   type EntityState,
   InvalidViewError,
   NotModified,
+  SearchCapacityError,
   VersionConflictError,
   type ViewDefinition,
   ViewResetError,
@@ -69,7 +71,11 @@ function toResponse(fx: Fixture): Response {
 }
 
 /** Serves the fixtures' responses in order and records every request. */
-function stub(served: Fixture[], onServe?: (index: number) => void) {
+function stub(
+  served: Fixture[],
+  onServe?: (index: number) => void,
+  config: Partial<AllSourceConfigBase> = {}
+) {
   const calls: RecordedCall[] = [];
   const fetch = ((input: string | URL | Request, init?: RequestInit) => {
     const index = calls.length;
@@ -84,6 +90,7 @@ function stub(served: Fixture[], onServe?: (index: number) => void) {
     apiKey: "test-key",
     fetch,
     retry: { maxRetries: 0 },
+    ...config,
   });
   return { client, calls };
 }
@@ -142,6 +149,21 @@ function ifNoneMatchOf(fx: Fixture): string {
 }
 
 type Runner = (fx: Fixture) => Promise<void>;
+
+const HYBRID_PARAMS = {
+  query: "invoice overdue",
+  limit: 5,
+  eventType: "note.created",
+  semanticWeight: 0.7,
+  keywordWeight: 0.3,
+};
+
+const SEMANTIC_PARAMS = {
+  query: "late payment",
+  limit: 3,
+  eventType: "note.created",
+  minSimilarity: 0.5,
+};
 
 /** One call per fixture: send the request, check what was sent, check the typed result. */
 const runners: Record<string, Runner> = {
@@ -406,6 +428,70 @@ const runners: Record<string, Runner> = {
       ["ops_status", true],
       ["skill_catalog", false],
     ]);
+  },
+
+
+  async search_hybrid(fx) {
+    const { client, calls } = stub([fx]);
+    const result = await client.searchHybrid(HYBRID_PARAMS);
+    expectRequest(calls[0], fx);
+    expect(result.partial).toBe(false);
+    expect(result.mode).toBe("keyword");
+    expect(result.hits.map((h) => [h.event_id, h.entity_id, h.keyword_score])).toEqual([
+      ["0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d01", "note:41", 0.91],
+      ["0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d02", "note:17", 0.4],
+    ]);
+    expect(result.hits[0]!.semantic_score).toBeNull();
+    expect(result.hits[0]!.payload).toEqual({
+      title: "Invoice 1042 overdue",
+      body: "Chase the client on Friday.",
+    });
+  },
+
+  async search_semantic(fx) {
+    const { client, calls } = stub([fx]);
+    const result = await client.searchSemantic(SEMANTIC_PARAMS);
+    expectRequest(calls[0], fx);
+    expect(result.partial).toBe(true);
+    expect(result.mode).toBeNull();
+    expect(result.hits).toHaveLength(1);
+    expect(result.hits[0]!.score).toBe(0.83);
+    expect(result.hits[0]!.timestamp).toBe("2026-12-01T09:30:00Z");
+    expect(result.hits[0]!.payload).toEqual({
+      title: "Invoice 1042 overdue",
+      body: "Chase the client on Friday.",
+    });
+  },
+
+  async search_index_building(fx) {
+    const answer = fixture("search_hybrid");
+    const { client, calls } = stub([fx, answer], undefined, {
+      circuitBreaker: { threshold: 1 },
+    });
+    const result = await client.searchHybrid(HYBRID_PARAMS);
+    expect(calls).toHaveLength(2);
+    expectRequest(calls[0], fx);
+    expectRequest(calls[1], answer);
+    // Date.now() truncates to whole milliseconds, so a 2000 ms timer can read as 1999.
+    expect(calls[1]!.at - calls[0]!.at).toBeGreaterThanOrEqual(1999);
+    expect(result.hits).toHaveLength(2);
+    expect(client.circuitState()).toBe("closed");
+  },
+
+  async search_capacity(fx) {
+    const { client, calls } = stub([fx], undefined, {
+      retry: { maxRetries: 3 },
+      circuitBreaker: { threshold: 1 },
+    });
+    const error = await caught(client.searchSemantic(SEMANTIC_PARAMS));
+    expect(calls).toHaveLength(1);
+    expectRequest(calls[0], fx);
+    expect(error).toBeInstanceOf(SearchCapacityError);
+    expect((error as SearchCapacityError).code).toBe("search_capacity");
+    expect((error as SearchCapacityError).message).toBe(
+      "search capacity is full; no new tenant can be indexed"
+    );
+    expect(client.circuitState()).toBe("closed");
   },
 
   ...Object.fromEntries(

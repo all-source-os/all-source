@@ -1,0 +1,33 @@
+{
+  "name": "search_semantic",
+  "description": "searchSemantic({query: \"late payment\", limit: 3, eventType: \"note.created\", minSimilarity: 0.5}). The SDK sends the parameters as the query string and no tenant_id. The tenant reached its index cap, so Core answered with X-Allsource-Search-Partial: true; the SDK returns the hit with payload, partial true and mode null (no X-Allsource-Search-Mode header). Semantic hits carry no semantic_score or keyword_score.",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/search/semantic",
+    "query": {
+      "query": "late payment",
+      "limit": "3",
+      "event_type": "note.created",
+      "min_similarity": "0.5"
+    },
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": { "X-Allsource-Search-Partial": "true" },
+    "body": {
+      "results": [
+        {
+          "event_id": "0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d01",
+          "score": 0.83,
+          "event_type": "note.created",
+          "entity_id": "note:41",
+          "timestamp": "2026-12-01T09:30:00Z",
+          "payload": { "title": "Invoice 1042 overdue", "body": "Chase the client on Friday." }
+        }
+      ],
+      "count": 1
+    }
+  }
+}

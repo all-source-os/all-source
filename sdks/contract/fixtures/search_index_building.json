@@ -1,0 +1,25 @@
+{
+  "name": "search_index_building",
+  "description": "The search_hybrid request answered 503 index_building with Retry-After: 2: the tenant's index is still backfilling. The SDK waits the Retry-After (at least 2 s), repeats the identical request, and returns the search_hybrid answer. It keeps doing so until searchIndexWait (default 30 s) has passed, then raises its typed index-building error. The 503 never counts toward the circuit breaker. The body carries no scope field.",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/search/hybrid",
+    "query": {},
+    "headers": {},
+    "body": {
+      "query": "invoice overdue",
+      "limit": 5,
+      "event_type": "note.created",
+      "semantic_weight": 0.7,
+      "keyword_weight": 0.3
+    }
+  },
+  "response": {
+    "status": 503,
+    "headers": { "Retry-After": "2" },
+    "body": {
+      "error": "index_building",
+      "message": "the search index for this tenant is still being built"
+    }
+  }
+}
