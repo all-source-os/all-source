@@ -482,6 +482,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Chronis cold-parquet incident (2026-05-30)](social/2026-05-30-chronis-cold-parquet-incident.md): draft postmortem thread.
 - [mammoth launch thread](social/mammoth-launch-x-thread.md): draft X and Show HN launch thread.
 - [Prime voice file campaign](social/prime-voice-file-campaign.md): draft X, LinkedIn and Show HN campaign.
+- [LinkedIn engineering harness post (2026-12-15)](social/2026-12-15-linkedin-engineering-harness.md): company-page post for the harness repositioning, published 2026-12-15.
 - [Twitter thread, v0.10.4](social/twitter-v0.10.4.md): published release thread.
 - [Twitter thread, v0.10.5](social/twitter-v0.10.5.md): published release thread.
 - [Twitter thread, v0.10.6](social/twitter-v0.10.6.md): published release thread on SDK distribution.
@@ -509,7 +510,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [C4 architecture diagrams (Mermaid)](sales/diagrams/C4_ARCHITECTURE_MERMAID.md): C4 diagrams for Core 0.30.0. Structurizr source: [allsource.dsl](sales/diagrams/allsource.dsl).
 - [Static voice file compared with Prime voice](sales/voice-file-comparison.md): a draft comparison for the `/compare` surface.
 - [Brand guide](brand/BRAND_GUIDE.md): the visual and written brand rules.
-- [LinkedIn company page](brand/LINKEDIN_COMPANY_PAGE.md): the company page published 2026-09-30.
+- [LinkedIn company page](brand/LINKEDIN_COMPANY_PAGE.md): the company page published 2026-09-30, repositioned as an engineering harness 2026-12-15.
 
 ---
 

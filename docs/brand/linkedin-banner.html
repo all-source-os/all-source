@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AllSource LinkedIn banner</title>
+<!-- Render at 1128x191 (LinkedIn company cover), device scale 2. The page logo
+     overlaps the lower-left corner on desktop, so content starts at x=300. -->
+<style>
+  :root {
+    --field: #0e1a2a;
+    --surface: #07549a;
+    --signal: #29b6f6;
+    --ice: #81d4fa;
+    --paper: #f7fbff;
+    --ok: #4caf50;
+    --hold: #ffb300;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  html, body { margin: 0; width: 1128px; height: 191px; background: var(--field); overflow: hidden; }
+  .banner {
+    box-sizing: border-box; width: 1128px; height: 191px; padding: 30px 40px 0 300px;
+    color: var(--paper); font-family: var(--sans);
+    background:
+      radial-gradient(520px 220px at 88% 120%, rgba(7, 84, 154, 0.55), transparent 70%),
+      var(--field);
+  }
+  .kicker {
+    margin: 0; font: 600 12px/1 var(--mono); letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--ice);
+  }
+  h1 { margin: 10px 0 0; font-size: 36px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
+  h1 em { font-style: normal; color: var(--ice); }
+  .rail {
+    display: flex; align-items: center; gap: 8px; margin-top: 22px;
+    font: 500 13px/1 var(--mono); color: var(--paper);
+  }
+  .step { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; white-space: nowrap; flex: none;
+    border: 1px solid rgba(129, 212, 250, 0.35); border-radius: 6px; background: rgba(7, 84, 154, 0.35); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
+  .ok .dot { background: var(--ok); }
+  .hold .dot { background: var(--hold); }
+  .arrow { color: var(--signal); }
+</style>
+</head>
+<body>
+  <div class="banner">
+    <p class="kicker">Self-service engineering harness</p>
+    <h1>From terminal to <em>work delivered.</em></h1>
+    <div class="rail" aria-label="Release trace">
+      <span class="step"><span class="dot"></span>git commit</span>
+      <span class="arrow">→</span>
+      <span class="step ok"><span class="dot"></span>staging passed</span>
+      <span class="arrow">→</span>
+      <span class="step hold"><span class="dot"></span>production held</span>
+      <span class="arrow">→</span>
+      <span class="step ok"><span class="dot"></span>fix shipped</span>
+      <span class="arrow">→</span>
+      <span class="step"><span class="dot"></span>evidence in Prime</span>
+    </div>
+  </div>
+</body>
+</html>
