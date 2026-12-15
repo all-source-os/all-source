@@ -728,10 +728,14 @@ fn resident_commits_window_query() {
 async fn resident_commits_search() {
     let store = Arc::new(EventStore::new());
     let search = crate::infrastructure::search::EventSearch::new(Arc::clone(&store)).unwrap();
+    // Only enrolled tenants are indexed; enrolling also pages the tenant's
+    // feed, so both the live drain and the backfill see the commits.
+    let _ = search.admit(TENANT);
     store.ingest(&event("searchable")).unwrap();
     commit_board(&store, 2);
     assert_eq!(search.catch_up().await.unwrap(), 1);
     assert_eq!(search.catch_up().await.unwrap(), 0);
+    assert_eq!(search.indexed_len().await, 1);
 }
 
 #[cfg(feature = "embedded-sync")]
