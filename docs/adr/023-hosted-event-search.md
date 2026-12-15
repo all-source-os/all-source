@@ -108,7 +108,7 @@ fixtures.
 - **Enrolled tenant:** a tenant whose events Core indexes.
 - **Backfill:** indexing an enrolled tenant's resident events, after enrollment
   or at boot.
-- **Tenant search state:** `backfilling`, `ready`, or `capped`.
+- **Tenant search state:** `cold`, `backfilling`, `ready`, or `capped`.
 
 ### 1. Embedding service
 
@@ -164,15 +164,24 @@ fixtures.
   2. A probe embedding of a fixed string returns exactly 384 finite values.
   - The retry removes the ordering trap of the write-once `OnceLock`: a Core that
     boots before the embedding service picks it up within a minute.
+- **No indexing without an embedder.** When Core is configured with an endpoint,
+  no enrolled tenant's events are indexed until the embedder is installed. Those
+  tenants stay `backfilling`, so no event enters the index without its embedding.
+  A Core with no endpoint configured indexes keyword-only, as today.
 - **Checks at index and query time.**
   - Every embedding must have length 384 with all values finite before it is
     stored or compared.
   - A failed or invalid embedding leaves its event out of the indexed set, so the
     next catch-up retries it.
-  - After 3 failures for the same event, the event is recorded as skipped in a
-    per-tenant counter and not retried.
-  - At query time a failed embedding answers `503 search_unavailable`. It never
-    silently degrades to keyword-only.
+- **Failures are classified:**
+  - Transport errors, timeouts and 5xx responses pause indexing for 30 s and count
+    nothing against any event. An outage of the embedding service delays
+    indexing; it never drops events.
+  - A 4xx for one input, or a wrong-shape embedding, counts a strike against that
+    event. After 3 strikes the event is recorded as skipped in a per-tenant counter
+    and not retried.
+- At query time a failed embedding answers `503 search_unavailable`. It never
+  silently degrades to keyword-only.
 
 ### 3. Core: enrolled tenants only
 
@@ -187,7 +196,13 @@ fixtures.
 **At boot.**
 - `search_api::start` folds the Search domain into the enrolled set.
 - It starts the maintenance loop immediately, without waiting for a first search.
-- Every enrolled tenant starts in `backfilling`.
+  The loop indexes live ingest of enrolled tenants from the moment the embedder
+  is installed.
+- Every enrolled tenant starts in a new state, `cold`. Its history is not hydrated
+  or backfilled at boot, so tenants that never search again cost nothing but their
+  enrollment record.
+- A tenant's first search after boot moves it from `cold` to `backfilling`, starts
+  its backfill and answers `index_building`.
 
 **Enrollment.**
 - `admit` takes the tenant from the credential only.
@@ -204,8 +219,25 @@ fixtures.
 - Backfill holds the indexer mutex only while it inserts a page, so live ingest
   for other tenants keeps being indexed between pages.
 - The global rescan through `events_after_offset` is replaced by per-tenant
-  backfills. A broadcast lag marks every enrolled tenant `backfilling` again;
+  backfills. A broadcast lag queues a re-backfill of every `ready` tenant. Those
+  tenants keep answering from their existing entries while it runs, and the
   backfill skips events already indexed.
+
+**Resolving hits.**
+- Before resolving a search's hits, the handler calls
+  `ensure_tenant_loaded(tenant)`. Evicted history is therefore hydrated again, not
+  dropped.
+- Each hit is then resolved with `resident_event_for_tenant(id, tenant)`
+  (`store.rs:2704`). It returns the event only when it is resident and belongs to
+  the caller's tenant.
+- An id the index holds that is not in the store for that tenant has one of two
+  causes:
+  - **Stale:** the id is absent from the store (trimmed by retention, or archived
+    beyond hydration). The hit is dropped, `allsource_search_stale_drops_total`
+    increments, and the entry is purged from the index.
+  - **Cross-tenant:** the store holds the id under another tenant. The hit is
+    dropped and `allsource_search_cross_tenant_drops_total` increments. This
+    counter is the one that alerts.
 
 **Memory accounting and caps.**
 - Charging moves from one `Tally` to a per-tenant map. Each event is charged
@@ -217,16 +249,33 @@ fixtures.
   - new events of that tenant are not indexed;
   - a warn-level log names the tenant and its bytes;
   - the gauge `allsource_search_tenant_capped` is set for it.
-- `ALLSOURCE_SEARCH_MAX_BYTES` (default 1 GiB) caps the whole index. Enrolling
-  while total bytes plus the per-tenant cap would exceed it answers
-  `503 search_capacity` and records nothing.
+- `ALLSOURCE_SEARCH_MAX_BYTES` (default 1 GiB) caps the whole index:
+  - **At enrollment:** enrolling while total bytes plus the per-tenant cap would
+    exceed it answers `503 search_capacity` and records nothing.
+  - **On every insert:** an insert that would take the total over it is refused,
+    and the inserting tenant becomes `capped`.
+  - The total can therefore never exceed the cap, whatever the number of enrolled
+    tenants.
+- `capped` is re-evaluated after any unenroll or cap change: a capped tenant whose
+  bytes fit again returns to `backfilling`.
+- **Unenroll triggers:**
+  1. **Tenant deletion.** The fold of `SystemDomain::Tenant` deletions appends
+     `_system.search.tenant_unenrolled`.
+  2. **An admin route,** `DELETE /api/v1/admin/search/tenants/{tenant_id}` in Core,
+     with admin permission.
+  3. **Idle tenants.** A tenant that has not searched for
+     `ALLSOURCE_SEARCH_IDLE_DAYS` (default 30) is unenrolled at the next boot. The
+     last-search time is kept per tenant in memory, and written as
+     `_system.search.tenant_searched` at most once a day per tenant.
 - Unenrolling drops the tenant's entries from the vector repository, the hybrid
-  engine's per-tenant maps and the keyword index, and subtracts its bytes.
+  engine (a per-tenant delete is added to `HybridSearchEngine`, which has only a
+  full clear today) and the keyword index, and subtracts its bytes.
 
 **Search states.**
 
 | State | Search answers |
 |---|---|
+| `cold` | starts the backfill; `503 {"error":"index_building", ...}`, `Retry-After: 2` |
 | `backfilling` | `503 {"error":"index_building", ...}`, `Retry-After: 2` |
 | `ready` | 200 |
 | `capped` | 200 with `X-Allsource-Search-Partial: true` |
@@ -234,20 +283,36 @@ fixtures.
 **Hits** gain `payload`, the event's own payload. Callers no longer need a second
 read to show a result.
 
-**New metric:** `allsource_search_cross_tenant_drops_total` counts hits dropped by
-`tenant_event`.
+**New metrics:**
+- `allsource_search_cross_tenant_drops_total`
+- `allsource_search_stale_drops_total`
+- `allsource_search_tenant_capped` (gauge)
+- `allsource_search_bytes` (gauge, total)
+
+**Alerts:** two rules join the repository's alert definitions listed in
+`docs/operations/ALERTS.md`:
+- `allsource_search_cross_tenant_drops_total` increased at all (page);
+- `allsource_search_bytes` above 90 % of `ALLSOURCE_SEARCH_MAX_BYTES` (warn).
+
+**Memory of hydration.** A tenant's first search after boot hydrates its history
+through `ensure_tenant_loaded`. That is the same cost any read of that tenant
+already pays, and memory upkeep evicts it the same way. Idle enrolled tenants are
+never hydrated by search.
 
 ### 4. Errors
 
 `EventSearchError` gains `IndexBuilding`, `Capacity` and `Unavailable` (existing)
 plus `InvalidInput`. Search responses switch from a human sentence to
-`{"error": "<code>", "message": "<text>"}`. This is a breaking change for
+`{"error": "<code>", "message": "<text>"}`. The body never carries a `scope`
+field, which the Rust and Python SDKs read as a rate-limit response
+(`sdks/rust/src/response_meta.rs:76`). This is a breaking change for
 self-hosted callers that parsed the old text; no SDK did.
 
 | Condition | Status | `error` |
 |---|---|---|
-| no embedder installed (endpoint unset or checks not yet passed) | semantic 503 | `search_unavailable` |
+| endpoint unset (self-hosted without embeddings) | semantic 503 | `search_unavailable` |
 | | hybrid 200, keyword-only, header `X-Allsource-Search-Mode: keyword` | |
+| endpoint set, embedder checks not yet passed | 503, `Retry-After: 2` (tenant stays `backfilling`) | `index_building` |
 | search index failed to start | 503 | `search_unavailable` |
 | tenant backfilling | 503, `Retry-After: 2` | `index_building` |
 | capacity reached at enrollment | 503 | `search_capacity` |
@@ -325,8 +390,9 @@ Each step deploys only after the previous one is verified:
 4. **SDK releases.**
 
 Out-of-order deploys:
-- Core before the embedding service: Core runs keyword-only, then installs the
-  embedder within 60 s of the service appearing.
+- Core before the embedding service: enrolled tenants stay `backfilling` and
+  answer `index_building`. Nothing is indexed without embeddings. Core installs
+  the embedder within 60 s of the service appearing, and indexing then starts.
 - The gateway before Core's enrollment change is excluded by this order. With the
   old Core, the first search would rescan every tenant.
 
@@ -341,7 +407,9 @@ Out-of-order deploys:
 | Deploy Core image with `search-remote-embed` | Fly, Core | yes: roll back the release | every tenant (Core restart) |
 | Deploy control plane with two routes | Fly, gateway | yes: roll back | every API caller |
 | Core sends tenant event text and query text to the embedding service | private network | no: the text was sent | the tenant whose text it is |
-| Core appends `_system.search.tenant_enrolled` / `_unenrolled` | system metadata WAL | append-only; undone by the opposite event | the enrolled tenant |
+| Core appends `_system.search.tenant_enrolled` / `_unenrolled` / `_searched` | system metadata WAL | append-only; undone by the opposite event | the enrolled tenant |
+| Admin unenrolls a tenant through `DELETE /api/v1/admin/search/tenants/{tenant_id}` | Core | yes: the tenant re-enrolls on its next search | that tenant's search availability |
+| Core purges stale index entries | Core memory | n/a: the events are gone from the store | none |
 | Backfill hydrates a cold tenant (`ensure_tenant_loaded`) | Core memory | yes: evicted by memory upkeep | all tenants, through memory pressure |
 | Core stores embeddings, payload copies and source text in memory | Core memory | yes: lost on restart or unenroll | all tenants, through memory pressure |
 | Gateway debits the tenant's egress ledger for a search | control plane ledger | no: settled | the tenant's bill |
@@ -386,7 +454,7 @@ Out-of-order deploys:
 {"instruction": "STORE(enrollment)",
  "input_schema": {"type": "object", "additionalProperties": false,
    "required": ["event_type", "tenant_id", "at"],
-   "properties": {"event_type": {"enum": ["_system.search.tenant_enrolled", "_system.search.tenant_unenrolled"]},
+   "properties": {"event_type": {"enum": ["_system.search.tenant_enrolled", "_system.search.tenant_unenrolled", "_system.search.tenant_searched"]},
      "tenant_id": {"type": "string", "minLength": 1}, "at": {"type": "string", "format": "date-time"}}},
  "output_schema": {"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "integer", "minimum": 0}}}}
 ```
@@ -434,8 +502,8 @@ Out-of-order deploys:
 | Sink | Cleared by | Check |
 |---|---|---|
 | `TOOL_CALL(embed)` | `VERIFY(embed_endpoint_private)`, `VERIFY(tenant_enrolled)` | host ends in `.internal`, is loopback, or is in `ALLSOURCE_EMBED_ALLOWED_HOSTS`; the client is built with redirects and proxies disabled; every indexed event's tenant is enrolled before its text is sent; inputs cut to 8,192 characters |
-| `STORE(enrollment)` | `VERIFY(tenant_matches_credential)`, `VERIFY(search_capacity)` | tenant is the credential's, never a caller field; total bytes plus the per-tenant cap is within `ALLSOURCE_SEARCH_MAX_BYTES` |
-| `STORE(index_entry)` | `VERIFY(embedding_shape)`, `VERIFY(tenant_enrolled)`, `VERIFY(search_capacity)` | 384 finite values; tenant enrolled and not capped; the tenant's bytes stay under `ALLSOURCE_SEARCH_MAX_TENANT_BYTES` |
+| `STORE(enrollment)` | `VERIFY(tenant_matches_credential)`, `VERIFY(search_capacity)` | enroll and searched: the tenant is the credential's, never a caller field, and total bytes plus the per-tenant cap is within `ALLSOURCE_SEARCH_MAX_BYTES`; unenroll: the request carries admin permission, or the tenant fold shows a deletion, or the idle check passes at boot |
+| `STORE(index_entry)` | `VERIFY(embedding_shape)`, `VERIFY(tenant_enrolled)`, `VERIFY(search_capacity)` | 384 finite values; tenant enrolled and not capped; the tenant's bytes stay under `ALLSOURCE_SEARCH_MAX_TENANT_BYTES` and the total under `ALLSOURCE_SEARCH_MAX_BYTES` |
 | `STORE(usage)` | `VERIFY(billable_success)` | `recordQueryUsage` runs only on a 2xx from Core; the tenant is `auth_tenant_id` |
 | `RENDER(search_hits)` | `VERIFY(tenant_matches_credential)`, `tenant_event` | every hit's event is held by the store and has the credential's tenant (`event_search.rs:366`) |
 
@@ -448,7 +516,9 @@ Out-of-order deploys:
 | caller `tenant_id` differs from the credential | 400 `tenant_mismatch` (the gateway overwrites it first) | none needed: refused |
 | total capacity reached | warn log with the tenant and total bytes; 503 `search_capacity` | operator raises the cap or unenrolls tenants |
 | tenant capped | warn log; gauge `allsource_search_tenant_capped` | searches stay partial; operator raises that tenant's cap |
-| a hit for another tenant | dropped; `allsource_search_cross_tenant_drops_total` +1 | alert on any non-zero value |
+| a hit for another tenant | dropped; `allsource_search_cross_tenant_drops_total` +1 | page on any increase |
+| a hit whose event left the store | dropped; `allsource_search_stale_drops_total` +1 | entry purged from the index |
+| embedding service down | warn log; indexing paused 30 s at a time; no strikes | resumes when the service answers; no event is dropped |
 
 The ISA test matrix lives on the flow record and becomes Plan's test rows.
 
