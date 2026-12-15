@@ -148,14 +148,30 @@ pub enum StrikeOutcome {
 }
 
 /// Per-event strikes, per-tenant skip counts and the outage pause.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct StrikeLedger {
     strikes: HashMap<Uuid, u8>,
     skipped: HashMap<String, u64>,
     paused_until: Option<Instant>,
+    pause: Duration,
+}
+
+impl Default for StrikeLedger {
+    fn default() -> Self {
+        Self::with_pause(OUTAGE_PAUSE)
+    }
 }
 
 impl StrikeLedger {
+    pub fn with_pause(pause: Duration) -> Self {
+        Self {
+            strikes: HashMap::new(),
+            skipped: HashMap::new(),
+            paused_until: None,
+            pause,
+        }
+    }
+
     pub fn record_failure(
         &mut self,
         event_id: Uuid,
@@ -165,7 +181,7 @@ impl StrikeLedger {
     ) -> StrikeOutcome {
         match failure {
             EmbedFailure::Outage => {
-                self.paused_until = Some(now + OUTAGE_PAUSE);
+                self.paused_until = Some(now + self.pause);
                 StrikeOutcome::Retry
             }
             EmbedFailure::Rejected => {
@@ -199,6 +215,10 @@ impl StrikeLedger {
 
     pub fn forget_tenant(&mut self, tenant_id: &str) {
         self.skipped.remove(tenant_id);
+    }
+
+    pub fn set_pause(&mut self, pause: Duration) {
+        self.pause = pause;
     }
 }
 

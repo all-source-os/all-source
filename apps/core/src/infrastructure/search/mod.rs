@@ -5,6 +5,7 @@
 //! - KeywordSearchEngine: Full-text BM25 keyword search using Tantivy
 //! - HybridSearchEngine: Combined semantic and keyword search orchestrator
 
+pub mod backfill;
 pub mod enrollment;
 mod event_search;
 mod hybrid_search_engine;

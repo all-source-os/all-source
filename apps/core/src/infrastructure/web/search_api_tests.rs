@@ -19,7 +19,7 @@ use axum::{
 use tower::ServiceExt;
 use uuid::Uuid;
 
-const DIMS: usize = 256;
+const DIMS: usize = crate::infrastructure::search::remote_embedder::EMBEDDING_DIMENSIONS;
 
 /// Bag-of-words hashed into a fixed space: texts sharing words are close.
 struct HashingEmbedder;

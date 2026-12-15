@@ -2,15 +2,18 @@
 //! [`SemanticSearchUseCase`] and hybrid search through [`HybridSearchEngine`],
 //! both fed from the store's ingest broadcast.
 //!
-//! Reads never index. [`EventSearch::catch_up`] does, and refuses until an
-//! embedder is installed; searches answer [`EventSearchError::IndexBuilding`]
-//! until the first catch-up has completed.
+//! Reads never index. [`EventSearch::catch_up`] does: it indexes the live
+//! ingest of enrolled tenants, retries what an embedding outage left behind,
+//! and backfills one tenant at a time from its own feed. Searches answer
+//! [`EventSearchError::IndexBuilding`] until the tenant's backfill is done.
 
 use super::{
     EmbeddedEvent, HybridSearchEngine, KeywordSearchEngine, SearchQuery, VectorSearchEngine,
     VectorSearchEngineConfig,
+    backfill::{BackfillSource, restart_from_start},
     enrollment::{Enrollment, TenantSearchState, idle_from_env},
     hybrid_search_engine::SearchMode,
+    remote_embedder::{EmbedFailure, StrikeLedger, StrikeOutcome, valid_embedding},
 };
 use crate::{
     application::{
@@ -25,16 +28,17 @@ use crate::{
         persistence::SystemMetadataStore,
         repositories::InMemoryVectorSearchRepository,
     },
-    store::EventStore,
+    store::{EventStore, feed::FeedCursor},
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, broadcast};
 use uuid::Uuid;
@@ -42,7 +46,10 @@ use uuid::Uuid;
 pub const MAX_SEARCH_LIMIT: usize = 100;
 const OVER_FETCH: usize = 5;
 const MAX_FETCH: usize = 1000;
-const RESCAN_PAGE: usize = 1000;
+/// Live events kept for retry per tenant; past it the tenant is paged again.
+const MAX_RETRY_PER_TENANT: usize = 10_000;
+/// Feed restarts one catch-up tolerates for a tenant before leaving it.
+const MAX_BACKFILL_RESTARTS: usize = 3;
 
 /// Turns text into the vector space events are indexed in.
 pub trait QueryEmbedder: Send + Sync {
@@ -154,13 +161,24 @@ pub struct HybridResults {
 struct IndexerState {
     events: broadcast::Receiver<Arc<Event>>,
     indexed: HashSet<Uuid>,
-    needs_rescan: bool,
-    /// Events the store should hold if every ingest reached the broadcast.
-    expected_total: usize,
+    /// Third-strike events, never retried.
+    skipped: HashSet<Uuid>,
+    /// Live and backfilled events an outage or a refused input left
+    /// unindexed, per tenant. Drained on every catch-up outside a pause.
+    retry: HashMap<String, Vec<Arc<Event>>>,
+    strikes: StrikeLedger,
+    /// The tenant being backfilled and where its feed is up to.
+    backfill: Option<(String, Option<FeedCursor>)>,
+    /// Tenants whose feed is done but whose retry set is not empty yet.
+    finishing: HashSet<String>,
+    /// Ready tenants to page again after the broadcast lagged; they keep
+    /// answering from their existing entries meanwhile.
+    rebackfill: VecDeque<String>,
 }
 
 pub struct EventSearch {
     store: Arc<EventStore>,
+    source: Arc<dyn BackfillSource>,
     embedder: OnceLock<Arc<dyn QueryEmbedder>>,
     /// An endpoint is configured, so search waits for its embedder instead of
     /// answering keyword-only.
@@ -171,8 +189,6 @@ pub struct EventSearch {
     indexer: Mutex<IndexerState>,
     ready: AtomicBool,
     enrollment: Enrollment,
-    /// A tenant entered `backfilling`; the next catch-up rescans for it.
-    rescan_requested: AtomicBool,
     /// Indexed ids, the event payloads the keyword and hybrid indexes keep, and
     /// the embeddings: charged to `search` as they are added.
     charged: Tally,
@@ -194,6 +210,15 @@ impl EventSearch {
     }
 
     pub fn with_enrollment(store: Arc<EventStore>, enrollment: Enrollment) -> Result<Arc<Self>> {
+        let source: Arc<dyn BackfillSource> = Arc::clone(&store) as Arc<dyn BackfillSource>;
+        Self::with_backfill_source(store, enrollment, source)
+    }
+
+    pub fn with_backfill_source(
+        store: Arc<EventStore>,
+        enrollment: Enrollment,
+        source: Arc<dyn BackfillSource>,
+    ) -> Result<Arc<Self>> {
         let vector_service = Arc::new(
             VectorSearchService::new(Arc::new(InMemoryVectorSearchRepository::new())).with_config(
                 VectorSearchConfig {
@@ -214,6 +239,7 @@ impl EventSearch {
         let events = store.subscribe_events();
         Ok(Arc::new(Self {
             store,
+            source,
             embedder: OnceLock::new(),
             embedder_expected: AtomicBool::new(false),
             vector_service,
@@ -222,12 +248,15 @@ impl EventSearch {
             indexer: Mutex::new(IndexerState {
                 events,
                 indexed: HashSet::new(),
-                needs_rescan: true,
-                expected_total: 0,
+                skipped: HashSet::new(),
+                retry: HashMap::new(),
+                strikes: StrikeLedger::default(),
+                backfill: None,
+                finishing: HashSet::new(),
+                rebackfill: VecDeque::new(),
             }),
             ready: AtomicBool::new(false),
             enrollment,
-            rescan_requested: AtomicBool::new(false),
             charged: Tally::new(Owner::Search),
         }))
     }
@@ -262,21 +291,30 @@ impl EventSearch {
     /// tenant whose index is not built answers `index_building`. Writes to the
     /// system WAL: call it off the async workers.
     pub fn admit(&self, tenant_id: &str) -> std::result::Result<(), EventSearchError> {
-        let before = self.enrollment.state(tenant_id);
-        let after = self.enrollment.admit(tenant_id, Utc::now()).map_err(|e| {
+        let state = self.enrollment.admit(tenant_id, Utc::now()).map_err(|e| {
             EventSearchError::Unavailable(format!("event search could not enroll the tenant: {e}"))
         })?;
-        match after {
+        match state {
             TenantSearchState::Ready | TenantSearchState::Capped => Ok(()),
             TenantSearchState::Cold | TenantSearchState::Backfilling => {
-                if before != Some(TenantSearchState::Backfilling) {
-                    self.rescan_requested.store(true, Ordering::Release);
-                }
                 Err(EventSearchError::IndexBuilding(
                     "event search is indexing this tenant's events; retry shortly".to_string(),
                 ))
             }
         }
+    }
+
+    /// Events of `tenant_id` skipped after their third refused embedding.
+    pub async fn skipped(&self, tenant_id: &str) -> u64 {
+        self.indexer.lock().await.strikes.skipped(tenant_id)
+    }
+
+    pub async fn indexed_len(&self) -> usize {
+        self.indexer.lock().await.indexed.len()
+    }
+
+    pub async fn set_outage_pause(&self, pause: Duration) {
+        self.indexer.lock().await.strikes.set_pause(pause);
     }
 
     /// Returns whether the tenant was enrolled. Writes to the system WAL: call
@@ -287,69 +325,192 @@ impl EventSearch {
             .map_err(|e| EventSearchError::Unavailable(format!("could not unenroll: {e}")))
     }
 
-    /// Indexes every event the store holds that is not indexed yet.
-    /// Returns how many events were newly indexed.
-    /// Without an embedder only the keyword index is built, so hybrid search
-    /// answers keyword-only and semantic search stays unavailable.
+    /// Indexes the live ingest of enrolled tenants, retries what an outage or
+    /// a refused input left unindexed, then backfills tenants one at a time.
+    /// Returns how many events were newly indexed. Without an embedder only
+    /// the keyword index is built, so hybrid search answers keyword-only and
+    /// semantic search stays unavailable.
     pub async fn catch_up(&self) -> std::result::Result<usize, EventSearchError> {
         let embedder = self.embedder.get().cloned();
         // Nothing enters the index without its embedding. The receiver lags
-        // meanwhile, and the lag forces a rescan once the embedder arrives.
+        // meanwhile; enrolled tenants are still backfilling, and backfill pages
+        // their history once the embedder arrives.
         if embedder.is_none() && self.embedder_expected.load(Ordering::Acquire) {
             return Ok(0);
         }
-        let mut state = self.indexer.lock().await;
-        if self.rescan_requested.swap(false, Ordering::AcqRel) {
-            state.needs_rescan = true;
-        }
-        let backfilling = self.enrollment.in_state(TenantSearchState::Backfilling);
+        let mut indexed = self.index_live(embedder.as_ref()).await?;
+        indexed += self.backfill(embedder.as_ref()).await?;
+        self.ready.store(true, Ordering::Release);
+        Ok(indexed)
+    }
 
-        let total_before_drain = self.store.total_events();
-        let mut pending = Vec::new();
+    async fn index_live(
+        &self,
+        embedder: Option<&Arc<dyn QueryEmbedder>>,
+    ) -> std::result::Result<usize, EventSearchError> {
+        let mut state = self.indexer.lock().await;
+        // Drained even during an outage pause, so the pause never forces a lag.
         loop {
             match state.events.try_recv() {
-                // Commits never enter the resident set the rescan counts, and
-                // are not searchable.
                 Ok(event) if event.event_type_str() == crate::store::feed::MODEL_EVENT => {}
-                Ok(event) => {
-                    state.expected_total += 1;
-                    pending.push(event);
+                // VERIFY(tenant_enrolled): an unenrolled tenant's text is never
+                // held, let alone sent.
+                Ok(event) if self.enrollment.indexes(event.tenant_id_str()) => {
+                    let tenant = event.tenant_id_str().to_string();
+                    state.retry.entry(tenant).or_default().push(event);
                 }
+                Ok(_) => {}
                 Err(broadcast::error::TryRecvError::Lagged(missed)) => {
-                    tracing::warn!("event search missed {missed} ingest notifications; rescanning");
-                    state.needs_rescan = true;
+                    tracing::warn!(
+                        "event search missed {missed} ingest notifications; re-backfilling ready tenants"
+                    );
+                    for tenant in self.enrollment.in_state(TenantSearchState::Ready) {
+                        queue_rebackfill(&mut state, tenant);
+                    }
                 }
                 Err(_) => break,
             }
         }
-        if total_before_drain > state.expected_total {
-            state.needs_rescan = true;
-        }
-
-        let mut indexed = 0;
-        if state.needs_rescan {
-            let total = self.store.total_events();
-            let mut offset = 0u64;
-            loop {
-                let page = self.store.events_after_offset(offset, &[], RESCAN_PAGE);
-                let Some((last, _)) = page.last() else { break };
-                offset = *last;
-                let events: Vec<Arc<Event>> = page.into_iter().map(|(_, e)| Arc::new(e)).collect();
-                indexed += self.index(&mut state, embedder.as_ref(), events).await?;
+        let overflowing: Vec<String> = state
+            .retry
+            .iter()
+            .filter(|(_, events)| events.len() > MAX_RETRY_PER_TENANT)
+            .map(|(tenant, _)| tenant.clone())
+            .collect();
+        for tenant in overflowing {
+            state.retry.remove(&tenant);
+            tracing::warn!("event search retry set of {tenant} overflowed; paging it again");
+            if self.enrollment.state(&tenant) == Some(TenantSearchState::Ready) {
+                queue_rebackfill(&mut state, tenant);
             }
-            state.expected_total = state.expected_total.max(total);
-            state.needs_rescan = false;
-            // Only tenants backfilling before the rescan started are complete.
+        }
+        if state.strikes.is_paused(Instant::now()) {
+            return Ok(0);
+        }
+        let pending: Vec<Arc<Event>> = std::mem::take(&mut state.retry)
+            .into_values()
+            .flatten()
+            .collect();
+        self.index(&mut state, embedder, pending).await
+    }
+
+    /// Pages tenants' feeds, one tenant at a time. The indexer lock is held
+    /// only while a page is inserted, so live ingest keeps being indexed
+    /// between pages.
+    async fn backfill(
+        &self,
+        embedder: Option<&Arc<dyn QueryEmbedder>>,
+    ) -> std::result::Result<usize, EventSearchError> {
+        let mut total = 0;
+        let mut restarts = 0;
+        loop {
+            let (tenant, cursor) = {
+                let mut state = self.indexer.lock().await;
+                if state.strikes.is_paused(Instant::now()) {
+                    return Ok(total);
+                }
+                self.promote_finished(&mut state);
+                if state.backfill.is_none() {
+                    state.backfill = self.next_backfill(&mut state).map(|t| (t, None));
+                }
+                match state.backfill.clone() {
+                    Some(job) => job,
+                    None => return Ok(total),
+                }
+            };
+
+            if cursor.is_none() {
+                let source = Arc::clone(&self.source);
+                let loading = tenant.clone();
+                let loaded = tokio::task::spawn_blocking(move || source.load(&loading))
+                    .await
+                    .map_err(|e| {
+                        EventSearchError::Internal(format!("backfill task failed: {e}"))
+                    })?;
+                if let Err(e) = loaded {
+                    tracing::warn!("event search could not load {tenant} for backfill: {e}");
+                    return Ok(total);
+                }
+            }
+
+            let source = Arc::clone(&self.source);
+            let paging = tenant.clone();
+            let page = tokio::task::spawn_blocking(move || source.page(&paging, cursor))
+                .await
+                .map_err(|e| EventSearchError::Internal(format!("backfill task failed: {e}")))?;
+            let restart = match &page {
+                Err(e) => restart_from_start(e),
+                Ok(page) => cursor.is_some_and(|c| c.epoch != page.cursor.epoch),
+            };
+            if restart {
+                restarts += 1;
+                let mut state = self.indexer.lock().await;
+                state.backfill = Some((tenant.clone(), None));
+                if restarts > MAX_BACKFILL_RESTARTS {
+                    tracing::warn!(
+                        "event search backfill of {tenant} keeps restarting; retrying later"
+                    );
+                    return Ok(total);
+                }
+                continue;
+            }
+            let page = match page {
+                Ok(page) => page,
+                Err(e) => {
+                    tracing::warn!("event search backfill of {tenant} failed: {e}; retrying later");
+                    return Ok(total);
+                }
+            };
+
+            let mut state = self.indexer.lock().await;
+            if !self.enrollment.indexes(&tenant) {
+                state.backfill = None;
+                continue;
+            }
+            let events = page.events.into_iter().map(Arc::new).collect();
+            total += self.index(&mut state, embedder, events).await?;
+            if page.caught_up {
+                state.backfill = None;
+                state.finishing.insert(tenant);
+                self.promote_finished(&mut state);
+            } else {
+                state.backfill = Some((tenant, Some(page.cursor)));
+            }
+        }
+    }
+
+    fn next_backfill(&self, state: &mut IndexerState) -> Option<String> {
+        let mut backfilling = self.enrollment.in_state(TenantSearchState::Backfilling);
+        backfilling.retain(|t| !state.finishing.contains(t));
+        backfilling.sort();
+        if let Some(tenant) = backfilling.into_iter().next() {
+            return Some(tenant);
+        }
+        while let Some(tenant) = state.rebackfill.pop_front() {
+            if self.enrollment.indexes(&tenant) {
+                return Some(tenant);
+            }
+        }
+        None
+    }
+
+    /// A tenant is ready once its feed is paged and nothing of it waits for a
+    /// retry.
+    fn promote_finished(&self, state: &mut IndexerState) {
+        let done: Vec<String> = state
+            .finishing
+            .iter()
+            .filter(|t| state.retry.get(*t).is_none_or(Vec::is_empty))
+            .cloned()
+            .collect();
+        for tenant in done {
+            state.finishing.remove(&tenant);
             self.enrollment.promote(
-                &backfilling,
+                std::slice::from_ref(&tenant),
                 TenantSearchState::Backfilling,
                 TenantSearchState::Ready,
             );
         }
-        indexed += self.index(&mut state, embedder.as_ref(), pending).await?;
-
-        self.ready.store(true, Ordering::Release);
-        Ok(indexed)
     }
 
     /// Blocks on the query embedding: run it on a blocking thread. The vector
@@ -487,9 +648,16 @@ impl EventSearch {
     fn embed_query(&self, query: &str) -> std::result::Result<Vec<f32>, EventSearchError> {
         let embedder = self.embedder()?;
         self.require_ready()?;
-        embedder.embed(query).map_err(|e| {
+        let values = embedder.embed(query).map_err(|e| {
             EventSearchError::Unavailable(format!("could not embed the search query: {e}"))
-        })
+        })?;
+        if !valid_embedding(&values) {
+            return Err(EventSearchError::Unavailable(format!(
+                "the search query embedding has {} values, not a valid embedding",
+                values.len()
+            )));
+        }
+        Ok(values)
     }
 
     /// Defence in depth: a hit is returned only when the store still holds the
@@ -505,32 +673,70 @@ impl EventSearch {
             .filter(|e| e.tenant_id_str() == tenant_id))
     }
 
+    /// Indexes `events` that are new, of an indexed tenant and not skipped.
+    /// An event whose embedding failed goes to the retry set, or is skipped on
+    /// its third refusal.
     async fn index(
         &self,
         state: &mut IndexerState,
         embedder: Option<&Arc<dyn QueryEmbedder>>,
         events: Vec<Arc<Event>>,
     ) -> std::result::Result<usize, EventSearchError> {
+        // An event waiting in the retry set is tried only by the retry path,
+        // so one catch-up never charges it two strikes.
+        let mut seen: HashSet<Uuid> = state.retry.values().flatten().map(|e| e.id()).collect();
         let fresh: Vec<Arc<Event>> = events
             .into_iter()
-            .filter(|e| !state.indexed.contains(&e.id()))
+            .filter(|e| !state.indexed.contains(&e.id()) && !state.skipped.contains(&e.id()))
             // VERIFY(tenant_enrolled): before any text reaches the embedder.
             .filter(|e| self.enrollment.indexes(e.tenant_id_str()))
+            .filter(|e| seen.insert(e.id()))
             .collect();
         if fresh.is_empty() {
             return Ok(0);
         }
 
-        let embeddings: Vec<Option<Vec<f32>>> = match embedder {
-            Some(embedder) => self.embed_batch(embedder, &fresh).await?,
-            None => vec![None; fresh.len()],
+        let outcomes: Vec<std::result::Result<Option<Vec<f32>>, EmbedFailure>> = match embedder {
+            Some(embedder) => self.embed_events(embedder, &fresh).await?,
+            None => vec![Ok(None); fresh.len()],
         };
 
-        let mut documents = Vec::with_capacity(fresh.len());
+        let now = Instant::now();
+        let mut embedded = Vec::with_capacity(fresh.len());
+        for (event, outcome) in fresh.into_iter().zip(outcomes) {
+            match outcome {
+                Ok(embedding) => {
+                    state.strikes.record_success(event.id());
+                    embedded.push((event, embedding));
+                }
+                Err(failure) => {
+                    let tenant = event.tenant_id_str().to_string();
+                    match state
+                        .strikes
+                        .record_failure(event.id(), &tenant, failure, now)
+                    {
+                        StrikeOutcome::Retry => state.retry.entry(tenant).or_default().push(event),
+                        StrikeOutcome::Skipped => {
+                            tracing::warn!(
+                                "event search skipped event {} of {tenant} after {} refused embeddings",
+                                event.id(),
+                                super::remote_embedder::MAX_STRIKES
+                            );
+                            state.skipped.insert(event.id());
+                        }
+                    }
+                }
+            }
+        }
+        if embedded.is_empty() {
+            return Ok(0);
+        }
+
+        let mut documents = Vec::with_capacity(embedded.len());
         let mut charge = 0u64;
-        for (event, embedding) in fresh.iter().zip(embeddings) {
+        for (event, embedding) in &embedded {
             charge += event.resident_bytes();
-            if let Some(values) = &embedding {
+            if let Some(values) = embedding {
                 charge += (values.len() * size_of::<f32>()) as u64;
                 let source_text = VectorSearchEngine::extract_text_from_payload(event.payload());
                 self.vector_service
@@ -549,48 +755,115 @@ impl EventSearch {
                 entity_id: Some(event.entity_id_str().to_string()),
                 payload: event.payload().clone(),
                 timestamp: event.timestamp(),
-                embedding,
+                embedding: embedding.clone(),
             });
         }
         self.hybrid.index_embedded(documents)?;
 
         self.charged.add(charge);
         let slots_before = state.indexed.capacity();
-        state.indexed.extend(fresh.iter().map(|e| e.id()));
+        state.indexed.extend(embedded.iter().map(|(e, _)| e.id()));
         self.charged
             .grow(slots_before, state.indexed.capacity(), size_of::<Uuid>());
-        Ok(fresh.len())
+        Ok(embedded.len())
     }
 
-    async fn embed_batch(
+    /// One outcome per event: `None` for an event with no text, the
+    /// embedding when it is valid, otherwise how it failed. A refused batch is
+    /// retried one input at a time so one bad input does not hold back the
+    /// rest; an outage fails every input not yet embedded.
+    async fn embed_events(
         &self,
         embedder: &Arc<dyn QueryEmbedder>,
         events: &[Arc<Event>],
-    ) -> std::result::Result<Vec<Option<Vec<f32>>>, EventSearchError> {
+    ) -> std::result::Result<
+        Vec<std::result::Result<Option<Vec<f32>>, EmbedFailure>>,
+        EventSearchError,
+    > {
         let to_embed = Arc::clone(embedder);
-        let batch = events.to_vec();
-        tokio::task::spawn_blocking(move || {
-            batch
-                .iter()
-                .map(|event| {
-                    let text = VectorSearchEngine::extract_text_from_payload(event.payload());
-                    if text.is_empty() {
-                        return None;
+        let texts: Vec<String> = events
+            .iter()
+            .map(|e| VectorSearchEngine::extract_text_from_payload(e.payload()))
+            .collect();
+        tokio::task::spawn_blocking(move || embed_texts(to_embed.as_ref(), &texts))
+            .await
+            .map_err(|e| EventSearchError::Internal(format!("embedding task failed: {e}")))
+    }
+}
+
+type EmbedOutcome = std::result::Result<Option<Vec<f32>>, EmbedFailure>;
+
+fn checked(values: Vec<f32>) -> EmbedOutcome {
+    if valid_embedding(&values) {
+        Ok(Some(values))
+    } else {
+        tracing::warn!(
+            "event search refused an embedding of {} values",
+            values.len()
+        );
+        Err(EmbedFailure::Rejected)
+    }
+}
+
+fn embed_texts(embedder: &dyn QueryEmbedder, texts: &[String]) -> Vec<EmbedOutcome> {
+    let mut outcomes: Vec<EmbedOutcome> = vec![Ok(None); texts.len()];
+    let wanted: Vec<usize> = (0..texts.len()).filter(|i| !texts[*i].is_empty()).collect();
+    if wanted.is_empty() {
+        return outcomes;
+    }
+    let inputs: Vec<&str> = wanted.iter().map(|i| texts[*i].as_str()).collect();
+    match embedder.embed_many(&inputs) {
+        Ok(values) if values.len() == wanted.len() => {
+            for (i, v) in wanted.into_iter().zip(values) {
+                outcomes[i] = checked(v);
+            }
+        }
+        Ok(values) => {
+            tracing::warn!(
+                "event search embedder answered {} embeddings for {} inputs",
+                values.len(),
+                wanted.len()
+            );
+            embed_one_by_one(embedder, texts, &wanted, &mut outcomes);
+        }
+        Err(e) => match EmbedFailure::classify(&e) {
+            EmbedFailure::Outage => {
+                tracing::warn!("event search embedding service unavailable: {e}; pausing");
+                for i in wanted {
+                    outcomes[i] = Err(EmbedFailure::Outage);
+                }
+            }
+            EmbedFailure::Rejected => embed_one_by_one(embedder, texts, &wanted, &mut outcomes),
+        },
+    }
+    outcomes
+}
+
+fn embed_one_by_one(
+    embedder: &dyn QueryEmbedder,
+    texts: &[String],
+    wanted: &[usize],
+    outcomes: &mut [EmbedOutcome],
+) {
+    for (n, &i) in wanted.iter().enumerate() {
+        match embedder.embed(&texts[i]) {
+            Ok(values) => outcomes[i] = checked(values),
+            Err(e) => match EmbedFailure::classify(&e) {
+                EmbedFailure::Rejected => outcomes[i] = Err(EmbedFailure::Rejected),
+                EmbedFailure::Outage => {
+                    for &rest in &wanted[n..] {
+                        outcomes[rest] = Err(EmbedFailure::Outage);
                     }
-                    to_embed
-                        .embed(&text)
-                        .inspect_err(|e| {
-                            tracing::warn!(
-                                "event search could not embed event {}: {e}",
-                                event.id()
-                            );
-                        })
-                        .ok()
-                })
-                .collect()
-        })
-        .await
-        .map_err(|e| EventSearchError::Internal(format!("embedding task failed: {e}")))
+                    return;
+                }
+            },
+        }
+    }
+}
+
+fn queue_rebackfill(state: &mut IndexerState, tenant: String) {
+    if !state.rebackfill.contains(&tenant) {
+        state.rebackfill.push_back(tenant);
     }
 }
 
@@ -713,3 +986,7 @@ impl EventRepository for StoreEventRepository {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "event_search_backfill_tests.rs"]
+mod event_search_backfill_tests;
