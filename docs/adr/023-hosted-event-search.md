@@ -14,10 +14,12 @@ which embeds text by calling an OpenAI-compatible embeddings endpoint and never
 links fastembed or onnxruntime. That endpoint is a new internal-only Fly app,
 `allsource-embed`, running Hugging Face text-embeddings-inference (TEI) with
 `sentence-transformers/all-MiniLM-L6-v2` (384 dimensions), the model the
-self-hosted in-process path already uses. Core indexes a tenant only after that
-tenant's first search call, and records the enrollment as a durable system event
-so a restart re-indexes the same tenants. Each SDK gets `searchHybrid` and
-`searchSemantic` (named idiomatically per language), pinned by shared contract
+self-hosted in-process path already uses.
+
+Core indexes a tenant only after that tenant's first search call. The enrollment
+is recorded in the system metadata store, so a restart re-indexes the same tenants
+from boot. Every tenant's share of index memory is capped. Each SDK gets hybrid and
+semantic search methods with their own retry rules, pinned by shared contract
 fixtures.
 
 ## Context
@@ -25,31 +27,76 @@ fixtures.
 - **Core search exists but is unreachable when hosted.**
   `apps/core/src/infrastructure/web/search_api.rs` serves both routes. `admit`
   (`search_api.rs:183`) requires `Permission::Read`, takes the tenant from the
-  credential (`:195`) and refuses a body or query `tenant_id` that differs (`:199`).
-  The index lives in `apps/core/src/infrastructure/search/event_search.rs`: one
-  in-memory index for all tenants, filtered by tenant at query time
-  (`tenant_event`, `:366`), rebuilt after every restart by rescanning every resident
-  event (`catch_up`, `:188`), with memory charged to `Owner::Search` (`:169`).
-- **Production Core has no embedder.** `apps/core/Dockerfile` builds
-  `community,analytics` or `enterprise,analytics` on `rust:*-alpine` (musl).
-  `prime-vectors` pulls `fastembed` and `ort` 2.0.0-rc.15, whose prebuilt
-  onnxruntime targets glibc. `prime-remote-embed` (`apps/core/Cargo.toml:88`)
-  implies `prime-vectors`, so it does not avoid them. Without an embedder,
-  semantic search answers 503 and hybrid search answers keyword-only.
+  credential (`:195`) and refuses a body or query `tenant_id` that differs
+  (`:199`). `search_api::start` receives only the `EventStore`
+  (`api_v1.rs:594`). Its maintenance loop starts on the first search's
+  `demand.notify_one()` (`search_api.rs:76-77, 205`).
+- **The index today.** It lives in
+  `apps/core/src/infrastructure/search/event_search.rs`:
+  - One in-memory index for all tenants, filtered by tenant at query time
+    (`tenant_event`, `:366`).
+  - Rebuilt after a restart by a global rescan through `events_after_offset`
+    (`store.rs:1452`), which pages every resident event of every tenant.
+  - The indexer runs under one mutex (`:127`). A failed embedding is stored as
+    `None` and its event is still marked indexed, so it is never retried
+    (`:443-455, 424-428`).
+  - `QueryEmbedder::embed` is synchronous (`:45`); `hybrid()` calls it inline on
+    the request's async worker (`:287, 311`).
+  - Memory is charged to one `Tally` for `Owner::Search` (`:169`). The charge
+    counts the event and one embedding copy, not the copy kept by the hybrid
+    engine or the extracted source text (`:398-420`).
+  - Errors are a single `Unavailable` variant rendered as `{"error": "<text>"}`
+    (`search_api.rs:205-236`).
+- **Production Core has no embedder.**
+  - `apps/core/Dockerfile` builds `community,analytics` or `enterprise,analytics`
+    on `rust:*-alpine` (musl).
+  - The dependency warm-up (`cargo chef cook`, `Dockerfile:99-135`) uses
+    `--features analytics`.
+  - `prime-vectors` pulls `fastembed` and `ort` 2.0.0-rc.15, whose prebuilt
+    onnxruntime targets glibc. `prime-remote-embed` (`apps/core/Cargo.toml:87`)
+    implies `prime-vectors`.
+  - `EventSearch`, `VectorSearchEngine::with_external_embeddings` and
+    `VectorSearchService` compile without any search feature; only the
+    in-process `TextEmbedder` binding needs `prime-vectors` (`event_search.rs:49`).
+    `reqwest` is already a dependency of the `server` feature.
+  - Without an embedder, semantic search answers 503 and hybrid search answers
+    keyword-only.
+- **Tenant data may be cold.** After a restart a tenant's Parquet history is not
+  resident until `ensure_tenant_loaded` hydrates it (`store.rs:1958`).
+  `tenant_feed` pages one tenant's events, at most 500 per page
+  (`store_feed.rs:583, 609`).
+- **System metadata.** `SystemMetadataStore::append` accepts only `_system.*`
+  event types (`system_store.rs:445`), grouped by `SystemDomain`
+  (`domain/value_objects/system_stream.rs:33`). It has its own WAL and checkpoints.
+  The 30-day `ALLSOURCE_RETENTION_SYSTEM_DAYS` (`apps/core/fly.toml:64`) applies to
+  the event store's `system` tenant, not to this store. The store is optional at
+  boot (`main.rs:241`).
 - **Core's machine is near its memory ceiling.** `apps/core/fly.toml`: one
-  shared-cpu-6x machine with 12 GB; observed peak RSS 9.6 GB.
-- **The gateway forwards reads to Core with a delegation JWT.** `apps/control-plane`
-  terminates `api.all-source.xyz`, authenticates the caller (`main.go:562-598`),
-  and proxies each route explicitly (`main.go:718-740`). `forwardRequest`
-  (`delegation.go:222`) sends a 60-second HS256 delegation JWT carrying the
-  caller's tenant (`SignDelegationJWT`, `auth.go:165`) to
-  `http://allsource-core.internal:3900`, never the caller's key. There is no
-  generic passthrough, so `/api/v1/search/*` answers 404 today. `enforceEgress`
-  (`egress_guard.go:204`) already covers every billable `/api/v1/*` path; the query
-  meter (`recordQueryUsage`, `query_meter.go:23`) is wired per route.
-- **No SDK has a search method.** The contract fixtures under
-  `sdks/contract/fixtures/` drive all four SDKs: an unconsumed fixture fails each
-  SDK's suite (`sdks/contract/README.md`).
+  shared-cpu-6x machine with 12 GB; observed peak RSS 9.6 GB. Core listens on IPv6
+  (`ALLSOURCE_HOST="::"`, `fly.toml:24`), as Fly's private network requires.
+- **How the gateway handles a read today.** `apps/control-plane` terminates
+  `api.all-source.xyz`:
+  - It authenticates the caller (`main.go:562-598`) and proxies each route
+    explicitly (`main.go:718-740`). There is no generic passthrough, so
+    `/api/v1/search/*` answers 404 today.
+  - `forwardRequest` (`delegation.go:222`) sends a 60-second delegation JWT that
+    carries the caller's tenant (`SignDelegationJWT`, `auth.go:165`). It never
+    forwards the caller's key.
+  - It copies back `Retry-After` (`delegation.go:357-392`). The Core-hold retry
+    only retries `not_ready` responses.
+  - Billing: `enforceEgress` (`main.go:688`, `egress_guard.go:204`) debits the
+    tenant's egress ledger for billable `/api/v1/*` paths. `recordQueryUsage`
+    (`query_meter.go:23-46`) writes a durable query-usage increment, and runs
+    only on success.
+  - Refusals: a view-as session's non-GET request is refused with 403 and a
+    durable `admin.viewas.write_refused` event (`view_as_refusal.go:44-77`).
+- **No SDK has a search method.**
+  - Each SDK retries every 503 on any method: three times, about 6 s in total.
+  - The Rust SDK ignores `Retry-After` (`sdks/rust/src/error.rs:229`,
+    `client.rs:415`).
+  - Repeated 503s can open the SDK's circuit breaker, which then blocks the same
+    client's ingest.
+  - The contract fixtures under `sdks/contract/fixtures/` drive all four SDKs.
 
 ## Design
 
@@ -58,71 +105,159 @@ fixtures.
 - **Embedding service:** the `allsource-embed` Fly app.
 - **Remote embedder:** Core's client for the embedding service, feature
   `search-remote-embed`.
-- **Enrolled tenant:** a tenant whose events Core indexes. A tenant enrolls by
-  calling either search route once.
-- **Backfill:** indexing an enrolled tenant's resident events after enrollment or
-  restart.
+- **Enrolled tenant:** a tenant whose events Core indexes.
+- **Backfill:** indexing an enrolled tenant's resident events, after enrollment
+  or at boot.
+- **Tenant search state:** `backfilling`, `ready`, or `capped`.
 
 ### 1. Embedding service
 
-- Fly app `allsource-embed` in the `allsource` org, config `apps/embed/fly.toml`,
-  image `ghcr.io/huggingface/text-embeddings-inference` pinned to a CPU tag by
-  digest, `--model-id sentence-transformers/all-MiniLM-L6-v2` pinned to a model
-  revision.
-- No `[[services]]` or `[http_service]`: reachable only on the private network at
-  `http://allsource-embed.internal:80`.
-- The model downloads to a small volume at first boot, so a restart does not
-  re-download it.
-- Endpoint used: `POST /v1/embeddings` with `{"model": "...", "input": [<strings>]}`,
-  answering `{"data": [{"embedding": [f32; 384], "index": n}]}`.
+- **App:** Fly app `allsource-embed` in the `allsource` org, config
+  `apps/embed/fly.toml`.
+- **Image:** `ghcr.io/huggingface/text-embeddings-inference`, pinned to a CPU
+  tag by digest.
+- **Arguments:**
+  `--model-id sentence-transformers/all-MiniLM-L6-v2 --revision <pinned sha> --hostname :: --port 8080 --auto-truncate`.
+  - `--hostname ::` because Fly's private network is IPv6.
+  - `--auto-truncate` so that one long input does not fail its batch.
+- **No ingress:** no `[[services]]` and no `[http_service]`. The app is
+  reachable only at `http://allsource-embed.internal:8080` on the org's private
+  network, and has no public IP.
+- **Storage:** the model downloads from huggingface.co to a 1 GB volume at first
+  boot. Later boots read the volume.
+- **Endpoint used:** `POST /v1/embeddings` with
+  `{"model": "...", "input": [<strings>]}`, answering
+  `{"data": [{"embedding": [f32; 384], "index": n}]}`.
 
 ### 2. Core: remote embedder without onnxruntime
 
-- New feature `search-remote-embed = ["dep:reqwest"]` in `apps/core/Cargo.toml`,
-  independent of `prime-vectors`. It adds
-  `infrastructure/search/remote_embedder.rs` implementing the existing
-  `QueryEmbedder` trait (`event_search.rs:45`) plus a batch method
-  `embed_many(&[&str]) -> Vec<Vec<f32>>` that sends up to 32 inputs per request.
-- Configuration: `ALLSOURCE_EMBED_ENDPOINT` (full URL) and `ALLSOURCE_EMBED_MODEL`.
-  When the endpoint is unset, no embedder is installed and behaviour is as today.
-- **Startup checks before the embedder is installed:**
-  1. The endpoint's host ends in `.internal`, or is `localhost` / `127.0.0.1`, or
-     matches `ALLSOURCE_EMBED_ALLOWED_HOSTS`. Otherwise Core logs the refusal and
-     runs without an embedder.
+- **Feature.** `search-remote-embed = []` in `apps/core/Cargo.toml`, independent
+  of `prime-vectors` and of `keyword-search`. `reqwest` comes from `server`.
+  Hybrid search keeps the existing keyword fallback (`search/keyword_fallback.rs`)
+  rather than adding tantivy to the production build.
+- **Dockerfile.** Both editions add `search-remote-embed`. The `cargo chef cook`
+  warm-up steps use the same feature set as the final build, so the build does
+  not compile it cold.
+- **Code.** `infrastructure/search/remote_embedder.rs` implements:
+  - `QueryEmbedder::embed`;
+  - a new trait method `embed_many(&[&str]) -> Result<Vec<Vec<f32>>>` (a loop
+    over `embed` by default), which sends up to 32 inputs per request. Each input
+    is cut to 8,192 characters before sending.
+- **The HTTP client:**
+  - is built once, with redirects disabled and proxies disabled
+    (`reqwest::ClientBuilder::redirect(Policy::none()).no_proxy()`), so a request
+    can only reach the configured URL;
+  - uses a 10 s timeout, with at most 4 requests in flight.
+- **All embedding runs off the async workers.** Index batches already go through
+  `spawn_blocking` (`event_search.rs:432`). The search handlers move `hybrid()`
+  and `semantic()` into `spawn_blocking` too.
+- **Configuration and precedence.**
+  - `ALLSOURCE_EMBED_ENDPOINT` (full URL) and `ALLSOURCE_EMBED_MODEL`.
+  - When the endpoint is set, the remote embedder is used even if the binary also
+    has `prime-vectors`.
+  - When it is unset, behaviour is as today.
+- **Installing the embedder.** A background task in `search_api::start` installs
+  it only after both checks pass, and retries every 60 s until they do:
+  1. The endpoint's host ends in `.internal`, is loopback, or is listed in
+     `ALLSOURCE_EMBED_ALLOWED_HOSTS`. Otherwise Core logs the refusal once and
+     never installs this embedder.
   2. A probe embedding of a fixed string returns exactly 384 finite values.
-     Otherwise the same.
-- Every embedding returned at index or query time is checked the same way
-  (length 384, all finite) before it is stored or compared. A failing batch leaves
-  its events unindexed and is retried on the next catch-up.
-- Request timeout 10 s; at most 4 requests in flight from one Core.
-- `apps/core/Dockerfile` adds `search-remote-embed` and `keyword-search` to both
-  editions. `apps/core/fly.toml` sets
-  `ALLSOURCE_EMBED_ENDPOINT=http://allsource-embed.internal/v1/embeddings`.
+  - The retry removes the ordering trap of the write-once `OnceLock`: a Core that
+    boots before the embedding service picks it up within a minute.
+- **Checks at index and query time.**
+  - Every embedding must have length 384 with all values finite before it is
+    stored or compared.
+  - A failed or invalid embedding leaves its event out of the indexed set, so the
+    next catch-up retries it.
+  - After 3 failures for the same event, the event is recorded as skipped in a
+    per-tenant counter and not retried.
+  - At query time a failed embedding answers `503 search_unavailable`. It never
+    silently degrades to keyword-only.
 
 ### 3. Core: enrolled tenants only
 
-- `EventSearch` keeps an enrolled set and a per-tenant state, `backfilling` or
-  `ready`.
-- `admit` (`search_api.rs:183`) enrolls the credential's tenant if it is not
-  enrolled. Enrollment appends one system event, `search.tenant_enrolled`, with the
-  tenant id and time, to Core's system stream, and starts that tenant's backfill.
-- On startup Core folds `search.tenant_enrolled` to rebuild the enrolled set and
-  backfills each enrolled tenant.
-- `catch_up` indexes only events of enrolled tenants, both from the rescan and from
-  the ingest broadcast. Backfill pages through the tenant's resident events, 1,000
-  at a time.
-- A search for a tenant that is `backfilling` answers
-  `503 {"error":"index_building"}` with `Retry-After: 2`. The global `ready` flag is
-  replaced by the per-tenant state.
-- **Capacity:** `ALLSOURCE_SEARCH_MAX_BYTES` (default 1 GiB) caps
-  `Owner::Search`. Enrolling a tenant while the cap is reached answers
-  `503 {"error":"search_capacity"}` and records nothing. When indexing reaches the
-  cap mid-backfill, the tenant stays `backfilling`, the event is logged with the
-  tenant and byte count, and an alert fires.
-- An enrollment is removed only by an operator, by appending
-  `search.tenant_unenrolled`; its index entries are dropped on the next catch-up.
+**Enrollment record.**
+- New `SystemDomain::Search` with event types `_system.search.tenant_enrolled` and
+  `_system.search.tenant_unenrolled`, each `{tenant_id, at}`.
+- These are written to `SystemMetadataStore`. `search_api::start` now receives
+  `Option<Arc<SystemMetadataStore>>`.
+- Without a system store (some self-hosted setups), enrollment is held in memory
+  only and is lost on restart.
 
-### 4. Control plane routes
+**At boot.**
+- `search_api::start` folds the Search domain into the enrolled set.
+- It starts the maintenance loop immediately, without waiting for a first search.
+- Every enrolled tenant starts in `backfilling`.
+
+**Enrollment.**
+- `admit` takes the tenant from the credential only.
+- If that tenant is not enrolled, `admit` checks capacity, appends
+  `_system.search.tenant_enrolled` and sets the tenant to `backfilling`.
+
+**Indexing.**
+- Live ingest: the broadcast drain indexes only events whose tenant is enrolled
+  and not `capped`. The enrolled check runs before any text is sent to the
+  embedder.
+- Backfill: one tenant at a time. It calls `ensure_tenant_loaded(tenant)`, then
+  pages `tenant_feed(tenant, cursor, 500)` until the end, and then marks the tenant
+  `ready`.
+- Backfill holds the indexer mutex only while it inserts a page, so live ingest
+  for other tenants keeps being indexed between pages.
+- The global rescan through `events_after_offset` is replaced by per-tenant
+  backfills. A broadcast lag marks every enrolled tenant `backfilling` again;
+  backfill skips events already indexed.
+
+**Memory accounting and caps.**
+- Charging moves from one `Tally` to a per-tenant map. Each event is charged
+  `resident_bytes()`, plus both embedding copies (`2 × 384 × 4` bytes), plus the
+  extracted source text.
+- `ALLSOURCE_SEARCH_MAX_TENANT_BYTES` (default 256 MiB) caps one tenant. A tenant
+  that reaches it becomes `capped`:
+  - searches answer from what is indexed, with header `X-Allsource-Search-Partial: true`;
+  - new events of that tenant are not indexed;
+  - a warn-level log names the tenant and its bytes;
+  - the gauge `allsource_search_tenant_capped` is set for it.
+- `ALLSOURCE_SEARCH_MAX_BYTES` (default 1 GiB) caps the whole index. Enrolling
+  while total bytes plus the per-tenant cap would exceed it answers
+  `503 search_capacity` and records nothing.
+- Unenrolling drops the tenant's entries from the vector repository, the hybrid
+  engine's per-tenant maps and the keyword index, and subtracts its bytes.
+
+**Search states.**
+
+| State | Search answers |
+|---|---|
+| `backfilling` | `503 {"error":"index_building", ...}`, `Retry-After: 2` |
+| `ready` | 200 |
+| `capped` | 200 with `X-Allsource-Search-Partial: true` |
+
+**Hits** gain `payload`, the event's own payload. Callers no longer need a second
+read to show a result.
+
+**New metric:** `allsource_search_cross_tenant_drops_total` counts hits dropped by
+`tenant_event`.
+
+### 4. Errors
+
+`EventSearchError` gains `IndexBuilding`, `Capacity` and `Unavailable` (existing)
+plus `InvalidInput`. Search responses switch from a human sentence to
+`{"error": "<code>", "message": "<text>"}`. This is a breaking change for
+self-hosted callers that parsed the old text; no SDK did.
+
+| Condition | Status | `error` |
+|---|---|---|
+| no embedder installed (endpoint unset or checks not yet passed) | semantic 503 | `search_unavailable` |
+| | hybrid 200, keyword-only, header `X-Allsource-Search-Mode: keyword` | |
+| search index failed to start | 503 | `search_unavailable` |
+| tenant backfilling | 503, `Retry-After: 2` | `index_building` |
+| capacity reached at enrollment | 503 | `search_capacity` |
+| query embedding failed | 503 | `search_unavailable` |
+| bad parameters | 400 | `invalid_input` |
+| caller `tenant_id` differs from credential | 400 | `tenant_mismatch` |
+| no read permission | 403 (gateway) | |
+| body over 16 KiB | 413 (gateway) | |
+
+### 5. Control plane routes
 
 In `apps/control-plane/main.go` after the entity routes:
 
@@ -131,16 +266,20 @@ api.GET("/search/semantic", RequirePermission(entities.PermissionRead), cp.Proxy
 api.POST("/search/hybrid", MaxBodySize(16*1024), RequirePermission(entities.PermissionRead), cp.ProxySearchHybrid)
 ```
 
-- `ProxySearchSemantic` follows `proxyTenantGET` (`delegation.go:642`): it sets
-  `tenant_id` from `auth_tenant_id`, overwriting any caller value.
-- `ProxySearchHybrid` decodes the body as a JSON object, sets `tenant_id` the same
-  way (`injectTenantIntoObject`, `delegation.go:182`), and re-encodes it.
+- `ProxySearchSemantic` follows `proxyTenantGET` (`delegation.go:642`) and sets
+  `tenant_id` from `auth_tenant_id`.
+- `ProxySearchHybrid` decodes the body as a JSON object and sets `tenant_id` the
+  same way (`injectTenantIntoObject`, `delegation.go:182`).
 - Both forward through `forwardRequestChecked` with
-  `beforeSuccess: recordQueryUsage`, so a search is metered as one query and
-  egress-guarded like other reads. `Retry-After` is already copied back
-  (`delegation.go:375-392`).
+  `beforeSuccess: recordQueryUsage`. One successful search counts as one query.
+- `enforceEgress` debits egress as for other reads.
+- `X-Allsource-Search-Partial` and `X-Allsource-Search-Mode` are added to the
+  response headers copied back.
+- A view-as session gets 403 on `POST /search/hybrid`, like every non-GET in that
+  mode. This is accepted, because view-as exists to inspect, not to query on the
+  tenant's bill.
 
-### 5. SDKs
+### 6. SDKs
 
 | SDK | Methods |
 |---|---|
@@ -150,30 +289,46 @@ api.POST("/search/hybrid", MaxBodySize(16*1024), RequirePermission(entities.Perm
 | Rust | `search_hybrid(HybridSearchParams)`, `search_semantic(SemanticSearchParams)` |
 
 - Each returns hits `{event_id, score, semantic_score?, keyword_score?, event_type,
-  entity_id, timestamp}`.
+  entity_id, timestamp, payload}`, plus `partial` and `mode` read from the
+  response headers.
 - No SDK sends `tenant_id`.
-- `503 index_building` and `503 search_capacity` surface as typed errors. The
-  existing retry honours `Retry-After` for `index_building` only.
-- Fixtures `search_hybrid.json`, `search_semantic.json` and
-  `search_index_building.json` join `sdks/contract/fixtures/`.
+- **Retry rules for the search methods only**, replacing the general 503 retry:
+  - `index_building`: wait `Retry-After` (default 2 s), and retry until 30 s have
+    passed. Configurable as `searchIndexWait` / `search_index_wait`.
+  - `search_capacity` and `search_unavailable`: no retry. Raise a typed error.
+  - Search responses never count toward the circuit breaker.
+  - The Rust SDK reads `Retry-After` for this path.
+- **Fixtures:** `search_hybrid.json`, `search_semantic.json`,
+  `search_index_building.json` and `search_capacity.json` join
+  `sdks/contract/fixtures/`.
 
-### 6. The notes MVP
+### 7. The notes MVP
 
-`docs/articles/examples/notes-mvp-allsource/src/server.ts` calls `searchHybrid` and
-drops the raw fetch and the `withTenant` wrapper. It runs against
-`https://api.all-source.xyz` with `ALLSOURCE_API_KEY`. The article states hosted
-results.
+- `docs/articles/examples/notes-mvp-allsource/src/server.ts` calls `searchHybrid`
+  and builds its results from the hits' `payload`.
+- It drops the raw fetch, the `withTenant` wrapper and the second read.
+- It runs against `https://api.all-source.xyz` with `ALLSOURCE_API_KEY`.
+- The article states hosted results.
 
-### Errors
+### 8. Rollout
 
-| Condition | Response |
-|---|---|
-| no embedder installed (endpoint unset or startup check failed) | semantic `503 search_unavailable`; hybrid keyword-only |
-| tenant backfilling | `503 index_building`, `Retry-After: 2` |
-| search capacity reached at enrollment | `503 search_capacity` |
-| embedding service unreachable or returns a wrong shape at query time | `503 search_unavailable` |
-| caller lacks read permission | `403` (gateway) |
-| body over 16 KiB | `413` (gateway) |
+Each step deploys only after the previous one is verified:
+
+1. **`allsource-embed`.** Verify with `fly ips list -a allsource-embed` (empty),
+   and with a probe from Core's machine through `fly ssh console` that returns 384
+   values.
+2. **Core** with `search-remote-embed` and enrollment. Verify the log line showing
+   the embedder installed after the probe. With no route at the gateway yet, no
+   tenant can enroll.
+3. **Control plane** routes. Verify with the first enrolled tenant's search moving
+   from `index_building` to 200.
+4. **SDK releases.**
+
+Out-of-order deploys:
+- Core before the embedding service: Core runs keyword-only, then installs the
+  embedder within 60 s of the service appearing.
+- The gateway before Core's enrollment change is excluded by this order. With the
+  old Core, the first search would rescan every tenant.
 
 ## Semantic ISA
 
@@ -181,13 +336,19 @@ results.
 
 | Side effect | System | Reversible? | Affected if it misfires |
 |---|---|---|---|
-| Deploy `allsource-embed` Fly app and volume | Fly | yes: destroy the app | none until Core points at it |
+| Deploy `allsource-embed` app and 1 GB volume | Fly | yes: destroy the app | none until Core points at it |
+| Embedding service downloads the model from huggingface.co at first boot | internet egress | n/a: read-only fetch | none (no tenant data sent) |
 | Deploy Core image with `search-remote-embed` | Fly, Core | yes: roll back the release | every tenant (Core restart) |
 | Deploy control plane with two routes | Fly, gateway | yes: roll back | every API caller |
-| Core sends tenant event text to the embedding service | private network | no: the text was sent | the tenant whose text it is |
-| Core appends `search.tenant_enrolled` | Core system stream | append-only; undone by `search.tenant_unenrolled` | the enrolled tenant |
-| Core stores embeddings and payload copies in memory | Core memory | yes: lost on restart | all tenants, if memory runs out |
-| Search returns event ids and scores to a caller | gateway response | no: the response was sent | the tenant whose events are returned |
+| Core sends tenant event text and query text to the embedding service | private network | no: the text was sent | the tenant whose text it is |
+| Core appends `_system.search.tenant_enrolled` / `_unenrolled` | system metadata WAL | append-only; undone by the opposite event | the enrolled tenant |
+| Backfill hydrates a cold tenant (`ensure_tenant_loaded`) | Core memory | yes: evicted by memory upkeep | all tenants, through memory pressure |
+| Core stores embeddings, payload copies and source text in memory | Core memory | yes: lost on restart or unenroll | all tenants, through memory pressure |
+| Gateway debits the tenant's egress ledger for a search | control plane ledger | no: settled | the tenant's bill |
+| Gateway writes a query-usage increment for a successful search | Core (usage metering) | no | the tenant's bill and quota |
+| Gateway refuses a view-as hybrid search and writes `admin.viewas.write_refused` | Core audit | no | the admin using view-as |
+| Search returns event ids, payloads and scores to the caller | gateway response | no: the response was sent | the tenant whose events are returned |
+| SDK search retry: waits up to 30 s on `index_building` | the caller's process | yes | the caller's latency |
 | SDK releases with search methods | npm, PyPI, Go proxy, crates.io | no: a published version cannot be unpublished | SDK users |
 
 ### Instructions
@@ -196,12 +357,15 @@ results.
 |---|---|---|---|
 | `LOAD(caller_tenant)`: tenant from the delegation JWT | Memory | deterministic, from a signed claim | no |
 | `VERIFY(tenant_matches_credential)`: `admit` | Normative | deterministic | no |
-| `VERIFY(embed_endpoint_private)`: host allow-check at startup | Normative | deterministic | no |
+| `VERIFY(tenant_enrolled)`: event's tenant in the enrolled set and not capped | Normative | deterministic | no |
+| `VERIFY(embed_endpoint_private)`: host check, redirects and proxies off | Normative | deterministic | no |
 | `VERIFY(embedding_shape)`: 384 finite values | Normative | deterministic | no |
-| `VERIFY(search_capacity)`: `Owner::Search` bytes under cap | Normative | deterministic | no |
+| `VERIFY(search_capacity)`: per-tenant and total bytes under caps | Normative | deterministic | no |
+| `VERIFY(billable_success)`: gateway response 2xx and tenant from auth | Normative | deterministic | no |
 | `TOOL_CALL(embed)`: POST text to the embedding service | Execution | deterministic I/O | **yes** |
-| `STORE(enrollment)`: append `search.tenant_enrolled` | Memory | deterministic write | **yes** |
-| `STORE(index_entry)`: add an embedding and payload to the index | Memory | deterministic write | **yes** |
+| `STORE(enrollment)`: append the enrollment event | Memory | deterministic write | **yes** |
+| `STORE(index_entry)`: add an embedding, payload and text to the index | Memory | deterministic write | **yes** |
+| `STORE(usage)`: query-usage increment and egress debit | Memory | deterministic write | **yes** |
 | `RENDER(search_hits)`: return hits to the caller | Execution | deterministic | **yes** |
 
 ### Bindings
@@ -221,9 +385,10 @@ results.
 ```json
 {"instruction": "STORE(enrollment)",
  "input_schema": {"type": "object", "additionalProperties": false,
-   "required": ["tenant_id", "enrolled_at"],
-   "properties": {"tenant_id": {"type": "string", "minLength": 1}, "enrolled_at": {"type": "string", "format": "date-time"}}},
- "output_schema": {"type": "object", "required": ["event_id"], "properties": {"event_id": {"type": "string", "format": "uuid"}}}}
+   "required": ["event_type", "tenant_id", "at"],
+   "properties": {"event_type": {"enum": ["_system.search.tenant_enrolled", "_system.search.tenant_unenrolled"]},
+     "tenant_id": {"type": "string", "minLength": 1}, "at": {"type": "string", "format": "date-time"}}},
+ "output_schema": {"type": "object", "required": ["sequence"], "properties": {"sequence": {"type": "integer", "minimum": 0}}}}
 ```
 
 ```json
@@ -236,38 +401,54 @@ results.
 ```
 
 ```json
+{"instruction": "STORE(usage)",
+ "input_schema": {"type": "object", "additionalProperties": false,
+   "required": ["tenant_id", "route", "status"],
+   "properties": {"tenant_id": {"type": "string", "minLength": 1},
+     "route": {"enum": ["GET /api/v1/search/semantic", "POST /api/v1/search/hybrid"]},
+     "status": {"type": "integer", "minimum": 200, "maximum": 299}}},
+ "output_schema": {"type": "object"}}
+```
+
+```json
 {"instruction": "RENDER(search_hits)",
  "input_schema": {"type": "object", "additionalProperties": false,
    "required": ["tenant_id", "hits"],
    "properties": {"tenant_id": {"type": "string", "minLength": 1},
-     "hits": {"type": "array", "maxItems": 100, "items": {"type": "object", "required": ["event_id", "score"],
-       "properties": {"event_id": {"type": "string", "format": "uuid"}, "score": {"type": "number"}}}}}},
+     "hits": {"type": "array", "maxItems": 100, "items": {"type": "object", "required": ["event_id", "score", "payload"],
+       "properties": {"event_id": {"type": "string", "format": "uuid"}, "score": {"type": "number"}, "payload": {}}}}}},
  "output_schema": {"type": "object", "required": ["results"], "properties": {"results": {"type": "array"}}}}
 ```
 
 ### Taint and sinks
 
-- **Taint sources:** the caller's query text and parameters, any caller-supplied
-  `tenant_id`, event payloads (tenant-written), and every embedding-service
-  response.
-- **Sinks and their VERIFY:**
+- **Taint sources:**
+  - the caller's query text and parameters;
+  - any caller-supplied `tenant_id`;
+  - event payloads, which tenants write;
+  - every embedding-service response.
+- **Propagation:** query text reaches the embedding service and the keyword
+  index. Payload text reaches the embedding service and the index. Embeddings come
+  back tainted until `VERIFY(embedding_shape)` clears them.
 
 | Sink | Cleared by | Check |
 |---|---|---|
-| `TOOL_CALL(embed)` | `VERIFY(embed_endpoint_private)` | endpoint host ends in `.internal`, is loopback, or is in `ALLSOURCE_EMBED_ALLOWED_HOSTS`; checked at startup before the embedder is installed |
-| `STORE(enrollment)` | `VERIFY(tenant_matches_credential)`, `VERIFY(search_capacity)` | tenant is the credential's tenant, never a caller field; `Owner::Search` bytes below the cap |
-| `STORE(index_entry)` | `VERIFY(embedding_shape)`, enrolled-tenant check | 384 finite values; the event's tenant is in the enrolled set |
-| `RENDER(search_hits)` | `VERIFY(tenant_matches_credential)`, `tenant_event` filter | every hit's event is held by the store and has the credential's tenant (`event_search.rs:366`) |
+| `TOOL_CALL(embed)` | `VERIFY(embed_endpoint_private)`, `VERIFY(tenant_enrolled)` | host ends in `.internal`, is loopback, or is in `ALLSOURCE_EMBED_ALLOWED_HOSTS`; the client is built with redirects and proxies disabled; every indexed event's tenant is enrolled before its text is sent; inputs cut to 8,192 characters |
+| `STORE(enrollment)` | `VERIFY(tenant_matches_credential)`, `VERIFY(search_capacity)` | tenant is the credential's, never a caller field; total bytes plus the per-tenant cap is within `ALLSOURCE_SEARCH_MAX_BYTES` |
+| `STORE(index_entry)` | `VERIFY(embedding_shape)`, `VERIFY(tenant_enrolled)`, `VERIFY(search_capacity)` | 384 finite values; tenant enrolled and not capped; the tenant's bytes stay under `ALLSOURCE_SEARCH_MAX_TENANT_BYTES` |
+| `STORE(usage)` | `VERIFY(billable_success)` | `recordQueryUsage` runs only on a 2xx from Core; the tenant is `auth_tenant_id` |
+| `RENDER(search_hits)` | `VERIFY(tenant_matches_credential)`, `tenant_event` | every hit's event is held by the store and has the credential's tenant (`event_search.rs:366`) |
 
 ### Violations
 
 | Violation | Evidence recorded | Recovery |
 |---|---|---|
-| embed endpoint not private | log line with the host; no embedder installed | semantic 503, hybrid keyword-only; operator fixes the env |
-| embedding wrong length or non-finite | log line with the length and endpoint; batch skipped | retried on the next catch-up; alert after 3 consecutive failures |
-| caller `tenant_id` differs from the credential | 400 from `admit`; gateway overwrites it first | none needed: the request is refused |
-| capacity reached | log with the tenant and bytes; 503 `search_capacity` | operator raises the cap or unenrolls tenants |
-| a hit for another tenant | dropped by `tenant_event`; counter `search_cross_tenant_drops` | alert on any non-zero count |
+| embed endpoint not private | one error log with the host; no embedder | semantic 503, hybrid keyword-only; operator fixes the env and restarts |
+| embedding wrong length or non-finite | warn log with the length; event left unindexed | retried on the next catch-up; skipped and counted after 3 failures |
+| caller `tenant_id` differs from the credential | 400 `tenant_mismatch` (the gateway overwrites it first) | none needed: refused |
+| total capacity reached | warn log with the tenant and total bytes; 503 `search_capacity` | operator raises the cap or unenrolls tenants |
+| tenant capped | warn log; gauge `allsource_search_tenant_capped` | searches stay partial; operator raises that tenant's cap |
+| a hit for another tenant | dropped; `allsource_search_cross_tenant_drops_total` +1 | alert on any non-zero value |
 
 The ISA test matrix lives on the flow record and becomes Plan's test rows.
 
@@ -282,43 +463,53 @@ The ISA test matrix lives on the flow record and becomes Plan's test rows.
 - **OpenAI embeddings.** No app to run, but every indexed event's text would go to
   a third party and be billed per token.
 - **A separate search service owning the index.** A second stateful service
-  following every tenant's feed is more than one feature needs. Core already
-  maintains the index.
-- **Index every tenant.** This is the current behaviour. The first search from
-  anyone would embed every resident event of every tenant, which is unbounded CPU
-  and memory on the shared Core.
-- **An explicit enable toggle per tenant.** This adds an admin surface and an
-  onboarding step. Enrolling on first use gives the same bound without either.
+  following every tenant's feed is more than one feature needs.
+- **Index every tenant.** This is the current behaviour. The first search would
+  embed every resident event of every tenant.
+- **An explicit per-tenant enable toggle.** This adds an admin surface and an
+  onboarding step. Enrollment on first use gives the same bound.
+- **tantivy keyword search in production.** It would add a cold compile to the
+  image build. The keyword fallback serves the hybrid keyword side.
 
 ## Security and privacy
 
 - **Read:** the caller's query and the tenant's resident events.
-- **Stored:** embeddings and payload copies in Core memory only, lost on restart,
-  plus one `search.tenant_enrolled` event per tenant in Core's system stream.
-- **Leaves Core:** event text, sent to `allsource-embed` on Fly's private network
-  inside the `allsource` org. TEI does not persist inputs. Nothing leaves AllSource
-  infrastructure.
-- **Isolation:** the tenant comes only from the delegation JWT; the gateway
-  overwrites any caller `tenant_id`; Core refuses a mismatch; each hit is
-  re-checked against the store's copy of the event.
-- **Embedding service exposure:** it has no public ingress and no authentication.
-  Anything on the org's private network can call it. It holds no tenant data
-  between requests.
+- **Stored:**
+  - embeddings, payload copies and source text in Core memory only, dropped on
+    restart or unenroll;
+  - one enrollment event per tenant in the system metadata WAL;
+  - query-usage and egress records as for other reads.
+- **Leaves Core:** event and query text, sent to `allsource-embed` on Fly's
+  private network inside the `allsource` org, with redirects and proxies
+  disabled. TEI does not persist inputs. Nothing leaves AllSource infrastructure.
+  The model download at first boot sends no tenant data.
+- **Isolation:**
+  - the tenant comes only from the delegation JWT;
+  - the gateway overwrites any caller `tenant_id`, and Core refuses a mismatch;
+  - only enrolled tenants' text is embedded;
+  - each hit is re-checked against the store's copy of the event.
+- **The embedding service has no authentication.** Anything on the org's private
+  network can call it, but it holds no tenant data between requests.
 
 ## Consequences
 
 - **Positive**
   - Hosted tenants get semantic and hybrid search with no new credential and no new
     SDK client.
-  - The article's MVP runs on hosted AllSource like the Cloudflare one.
-  - Core's base image and memory budget are unchanged except for the bounded index.
+  - The article's MVP runs on hosted AllSource.
+  - Index memory is bounded per tenant and in total.
+  - Core's base image is unchanged.
 - **Negative**
   - One more Fly app to run and pin.
-  - The first search from a tenant, and the first after each Core restart, answers
-    503 `index_building` until its backfill finishes.
-  - Backfill speed is bounded by the embedding service's throughput.
-  - Only resident events are searchable; archived events are not indexed.
-  - A global index with a 5x over-fetch can return fewer than `limit` hits for a
-    small tenant inside a large index.
-- **Rules out:** search over archived events, and cross-tenant search, until a
+  - The first search from a tenant, and every search after a Core restart until
+    its backfill finishes, answers 503 `index_building`. The SDKs wait up to 30 s
+    for it.
+  - Backfill speed is bounded by the embedding service's throughput, one tenant at
+    a time.
+  - Only resident events are searchable.
+  - A tenant over its cap gets partial results.
+  - Search error bodies change shape for self-hosted callers.
+  - Hybrid keyword scoring uses the fallback, not BM25.
+  - A view-as session cannot run hybrid search.
+- **Rules out:** search over archived events and cross-tenant search, until a
   later ADR.
