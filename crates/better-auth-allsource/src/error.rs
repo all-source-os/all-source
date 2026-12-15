@@ -20,6 +20,13 @@ pub enum AllsourceAuthError {
         retry_after: Option<Duration>,
         scope: Option<String>,
     },
+
+    /// A read reached its page cap while more events existed. A shorter answer
+    /// would read as the whole one, so the read fails instead.
+    #[error(
+        "Allsource read of {read} stopped at its cap of {cap} events; the answer would be partial"
+    )]
+    Truncated { read: String, cap: usize },
 }
 
 impl From<AllsourceAuthError> for AuthError {

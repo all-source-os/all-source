@@ -49,22 +49,11 @@ fn payload_field_str<'a>(payload: &'a serde_json::Value, field: &str) -> Option<
     })
 }
 
-/// Build the `payload_filter` query value Core expects: a flat
-/// `{"<field>": "<value>"}` map. Core's filter parser
-/// (`apps/core/src/store.rs::matches_filter`) decodes the string as a
-/// `Map<String, Value>` and requires `payload[k] == v` for every entry.
-///
-/// An earlier version of this client sent a structured
-/// `{"field": "payload.<field>", "op": "eq", "value": <value>}` body. Core
-/// interpreted that as "payload must contain literal keys `field`, `op`,
-/// `value`", which never matches a real event, so every server-side filter
-/// query returned an empty result. The adapter's scan fallback only fires on
-/// HTTP 400/422, not on 200-with-empty, so `find_by_field` always returned
-/// `None` — duplicating users on every signin (issue #187).
-fn build_payload_filter(field: &str, value: &str) -> String {
-    build_payload_filter_all(&[(field, value)])
-}
-
+/// The `payload_filter` query value Core expects: a flat `{"<field>": "<value>"}`
+/// map, which Core's filter parser (`apps/core/src/store.rs::matches_filter`)
+/// decodes as `Map<String, Value>` and matches as `payload[k] == v` for every
+/// entry. A structured `{"field": ..., "op": ..., "value": ...}` body matches
+/// no event.
 fn build_payload_filter_all(pairs: &[(&str, &str)]) -> String {
     serde_json::Value::Object(
         pairs
@@ -170,10 +159,68 @@ const ENTITY_HISTORY_LIMIT: usize = 1000;
 /// [`ENTITY_HISTORY_LIMIT`].
 const SESSION_WINDOW: usize = 16;
 
-/// Page size for a filtered read of every match, and the page cap. One
-/// user's or one organisation's rows of one kind fit well inside the cap.
-const MATCH_PAGE: usize = 200;
-const MATCH_PAGES: usize = 10;
+/// The window that resolves one entity's current state. A full window may be
+/// truncated, so callers re-read at [`ENTITY_HISTORY_LIMIT`] when it fills and
+/// the head is not in it.
+pub(crate) const ENTITY_WINDOW: usize = 16;
+
+/// How a read pages: `page` events per request, at most `pages` requests. A read
+/// whose last allowed page is still full fails with `Truncated`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MatchWindow {
+    pub page: usize,
+    pub pages: usize,
+}
+
+/// Newest matches per request for lookups that stop at the first live entity.
+pub(crate) const MATCH_CANDIDATES: usize = 16;
+
+/// Sign-in lookups and per-user listings: whole match set, 2,000 events at most.
+pub(crate) const SWEEP: MatchWindow = MatchWindow {
+    page: 200,
+    pages: 10,
+};
+
+/// Lookups that keep paging newest-first until a live match: 256 events at most.
+pub(crate) const NEWEST: MatchWindow = MatchWindow {
+    page: MATCH_CANDIDATES,
+    pages: 16,
+};
+
+/// Whole-type reads (`list_users`, sweeps): 100,000 events at most.
+const READ_WINDOW: MatchWindow = MatchWindow {
+    page: 200,
+    pages: 500,
+};
+
+/// Newest-first pages of the events under one prefix, optionally narrowed by a
+/// `payload_filter`. Each [`AllsourceClient::next_page`] is one Core round trip.
+pub(crate) struct Matches {
+    prefix: String,
+    filter: Option<String>,
+    window: MatchWindow,
+    fetched: usize,
+    exhausted: bool,
+}
+
+impl Matches {
+    pub(crate) fn new(prefix: &str, filter: &[(&str, &str)], window: MatchWindow) -> Self {
+        Self {
+            prefix: prefix.to_string(),
+            filter: (!filter.is_empty()).then(|| build_payload_filter_all(filter)),
+            window,
+            fetched: 0,
+            exhausted: false,
+        }
+    }
+}
+
+/// The stream kind of an entity id: `auth-user` for `auth-user:u1`.
+fn stream_kind(entity_id: &str) -> &str {
+    entity_id
+        .split_once(':')
+        .map_or(entity_id, |(kind, _)| kind)
+}
 
 /// One `allsource_auth` line per Core round trip. `selector` names the entity
 /// kind or event type, never the searched value, so no email or token is logged.
@@ -198,22 +245,65 @@ fn is_deleted(payload: &serde_json::Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Pick the genuinely-newest event by `(timestamp, version)`, independent of
-/// the order Core returned them in.
-///
-/// The deletion-honoring read path used to trust `order=desc` and inspect only
-/// `events.first()`. If Core (any version/deployment) failed to honor `order`,
-/// `first()` was the entity's *oldest* event — so a deleted user, whose
-/// `auth.user.deleted` tombstone is the newest event, read back as live because
-/// the `created` event was the one inspected (issues #177, #188). Selecting the
-/// max here removes that dependency entirely. Events missing a timestamp sort
-/// oldest (`None < Some`), so any well-formed event wins.
-fn newest_event(events: &[StoredEvent]) -> Option<&StoredEvent> {
-    events.iter().max_by(|a, b| {
-        a.timestamp
-            .cmp(&b.timestamp)
-            .then_with(|| a.version.cmp(&b.version))
+/// The entity id a payload's `id` names once the `auth-<kind>:` stream prefix
+/// is removed. Only the prefix of `kind` is removed, so an id that merely
+/// contains a colon is returned unchanged. Creates carry the bare id;
+/// tombstones written before `append_delete` stripped the prefix carry the
+/// stream id, and both must group under one key.
+fn bare_id<'a>(kind: &str, id: &'a str) -> &'a str {
+    id.strip_prefix("auth-")
+        .and_then(|rest| rest.strip_prefix(kind))
+        .and_then(|rest| rest.strip_prefix(':'))
+        .unwrap_or(id)
+}
+
+/// The key of a stream id: everything after the kind. Tombstones name the
+/// key, so a read grouped by `bare_id` sees the same identity as the create.
+fn stream_key(entity_id: &str) -> &str {
+    entity_id
+        .split_once(':')
+        .map_or(entity_id, |(_kind, key)| key)
+}
+
+/// The genuinely-newest event by `(timestamp, version)`, independent of the
+/// order Core returned events in. Events missing both sort oldest, and on an
+/// exact tie the earlier event wins, so `order=desc` breaks the tie.
+fn newest_event<'a>(events: impl IntoIterator<Item = &'a StoredEvent>) -> Option<&'a StoredEvent> {
+    events.into_iter().reduce(|best, event| {
+        let event_key = (event.timestamp, event.version);
+        if event_key > (best.timestamp, best.version) {
+            event
+        } else {
+            best
+        }
     })
+}
+
+/// Whether every `(field, value)` pair equals the payload's field. Core's
+/// `payload_filter` compares literal keys; this also resolves the camelCase
+/// form, so a snake_case field name matches a camelCase payload key.
+fn fields_match(payload: &serde_json::Value, filter: &[(&str, &str)]) -> bool {
+    filter
+        .iter()
+        .all(|(field, value)| payload_field_str(payload, field) == Some(*value))
+}
+
+/// Newest first, the order every filtered read returns.
+fn sort_newest_first(events: &mut [StoredEvent]) {
+    events.sort_by(|a, b| {
+        b.timestamp
+            .cmp(&a.timestamp)
+            .then_with(|| b.version.cmp(&a.version))
+    });
+}
+
+/// A live entity whose current payload does not decode. Reads fail with it
+/// rather than drop the entity, which would read as absent.
+pub(crate) fn undecodable(entity: &str, err: serde_json::Error) -> AllsourceAuthError {
+    AllsourceAuthError::Api {
+        status: 0,
+        message: format!("{entity} is live but its payload does not decode: {err}"),
+    }
 }
 
 /// The newest event's payload, or `None` when there is none or it is a
@@ -351,14 +441,6 @@ impl AllsourceClient {
             Ok(page) => Ok(page),
             Err(resp) => Err(self.error_from(resp).await),
         }
-    }
-
-    async fn read(
-        &self,
-        stream: &str,
-        params: &[(&str, &str)],
-    ) -> Result<Arc<Vec<StoredEvent>>, AllsourceAuthError> {
-        Ok(self.read_page(stream, params).await?.events)
     }
 
     fn fail_fast(&self) -> Result<(), AllsourceAuthError> {
@@ -531,7 +613,8 @@ impl AllsourceClient {
         window: usize,
     ) -> Result<Option<(T, u64)>, AllsourceAuthError> {
         let events = self.windowed_events(entity_id, window).await?;
-        let Some(event) = newest_event(&events).filter(|event| !is_deleted(&event.payload)) else {
+        let Some(event) = newest_event(events.iter()).filter(|event| !is_deleted(&event.payload))
+        else {
             return Ok(None);
         };
         // Use the inspected event's version because the entity head can advance after the query snapshot.
@@ -577,7 +660,14 @@ impl AllsourceClient {
         entity_id: &str,
         limit: usize,
     ) -> Result<Arc<Vec<StoredEvent>>, AllsourceAuthError> {
-        Ok(self.entity_page(entity_id, limit).await?.events)
+        let page = self.entity_page(entity_id, limit).await?;
+        if page.events.len() >= limit && !page.holds_head() {
+            return Err(AllsourceAuthError::Truncated {
+                read: stream_kind(entity_id).to_string(),
+                cap: limit,
+            });
+        }
+        Ok(page.events)
     }
 
     async fn entity_page(&self, entity_id: &str, limit: usize) -> Result<Page, AllsourceAuthError> {
@@ -592,309 +682,180 @@ impl AllsourceClient {
         .await
     }
 
-    /// Query all non-deleted entities of a given type by event_type prefix.
-    /// Scans events, groups by entity_id, takes the latest per entity.
+    /// Every non-deleted entity whose events sit under `event_type_prefix`, at
+    /// its current state. Events are grouped by bare id and the newest event of
+    /// each group decides: a tombstone (bare or legacy `auth-<kind>:` id) hides
+    /// the group. `kind` is the entity's stream kind (`user` for `auth-user:`),
+    /// so only that prefix is stripped from ids.
     pub async fn query_all<T: DeserializeOwned>(
         &self,
         event_type_prefix: &str,
-        limit: usize,
+        kind: &str,
     ) -> Result<Vec<T>, AllsourceAuthError> {
-        let events = self
-            .read(
-                event_type_prefix,
-                &[
-                    ("event_type_prefix", event_type_prefix),
-                    ("limit", &limit.to_string()),
-                    ("order", "desc"),
-                ],
-            )
-            .await?;
+        let mut matches = Matches::new(event_type_prefix, &[], READ_WINDOW);
+        let mut events = Vec::new();
+        while let Some(batch) = self.next_page(&mut matches).await? {
+            events.extend(batch);
+        }
+
+        let mut order: Vec<&str> = Vec::new();
+        let mut groups: std::collections::HashMap<&str, Vec<&StoredEvent>> =
+            std::collections::HashMap::new();
+        for event in &events {
+            let Some(id) = event.payload.get("id").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let key = bare_id(kind, id);
+            let group = groups.entry(key).or_default();
+            if group.is_empty() {
+                order.push(key);
+            }
+            group.push(event);
+        }
+
         let mut results = Vec::new();
-
-        // Group by entity_id, take latest per entity. The `order=desc` param
-        // above makes Core return newest-first, so the first event seen for
-        // each entity_id is its current state.
-        let mut seen = std::collections::HashSet::new();
-        for event in events.iter() {
-            let entity_id = event
-                .payload
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-
-            if seen.contains(entity_id) {
+        for key in order {
+            let Some(current) = newest_event(groups[key].iter().copied()) else {
+                continue;
+            };
+            if is_deleted(&current.payload) {
                 continue;
             }
-            seen.insert(entity_id.to_string());
-
-            // Skip deleted entities
-            if is_deleted(&event.payload) {
-                continue;
-            }
-
-            if let Ok(entity) = serde_json::from_value::<T>(event.payload.clone()) {
-                results.push(entity);
-            }
+            let entity = serde_json::from_value::<T>(current.payload.clone())
+                .map_err(|err| undecodable(&format!("auth-{kind}:{key}"), err))?;
+            results.push(entity);
         }
 
         Ok(results)
     }
 
-    /// The newest `limit` events under `event_type_prefix` whose payload
-    /// equals every `(field, value)` pair, filtered by Core before its window,
-    /// so the response is bounded by `limit` rather than by the history.
-    pub async fn find_recent_matching(
+    /// Current state of the entities whose events under `prefix` match every
+    /// `(field, value)` pair in `filter` and that `keep` accepts, newest match
+    /// first, at most `want`. Every filter key must be the field name as Core
+    /// stores it: better-auth-core serializes these structs with camelCase keys,
+    /// so one `payload_filter` read per lookup is enough.
+    pub(crate) async fn find_live<T, K>(
         &self,
-        event_type_prefix: &str,
+        prefix: &str,
         filter: &[(&str, &str)],
-        limit: usize,
-    ) -> Result<Vec<StoredEvent>, AllsourceAuthError> {
-        let filter = build_payload_filter_all(filter);
-        let mut events = self
-            .read(
-                event_type_prefix,
-                &[
-                    ("event_type_prefix", event_type_prefix),
-                    ("payload_filter", &filter),
-                    ("limit", &limit.to_string()),
-                    ("order", "desc"),
-                ],
-            )
-            .await?
-            .as_ref()
-            .clone();
-        events.sort_by(|a, b| {
-            b.timestamp
-                .cmp(&a.timestamp)
-                .then_with(|| b.version.cmp(&a.version))
-        });
-        Ok(events)
+        entity_of: impl Fn(&serde_json::Value) -> Option<String>,
+        keep: K,
+        want: usize,
+        window: MatchWindow,
+    ) -> Result<Vec<T>, AllsourceAuthError>
+    where
+        T: DeserializeOwned,
+        K: Fn(&T) -> bool,
+    {
+        let mut matches = Matches::new(prefix, filter, window);
+        let mut seen = std::collections::HashSet::new();
+        self.live_matches(&mut matches, entity_of, filter, keep, want, &mut seen)
+            .await
     }
 
-    /// Search for entities matching a field value using payload filtering.
-    pub async fn find_by_field<T: DeserializeOwned>(
+    /// The single tombstone-aware path every filtered read goes through.
+    ///
+    /// A filtered read sees creation and update events, but a tombstone carries
+    /// none of the fields the filter names, so Core never returns it. Each
+    /// candidate's entity stream is read for its newest event. An entity is
+    /// dropped when that event is a tombstone, when its current payload no
+    /// longer matches `filter`, or when `keep` rejects it. Paging stops once
+    /// `want` live entities are found or the matches are exhausted.
+    ///
+    /// `seen` holds the entities already read. Reads that share it read each
+    /// candidate once, so a candidate matched by two filters costs one entity
+    /// read. A decode failure on a live entity is an error that names it.
+    pub(crate) async fn live_matches<T, K>(
         &self,
-        event_type_prefix: &str,
-        field: &str,
-        value: &str,
-    ) -> Result<Option<T>, AllsourceAuthError> {
-        // Try the literal field name first, then the camelCase form if it
-        // differs. Payloads are stored with `#[serde(rename = "userId")]`
-        // style keys, so callers passing `user_id` need the camel retry.
-        match self
-            .find_by_field_filtered::<T>(event_type_prefix, field, value)
-            .await?
-        {
-            Some(entity) => Ok(Some(entity)),
-            None => {
-                let camel = to_camel_case(field);
-                if camel != field {
-                    self.find_by_field_filtered::<T>(event_type_prefix, &camel, value)
-                        .await
-                } else {
-                    Ok(None)
+        matches: &mut Matches,
+        entity_of: impl Fn(&serde_json::Value) -> Option<String>,
+        filter: &[(&str, &str)],
+        keep: K,
+        want: usize,
+        seen: &mut std::collections::HashSet<String>,
+    ) -> Result<Vec<T>, AllsourceAuthError>
+    where
+        T: DeserializeOwned,
+        K: Fn(&T) -> bool,
+    {
+        let mut live = Vec::new();
+        while live.len() < want {
+            let Some(batch) = self.next_page(matches).await? else {
+                break;
+            };
+            for candidate in &batch {
+                let Some(entity) = entity_of(&candidate.payload) else {
+                    continue;
+                };
+                if !seen.insert(entity.clone()) {
+                    continue;
                 }
-            }
-        }
-    }
-
-    /// Inner helper: issues exactly one server-side `payload_filter` query for
-    /// `field`. On `400`/`422` (filter unsupported) it falls back to the
-    /// case-tolerant in-memory scan.
-    async fn find_by_field_filtered<T: DeserializeOwned>(
-        &self,
-        event_type_prefix: &str,
-        field: &str,
-        value: &str,
-    ) -> Result<Option<T>, AllsourceAuthError> {
-        let filter = build_payload_filter(field, value);
-        let events = match self
-            .query_events(
-                event_type_prefix,
-                &[
-                    ("event_type_prefix", event_type_prefix),
-                    ("payload_filter", &filter),
-                    ("limit", "1"),
-                    ("order", "desc"),
-                ],
-            )
-            .await?
-        {
-            Ok(page) => page.events,
-            Err(resp) if matches!(resp.status().as_u16(), 400 | 422) => {
-                return self
-                    .find_by_field_scan(event_type_prefix, field, value)
-                    .await;
-            }
-            Err(resp) => return Err(self.error_from(resp).await),
-        };
-
-        match events.first() {
-            Some(event) => {
-                if is_deleted(&event.payload) {
-                    return Ok(None);
+                let Some(current) = self
+                    .get_latest_windowed::<serde_json::Value>(&entity, ENTITY_WINDOW)
+                    .await?
+                else {
+                    continue;
+                };
+                if !fields_match(&current, filter) {
+                    continue;
                 }
-                match serde_json::from_value::<T>(event.payload.clone()) {
-                    Ok(entity) => Ok(Some(entity)),
-                    Err(_) => {
-                        // event_type_prefix filter may be broken, returning wrong event types.
-                        // Fall back to in-memory scan which skips non-matching types gracefully.
-                        self.find_by_field_scan(event_type_prefix, field, value)
-                            .await
+                let typed = serde_json::from_value::<T>(current)
+                    .map_err(|err| undecodable(&entity, err))?;
+                if keep(&typed) {
+                    live.push(typed);
+                    if live.len() >= want {
+                        break;
                     }
                 }
             }
-            None => Ok(None),
         }
+        Ok(live)
     }
 
-    /// Fallback: scan all entities and filter in-memory.
-    async fn find_by_field_scan<T: DeserializeOwned>(
+    /// The next newest-first page of `matches`, or `None` once a short page has
+    /// shown the matches are exhausted. A read whose last allowed page is full
+    /// fails with [`AllsourceAuthError::Truncated`].
+    pub(crate) async fn next_page(
         &self,
-        event_type_prefix: &str,
-        field: &str,
-        value: &str,
-    ) -> Result<Option<T>, AllsourceAuthError> {
-        let events = self
-            .read(
-                event_type_prefix,
-                &[
-                    ("event_type_prefix", event_type_prefix),
-                    ("limit", "10000"),
-                    ("order", "desc"),
-                ],
-            )
-            .await?;
-        let mut seen = std::collections::HashSet::new();
-
-        for event in events.iter() {
-            let entity_id = event
-                .payload
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-
-            if seen.contains(entity_id) {
-                continue;
-            }
-            seen.insert(entity_id.to_string());
-
-            if is_deleted(&event.payload) {
-                continue;
-            }
-
-            let field_val = payload_field_str(&event.payload, field);
-            if field_val == Some(value) {
-                if let Ok(entity) = serde_json::from_value::<T>(event.payload.clone()) {
-                    return Ok(Some(entity));
-                }
-            }
+        matches: &mut Matches,
+    ) -> Result<Option<Vec<StoredEvent>>, AllsourceAuthError> {
+        if matches.exhausted {
+            return Ok(None);
         }
-
-        Ok(None)
-    }
-
-    /// Find all entities matching a field value. Core applies the match before
-    /// its window, so the read carries only the matching entities' events.
-    pub async fn find_all_by_field<T: DeserializeOwned>(
-        &self,
-        event_type_prefix: &str,
-        field: &str,
-        value: &str,
-    ) -> Result<Vec<T>, AllsourceAuthError> {
-        // Payloads carry camelCase keys; a record written with the literal
-        // snake_case key matches only the second read.
-        let camel = to_camel_case(field);
-        let mut events = self
-            .find_all_matching(event_type_prefix, &[(&camel, value)])
-            .await?;
-        if camel != field {
-            events.extend(
-                self.find_all_matching(event_type_prefix, &[(field, value)])
-                    .await?,
-            );
-            events.sort_by(|a, b| {
-                b.timestamp
-                    .cmp(&a.timestamp)
-                    .then_with(|| b.version.cmp(&a.version))
+        let window = matches.window;
+        if matches.fetched == window.pages {
+            return Err(AllsourceAuthError::Truncated {
+                read: matches.prefix.clone(),
+                cap: window.page * window.pages,
             });
         }
-        let mut results = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-
-        for event in &events {
-            let entity_id = event
-                .payload
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-
-            if seen.contains(entity_id) {
-                continue;
-            }
-            seen.insert(entity_id.to_string());
-
-            if is_deleted(&event.payload) {
-                continue;
-            }
-
-            let field_val = payload_field_str(&event.payload, field);
-            if field_val == Some(value) {
-                if let Ok(entity) = serde_json::from_value::<T>(event.payload.clone()) {
-                    results.push(entity);
-                }
-            }
+        let limit = window.page.to_string();
+        let offset = (matches.fetched * window.page).to_string();
+        let mut params = vec![
+            ("event_type_prefix", matches.prefix.as_str()),
+            ("limit", limit.as_str()),
+            ("offset", offset.as_str()),
+            ("order", "desc"),
+        ];
+        if let Some(filter) = &matches.filter {
+            params.push(("payload_filter", filter.as_str()));
         }
-
-        Ok(results)
+        let batch = match self.query_events(&matches.prefix, &params).await? {
+            Ok(read) => read.events,
+            Err(resp) => return Err(self.error_from(resp).await),
+        };
+        matches.fetched += 1;
+        if batch.len() < window.page {
+            matches.exhausted = true;
+        }
+        let mut events = batch.as_ref().clone();
+        sort_newest_first(&mut events);
+        Ok(Some(events))
     }
 
-    /// Every event under `event_type_prefix` whose payload equals every
-    /// `(field, value)` pair, newest first, read in pages of
-    /// [`MATCH_PAGE`] up to [`MATCH_PAGES`] pages.
-    async fn find_all_matching(
-        &self,
-        event_type_prefix: &str,
-        filter: &[(&str, &str)],
-    ) -> Result<Vec<StoredEvent>, AllsourceAuthError> {
-        let filter = build_payload_filter_all(filter);
-        let mut events = Vec::new();
-        for page in 0..MATCH_PAGES {
-            let batch = self
-                .read(
-                    event_type_prefix,
-                    &[
-                        ("event_type_prefix", event_type_prefix),
-                        ("payload_filter", &filter),
-                        ("limit", &MATCH_PAGE.to_string()),
-                        ("offset", &(page * MATCH_PAGE).to_string()),
-                        ("order", "desc"),
-                    ],
-                )
-                .await?;
-            let last = batch.len() < MATCH_PAGE;
-            events.extend(batch.iter().cloned());
-            if last {
-                break;
-            }
-            if page + 1 == MATCH_PAGES {
-                tracing::warn!(
-                    event_type_prefix,
-                    filter = %filter,
-                    matched = events.len(),
-                    "find_all_by_field stopped at its page cap; older matches are not returned"
-                );
-            }
-        }
-        events.sort_by(|a, b| {
-            b.timestamp
-                .cmp(&a.timestamp)
-                .then_with(|| b.version.cmp(&a.version))
-        });
-        Ok(events)
-    }
-
-    /// Append a deletion marker event.
+    /// Append a deletion marker event. The payload names the stream's key
+    /// (the id without the `auth-<kind>:` prefix), the same id the entity's
+    /// creation event carries.
     pub async fn append_delete(
         &self,
         entity_id: &str,
@@ -903,9 +864,32 @@ impl AllsourceClient {
         self.append_event(
             entity_id,
             event_type,
-            serde_json::json!({ "_deleted": true, "id": entity_id }),
+            serde_json::json!({ "_deleted": true, "id": stream_key(entity_id) }),
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod bare_id_tests {
+    use super::{bare_id, stream_key};
+
+    #[test]
+    fn bare_id_strips_only_the_named_kind() {
+        assert_eq!(bare_id("user", "auth-user:u1"), "u1");
+        assert_eq!(bare_id("user", "u1"), "u1");
+        assert_eq!(bare_id("user", "auth-session:u1"), "auth-session:u1");
+        assert_eq!(
+            bare_id("user", "auth-user:auth-session:u1"),
+            "auth-session:u1"
+        );
+        assert_eq!(bare_id("apikey", "auth-user:k1"), "auth-user:k1");
+    }
+
+    #[test]
+    fn stream_key_drops_the_kind_and_keeps_colons_in_the_key() {
+        assert_eq!(stream_key("auth-session:tok"), "tok");
+        assert_eq!(stream_key("auth-verification:id@x#a:b"), "id@x#a:b");
     }
 }
 
@@ -979,10 +963,10 @@ mod tests {
     /// Regression for issue #187. Core's `payload_filter` parser expects a
     /// flat `{field: value}` JSON map. The previous structured shape
     /// `{"field": "payload.email", "op": "eq", ...}` matched no events and
-    /// made `find_by_field` return `None` for every signin lookup.
+    /// made every filtered lookup return nothing.
     #[test]
     fn build_payload_filter_emits_flat_map() {
-        let raw = build_payload_filter("email", "alias+test1@example.com");
+        let raw = build_payload_filter_all(&[("email", "alias+test1@example.com")]);
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(
             parsed,
@@ -994,7 +978,7 @@ mod tests {
     fn build_payload_filter_preserves_special_chars() {
         // Make sure `+` and `@` survive serialization; URL encoding is the
         // HTTP client's job, not ours.
-        let raw = build_payload_filter("email", "a+b@c.io");
+        let raw = build_payload_filter_all(&[("email", "a+b@c.io")]);
         assert!(raw.contains("a+b@c.io"), "got {raw}");
     }
 
@@ -1081,15 +1065,14 @@ mod tests {
 
     #[test]
     fn newest_event_empty_is_none() {
-        assert!(newest_event(&[]).is_none());
+        assert!(newest_event(std::iter::empty()).is_none());
     }
 
-    /// End-to-end check that `find_by_field("email", ...)` sends Core a
-    /// `payload_filter` whose JSON decodes to `{"email": "<value>"}`. This
-    /// asserts the wire contract directly; if a future change re-wraps the
-    /// filter we'll catch it here.
+    /// A filtered read sends Core a `payload_filter` whose JSON decodes to
+    /// `{"email": "<value>"}`. This asserts the wire contract directly; if a
+    /// future change re-wraps the filter we'll catch it here.
     #[tokio::test]
-    async fn find_by_field_sends_flat_payload_filter() {
+    async fn find_live_sends_flat_payload_filter() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
@@ -1127,8 +1110,15 @@ mod tests {
 
         let core_url = format!("http://{addr}");
         let client = AllsourceClient::new(&core_url, &core_url, "test-key");
-        let _: Option<User> = client
-            .find_by_field("auth.user.created", "email", "alias+test1@example.com")
+        let _: Vec<User> = client
+            .find_live(
+                "auth.user.created",
+                &[("email", "alias+test1@example.com")],
+                |_| None,
+                |_: &User| true,
+                1,
+                SWEEP,
+            )
             .await
             .unwrap();
 

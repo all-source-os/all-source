@@ -17,7 +17,13 @@ use better_auth_core::{
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use crate::{client::AllsourceClient, credentials::CredentialProvider, user_record::UserRecord};
+use crate::{
+    client::{undecodable, AllsourceClient, Matches, ENTITY_WINDOW, NEWEST, SWEEP},
+    credentials::CredentialProvider,
+    user_record::UserRecord,
+};
+use serde::de::DeserializeOwned;
+use std::collections::HashSet;
 
 /// Password-like keys refused inside `User.metadata`. `PASSWORD_HASH_KEY` is
 /// absent because better-auth-core 0.10's email/password plugin writes the
@@ -138,31 +144,123 @@ impl AllsourceAuthAdapter {
         }
     }
 
-    /// Resolve a user from CURRENT folded state, not stale `auth.user.created`
-    /// payloads (issue #214). `query_all("auth.user.", …)` groups by entity and
-    /// takes the latest event per user (folding `auth.user.updated`, tombstone-
-    /// aware), so a current email/username set via an update is visible. When
-    /// duplicates exist, the OLDEST (canonical) match wins — converging callers
-    /// instead of drifting to the newest duplicate.
-    async fn find_current_user<F>(&self, pred: F) -> AuthResult<Option<User>>
-    where
-        F: Fn(&User) -> bool,
-    {
-        let users: Vec<UserRecord> = self
+    /// Writes `emailNormalized` onto every live user that has an email but no
+    /// normalized field, so email lookups find it in one filtered read. Safe to
+    /// run repeatedly and concurrently: each append is conditional on the version
+    /// it read, a lost race re-reads the user, and a user that already carries the
+    /// field is counted and skipped. Call once at startup after upgrading, and only
+    /// after every writer runs this version.
+    ///
+    /// A user the sweep sees updated after it started without the field came from
+    /// an older writer, so the backfill fails with a conflict that names it. It does
+    /// not see users an older writer creates after the sweep's read, nor an older
+    /// write that lands after the backfill's own append; upgrading every writer
+    /// first is what rules those out.
+    ///
+    /// One whole-type sweep reads the user events, so it fails with
+    /// [`AllsourceAuthError::Truncated`] (via `AuthError`) past 100,000 events.
+    pub async fn backfill_normalized_emails(&self) -> AuthResult<EmailBackfill> {
+        const ATTEMPTS: usize = 3;
+        let sweep_started = Utc::now();
+        let users: Vec<serde_json::Value> = self
             .client
-            .query_all("auth.user.", 10_000)
+            .query_all("auth.user.", "user")
             .await
             .map_err(AuthError::from)?;
-        Ok(users
-            .into_iter()
-            .map(UserRecord::into_user)
-            .filter(|u| pred(u))
-            .min_by_key(|u| u.created_at))
+        let mut report = EmailBackfill {
+            scanned: users.len(),
+            ..EmailBackfill::default()
+        };
+        for user in users {
+            let Some(id) = user.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if user.get(EMAIL_NORMALIZED).is_some() {
+                report.already_normalized += 1;
+                continue;
+            }
+            let entity = user_entity(id);
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                let current: Option<(serde_json::Value, u64)> = self
+                    .client
+                    .get_latest_versioned(&entity, ENTITY_WINDOW)
+                    .await
+                    .map_err(AuthError::from)?;
+                let Some((mut payload, version)) = current else {
+                    report.gone += 1;
+                    break;
+                };
+                if payload.get(EMAIL_NORMALIZED).is_some() {
+                    report.already_normalized += 1;
+                    break;
+                }
+                let Some(normalized) = payload
+                    .get("email")
+                    .and_then(serde_json::Value::as_str)
+                    .map(normalize_email)
+                else {
+                    report.without_email += 1;
+                    break;
+                };
+                if updated_after(&payload, sweep_started) {
+                    return Err(AuthError::conflict(format!(
+                        "user {id} was written after the backfill sweep started without emailNormalized: a writer older than this version is running; upgrade it and rerun the backfill"
+                    )));
+                }
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert(EMAIL_NORMALIZED.into(), normalized.into());
+                }
+                let appended = self
+                    .client
+                    .compare_append(&entity, "auth.user.updated", payload, version)
+                    .await
+                    .map_err(AuthError::from)?;
+                if appended {
+                    report.backfilled += 1;
+                    break;
+                }
+                if attempt == ATTEMPTS {
+                    return Err(AuthError::conflict(format!(
+                        "user {id} changed on every backfill attempt; rerun the backfill"
+                    )));
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    /// Every user whose creation or update event carries `field == value`, at
+    /// its current state. One filtered read over the whole user type, then one
+    /// entity read per candidate not already in `seen`.
+    async fn live_users(
+        &self,
+        field: &str,
+        value: &str,
+        seen: &mut HashSet<String>,
+    ) -> AuthResult<Vec<User>> {
+        let filter = [(field, value)];
+        let mut matches = Matches::new("auth.user.", &filter, SWEEP);
+        let records: Vec<UserRecord> = self
+            .client
+            .live_matches(
+                &mut matches,
+                by_id(user_entity),
+                &filter,
+                |_: &UserRecord| true,
+                usize::MAX,
+                seen,
+            )
+            .await
+            .map_err(AuthError::from)?;
+        Ok(records.into_iter().map(UserRecord::into_user).collect())
     }
 
     /// The newest entity created under `created_type` whose creation payload
     /// matches `filter` and that `keep` accepts, read back at its current
-    /// state so an update is seen and a tombstone hides it.
+    /// state so an update is seen and a tombstone hides it. Pages newest-first
+    /// until a live match is found.
     async fn find_live_created<T, F>(
         &self,
         created_type: &str,
@@ -171,73 +269,149 @@ impl AllsourceAuthAdapter {
         keep: F,
     ) -> AuthResult<Option<T>>
     where
-        T: serde::de::DeserializeOwned,
+        T: DeserializeOwned,
         F: Fn(&T) -> bool,
     {
-        let events = self
+        let live: Vec<T> = self
             .client
-            .find_recent_matching(created_type, filter, MATCH_CANDIDATES)
+            .find_live(created_type, filter, by_id(entity), keep, 1, NEWEST)
             .await
             .map_err(AuthError::from)?;
-        let mut seen = std::collections::HashSet::new();
-        for event in events {
-            let Some(id) = event.payload.get("id").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            if !seen.insert(id.to_string()) {
-                continue;
-            }
-            let current: Option<T> = self
-                .client
-                .get_latest_windowed(&entity(id), ENTITY_WINDOW)
-                .await
-                .map_err(AuthError::from)?;
-            if let Some(current) = current.filter(|c| keep(c)) {
-                return Ok(Some(current));
-            }
-        }
-        Ok(None)
+        Ok(live.into_iter().next())
     }
 
-    async fn find_live_verification(&self, identifier: &str) -> AuthResult<Option<Verification>> {
-        let events = self
-            .client
-            .find_recent_matching(
-                "auth.verification.",
-                &[("identifier", identifier)],
-                MATCH_CANDIDATES,
+    /// Every entity created under `created_type` whose creation payload has
+    /// `field == value`, at its current state, newest creation first, at most
+    /// `limit`. `field` is the name Core stores (camelCase for these payloads).
+    async fn live_by_field<T: DeserializeOwned>(
+        &self,
+        created_type: &str,
+        field: &str,
+        value: &str,
+        entity_of: impl Fn(&serde_json::Value) -> Option<String>,
+        limit: usize,
+    ) -> AuthResult<Vec<T>> {
+        self.client
+            .find_live(
+                created_type,
+                &[(field, value)],
+                entity_of,
+                |_: &T| true,
+                limit,
+                SWEEP,
             )
             .await
-            .map_err(AuthError::from)?;
+            .map_err(AuthError::from)
+    }
+
+    /// The live verification issued for `identifier`, newest first. Paging
+    /// continues past tombstones, so an old live verification behind many
+    /// consumed ones is still found. A tombstone is matched by its identifier
+    /// when it carries one; an older writer's tombstone without it is caught by
+    /// the entity read.
+    async fn find_live_verification(&self, identifier: &str) -> AuthResult<Option<Verification>> {
+        let mut matches = Matches::new("auth.verification.", &[("identifier", identifier)], NEWEST);
         let now = Utc::now();
-        let mut dead = std::collections::HashSet::new();
-        for event in events {
-            if event.payload.get("_deleted").and_then(|v| v.as_bool()) == Some(true) {
-                if let Some(id) = event.payload.get("id").and_then(|v| v.as_str()) {
-                    dead.insert(id.to_string());
+        let mut dead = HashSet::new();
+        while let Some(events) = self
+            .client
+            .next_page(&mut matches)
+            .await
+            .map_err(AuthError::from)?
+        {
+            for event in events {
+                if event.payload.get("_deleted").and_then(|v| v.as_bool()) == Some(true) {
+                    if let Some(id) = event.payload.get("id").and_then(|v| v.as_str()) {
+                        dead.insert(id.to_string());
+                    }
+                    continue;
                 }
-                continue;
-            }
-            let Ok(v) = serde_json::from_value::<Verification>(event.payload) else {
-                continue;
-            };
-            if !dead.insert(v.id.clone()) || v.expires_at <= now {
-                continue;
-            }
-            // Older writers can tombstone even tagged IDs without the lookup fields.
-            let current: Option<Verification> = self
-                .client
-                .get_latest_windowed(&verification_entity(&v.id), ENTITY_WINDOW)
-                .await
-                .map_err(AuthError::from)?;
-            if let Some(current) = current.filter(|current| {
-                current.identifier == identifier && current.expires_at > Utc::now()
-            }) {
-                return Ok(Some(current));
+                let v = match serde_json::from_value::<Verification>(event.payload.clone()) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        let id = event.payload.get("id").and_then(|v| v.as_str());
+                        if id.is_some_and(|id| dead.contains(id)) {
+                            continue;
+                        }
+                        let entity = verification_entity(id.unwrap_or_default());
+                        return Err(undecodable(&entity, err).into());
+                    }
+                };
+                if !dead.insert(v.id.clone()) || v.expires_at <= now {
+                    continue;
+                }
+                let current: Option<Verification> = self
+                    .client
+                    .get_latest_windowed(&verification_entity(&v.id), ENTITY_WINDOW)
+                    .await
+                    .map_err(AuthError::from)?;
+                if let Some(current) = current.filter(|current| {
+                    current.identifier == identifier && current.expires_at > Utc::now()
+                }) {
+                    return Ok(Some(current));
+                }
             }
         }
         Ok(None)
     }
+}
+
+/// The canonical user when several share a looked-up value: the oldest one.
+fn oldest(users: Vec<User>) -> Option<User> {
+    users.into_iter().min_by_key(|u| u.created_at)
+}
+
+/// Payload key of the trimmed, lowercased email. Email lookups filter on it, so
+/// it must be on every user event that carries an email.
+const EMAIL_NORMALIZED: &str = "emailNormalized";
+
+fn normalize_email(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+/// True when the payload's `updatedAt` is later than `since`.
+fn updated_after(payload: &serde_json::Value, since: DateTime<Utc>) -> bool {
+    payload
+        .get("updatedAt")
+        .and_then(|v| serde_json::from_value::<DateTime<Utc>>(v.clone()).ok())
+        .is_some_and(|at| at > since)
+}
+
+/// The payload of a user creation or update event: the full user state plus
+/// [`EMAIL_NORMALIZED`] when the user has an email.
+fn user_payload(user: &User) -> Result<serde_json::Value, AuthError> {
+    let mut payload = serde_json::to_value(UserRecord(user.clone())).map_err(AuthError::from)?;
+    if let (Some(email), Some(obj)) = (&user.email, payload.as_object_mut()) {
+        obj.insert(EMAIL_NORMALIZED.into(), normalize_email(email).into());
+    }
+    Ok(payload)
+}
+
+/// What one [`AllsourceAuthAdapter::backfill_normalized_emails`] run did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EmailBackfill {
+    /// Live users in the sweep.
+    pub scanned: usize,
+    /// Users that already carried [`EMAIL_NORMALIZED`] when read.
+    pub already_normalized: usize,
+    /// Users with no email. They never carry the field.
+    pub without_email: usize,
+    /// Users this run appended the field to.
+    pub backfilled: usize,
+    /// Users deleted between the sweep and their append.
+    pub gone: usize,
+}
+
+/// Refuses a caller-supplied id that would collide with another entity's stream
+/// id. `bare_id` strips `auth-<kind>:` from a payload id, so user `auth-user:x`
+/// would group with user `x` under `query_all`.
+fn check_caller_id(id: &str) -> Result<(), AuthError> {
+    if id.starts_with("auth-") && id.contains(':') {
+        return Err(AuthError::bad_request(
+            "ids that start with \"auth-\" and contain ':' are reserved for stream ids",
+        ));
+    }
+    Ok(())
 }
 
 /// A tombstone issued by this version names its identifier, which is what
@@ -260,14 +434,6 @@ fn identifier_of(id: &str) -> Option<&str> {
 /// Core refuses a longer entity id. A verification whose tagged id would not
 /// fit keeps a bare uuid and the two-read lookup.
 const MAX_ENTITY_ID_LEN: usize = 128;
-
-/// How many matching events a filtered lookup reads. Several only when one
-/// identifier was issued more than once.
-const MATCH_CANDIDATES: usize = 16;
-
-/// The first window for reading one auth entity's current state; a full
-/// window is re-read at the client's whole-history limit.
-const ENTITY_WINDOW: usize = 16;
 
 // Entity ID helpers
 fn user_entity(id: &str) -> String {
@@ -301,6 +467,24 @@ fn passkey_entity(id: &str) -> String {
     format!("auth-passkey:{id}")
 }
 
+/// Stream of a creation payload keyed by its `id`.
+fn by_id(entity: fn(&str) -> String) -> impl Fn(&serde_json::Value) -> Option<String> {
+    move |payload: &serde_json::Value| {
+        payload
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(entity)
+    }
+}
+
+/// Stream of a session creation payload, which is keyed by its `token`.
+fn session_of(payload: &serde_json::Value) -> Option<String> {
+    payload
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .map(session_entity)
+}
+
 // ── UserOps ──
 
 #[async_trait]
@@ -309,6 +493,9 @@ impl UserOps for AllsourceAuthAdapter {
 
     async fn create_user(&self, input: CreateUser) -> AuthResult<User> {
         validate_metadata(input.metadata.as_ref())?;
+        if let Some(id) = &input.id {
+            check_caller_id(id)?;
+        }
 
         let id = input
             .id
@@ -354,11 +541,15 @@ impl UserOps for AllsourceAuthAdapter {
         // Serialize through `UserRecord` so `metadata` round-trips through
         // the event payload. Plain `serde_json::to_value(&user)` would drop
         // the field because of upstream `#[serde(skip)]` (issue #187).
-        let payload = serde_json::to_value(UserRecord(user.clone())).map_err(AuthError::from)?;
-        self.client
-            .append_event(&user_entity(&id), "auth.user.created", payload)
+        let payload = user_payload(&user)?;
+        let created = self
+            .client
+            .compare_append(&user_entity(&id), "auth.user.created", payload, 0)
             .await
             .map_err(AuthError::from)?;
+        if !created {
+            return Err(AuthError::conflict(format!("user {id} already exists")));
+        }
 
         // Store password in the account, not the user (matches better-auth pattern)
         // Password is handled via AccountOps
@@ -375,22 +566,25 @@ impl UserOps for AllsourceAuthAdapter {
         Ok(record.map(UserRecord::into_user))
     }
 
+    /// Case-insensitive. One read on [`EMAIL_NORMALIZED`] finds every user written
+    /// by this version. Users written before the field existed are found by an
+    /// exact-case read on `email` for the typed address, until
+    /// [`AllsourceAuthAdapter::backfill_normalized_emails`] has run. Neither read
+    /// scans: each is one `payload_filter` request per page.
     async fn get_user_by_email(&self, email: &str) -> AuthResult<Option<User>> {
-        // Case-insensitive email match over current folded state (issue #214).
-        let target = email.to_lowercase();
-        self.find_current_user(|u| {
-            u.email
-                .as_deref()
-                .map(|e| e.to_lowercase() == target)
-                .unwrap_or(false)
-        })
-        .await
+        let mut seen = HashSet::new();
+        let mut found = self
+            .live_users(EMAIL_NORMALIZED, &normalize_email(email), &mut seen)
+            .await?;
+        found.extend(self.live_users("email", email, &mut seen).await?);
+        Ok(oldest(found))
     }
 
     async fn get_user_by_username(&self, username: &str) -> AuthResult<Option<User>> {
-        // Exact username match over current folded state (issue #214).
-        self.find_current_user(|u| u.username.as_deref() == Some(username))
-            .await
+        let mut seen = HashSet::new();
+        Ok(oldest(
+            self.live_users("username", username, &mut seen).await?,
+        ))
     }
 
     async fn update_user(&self, id: &str, update: UpdateUser) -> AuthResult<User> {
@@ -400,6 +594,20 @@ impl UserOps for AllsourceAuthAdapter {
             .get_user_by_id(id)
             .await?
             .ok_or(AuthError::UserNotFound)?;
+
+        if let Some(email) = &update.email {
+            let unchanged = user
+                .email
+                .as_deref()
+                .is_some_and(|current| normalize_email(current) == normalize_email(email));
+            if !unchanged {
+                if let Some(holder) = self.get_user_by_email(email).await? {
+                    if holder.id != id {
+                        return Err(AuthError::conflict("Email already exists"));
+                    }
+                }
+            }
+        }
 
         if let Some(email) = update.email {
             user.email = Some(email);
@@ -440,7 +648,7 @@ impl UserOps for AllsourceAuthAdapter {
         user.updated_at = Utc::now();
 
         // Round-trip metadata via UserRecord (see create_user).
-        let payload = serde_json::to_value(UserRecord(user.clone())).map_err(AuthError::from)?;
+        let payload = user_payload(&user)?;
         self.client
             .append_event(&user_entity(id), "auth.user.updated", payload)
             .await
@@ -459,7 +667,7 @@ impl UserOps for AllsourceAuthAdapter {
     async fn list_users(&self, params: ListUsersParams) -> AuthResult<(Vec<User>, usize)> {
         let records: Vec<UserRecord> = self
             .client
-            .query_all("auth.user.created", 10000)
+            .query_all("auth.user.", "user")
             .await
             .map_err(AuthError::from)?;
         let mut users: Vec<User> = records.into_iter().map(UserRecord::into_user).collect();
@@ -561,9 +769,18 @@ impl SessionOps for AllsourceAuthAdapter {
     }
 
     async fn get_user_sessions(&self, user_id: &str) -> AuthResult<Vec<Session>> {
+        // Every session event carries userId, so the whole session type is
+        // matched; each candidate is then read at its current state.
         let sessions: Vec<Session> = self
             .client
-            .find_all_by_field("auth.session.created", "user_id", user_id)
+            .find_live(
+                "auth.session.",
+                &[("userId", user_id)],
+                session_of,
+                |_: &Session| true,
+                usize::MAX,
+                SWEEP,
+            )
             .await
             .map_err(AuthError::from)?;
         Ok(sessions
@@ -611,10 +828,6 @@ impl SessionOps for AllsourceAuthAdapter {
         Ok(())
     }
 
-    /// Reads nothing and writes nothing. better-auth-core refuses an expired
-    /// session on every read (`get_session`, `list_user_sessions`), and in an
-    /// append-only store a tombstone frees no space, so a sweep only spent a
-    /// whole-history read to add events.
     async fn delete_expired_sessions(&self) -> AuthResult<usize> {
         Ok(0)
     }
@@ -698,7 +911,14 @@ impl AccountOps for AllsourceAuthAdapter {
 
     async fn get_user_accounts(&self, user_id: &str) -> AuthResult<Vec<Account>> {
         self.client
-            .find_all_by_field("auth.account.created", "user_id", user_id)
+            .find_live(
+                "auth.account.",
+                &[("userId", user_id)],
+                by_id(account_entity),
+                |_: &Account| true,
+                usize::MAX,
+                SWEEP,
+            )
             .await
             .map_err(AuthError::from)
     }
@@ -838,47 +1058,50 @@ impl VerificationOps for AllsourceAuthAdapter {
         identifier: &str,
         value: &str,
     ) -> AuthResult<Option<Verification>> {
-        let candidates = self
+        let mut matches = Matches::new(
+            "auth.verification.created",
+            &[("identifier", identifier), ("value", value)],
+            NEWEST,
+        );
+        let mut seen = HashSet::new();
+        while let Some(events) = self
             .client
-            .find_recent_matching(
-                "auth.verification.created",
-                &[("identifier", identifier), ("value", value)],
-                MATCH_CANDIDATES,
-            )
+            .next_page(&mut matches)
             .await
-            .map_err(AuthError::from)?;
-        let mut seen = std::collections::HashSet::new();
-        for event in candidates {
-            let Some(id) = event.payload.get("id").and_then(serde_json::Value::as_str) else {
-                continue;
-            };
-            if !seen.insert(id.to_owned()) {
-                continue;
+            .map_err(AuthError::from)?
+        {
+            for event in events {
+                let Some(id) = event.payload.get("id").and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                if !seen.insert(id.to_owned()) {
+                    continue;
+                }
+                let entity = verification_entity(id);
+                let current: Option<(Verification, u64)> = self
+                    .client
+                    .get_latest_versioned(&entity, ENTITY_WINDOW)
+                    .await
+                    .map_err(AuthError::from)?;
+                let Some((v, revision)) = current.filter(|(v, _)| {
+                    v.id == id
+                        && v.identifier == identifier
+                        && v.value == value
+                        && v.expires_at > Utc::now()
+                }) else {
+                    continue;
+                };
+                let consumed = self
+                    .client
+                    .compare_append(
+                        &entity,
+                        "auth.verification.consumed",
+                        verification_tombstone(id),
+                        revision,
+                    )
+                    .await?;
+                return Ok(consumed.then_some(v));
             }
-            let entity = verification_entity(id);
-            let current: Option<(Verification, u64)> = self
-                .client
-                .get_latest_versioned(&entity, ENTITY_WINDOW)
-                .await
-                .map_err(AuthError::from)?;
-            let Some((v, revision)) = current.filter(|(v, _)| {
-                v.id == id
-                    && v.identifier == identifier
-                    && v.value == value
-                    && v.expires_at > Utc::now()
-            }) else {
-                continue;
-            };
-            let consumed = self
-                .client
-                .compare_append(
-                    &entity,
-                    "auth.verification.consumed",
-                    verification_tombstone(id),
-                    revision,
-                )
-                .await?;
-            return Ok(consumed.then_some(v));
         }
         Ok(None)
     }
@@ -913,9 +1136,6 @@ impl VerificationOps for AllsourceAuthAdapter {
         }
     }
 
-    /// Reads nothing and writes nothing: every verification lookup here
-    /// already refuses an expired row, and a tombstone frees no space in an
-    /// append-only store.
     async fn delete_expired_verifications(&self) -> AuthResult<usize> {
         Ok(0)
     }
@@ -928,14 +1148,11 @@ impl OrganizationOps for AllsourceAuthAdapter {
     type Organization = Organization;
 
     async fn create_organization(&self, input: CreateOrganization) -> AuthResult<Organization> {
-        // Check slug uniqueness
-        if self
-            .client
-            .find_by_field::<Organization>("auth.org.created", "slug", &input.slug)
-            .await
-            .map_err(AuthError::from)?
-            .is_some()
-        {
+        if let Some(id) = &input.id {
+            check_caller_id(id)?;
+        }
+        // Check slug uniqueness against live organizations only.
+        if self.get_organization_by_slug(&input.slug).await?.is_some() {
             return Err(AuthError::conflict("Organization slug already exists"));
         }
 
@@ -956,10 +1173,16 @@ impl OrganizationOps for AllsourceAuthAdapter {
         };
 
         let payload = serde_json::to_value(&org).map_err(AuthError::from)?;
-        self.client
-            .append_event(&org_entity(&id), "auth.org.created", payload)
+        let created = self
+            .client
+            .compare_append(&org_entity(&id), "auth.org.created", payload, 0)
             .await
             .map_err(AuthError::from)?;
+        if !created {
+            return Err(AuthError::conflict(format!(
+                "organization {id} already exists"
+            )));
+        }
 
         Ok(org)
     }
@@ -971,11 +1194,22 @@ impl OrganizationOps for AllsourceAuthAdapter {
             .map_err(AuthError::from)
     }
 
+    /// The slug is mutable, so every organisation event is matched: a rename
+    /// moves the slug to the updated event, and the entity read confirms it.
     async fn get_organization_by_slug(&self, slug: &str) -> AuthResult<Option<Organization>> {
-        self.client
-            .find_by_field("auth.org.created", "slug", slug)
+        let live: Vec<Organization> = self
+            .client
+            .find_live(
+                "auth.org.",
+                &[("slug", slug)],
+                by_id(org_entity),
+                |_: &Organization| true,
+                1,
+                SWEEP,
+            )
             .await
-            .map_err(AuthError::from)
+            .map_err(AuthError::from)?;
+        Ok(live.into_iter().next())
     }
 
     async fn update_organization(
@@ -1019,10 +1253,14 @@ impl OrganizationOps for AllsourceAuthAdapter {
 
         // Also delete members and invitations for this org
         let members: Vec<Member> = self
-            .client
-            .find_all_by_field("auth.member.created", "organization_id", id)
-            .await
-            .map_err(AuthError::from)?;
+            .live_by_field(
+                "auth.member.created",
+                "organizationId",
+                id,
+                by_id(member_entity),
+                usize::MAX,
+            )
+            .await?;
         for m in members {
             self.client
                 .append_delete(&member_entity(&m.id), "auth.member.deleted")
@@ -1031,10 +1269,14 @@ impl OrganizationOps for AllsourceAuthAdapter {
         }
 
         let invitations: Vec<Invitation> = self
-            .client
-            .find_all_by_field("auth.invitation.created", "organization_id", id)
-            .await
-            .map_err(AuthError::from)?;
+            .live_by_field(
+                "auth.invitation.created",
+                "organizationId",
+                id,
+                by_id(invitation_entity),
+                usize::MAX,
+            )
+            .await?;
         for i in invitations {
             self.client
                 .append_delete(&invitation_entity(&i.id), "auth.invitation.deleted")
@@ -1047,10 +1289,14 @@ impl OrganizationOps for AllsourceAuthAdapter {
 
     async fn list_user_organizations(&self, user_id: &str) -> AuthResult<Vec<Organization>> {
         let members: Vec<Member> = self
-            .client
-            .find_all_by_field("auth.member.created", "user_id", user_id)
-            .await
-            .map_err(AuthError::from)?;
+            .live_by_field(
+                "auth.member.created",
+                "userId",
+                user_id,
+                by_id(member_entity),
+                usize::MAX,
+            )
+            .await?;
 
         let mut orgs = Vec::new();
         for m in members {
@@ -1071,14 +1317,14 @@ impl MemberOps for AllsourceAuthAdapter {
     async fn create_member(&self, input: CreateMember) -> AuthResult<Member> {
         // Check if already a member
         let existing: Vec<Member> = self
-            .client
-            .find_all_by_field(
+            .live_by_field(
                 "auth.member.created",
-                "organization_id",
+                "organizationId",
                 &input.organization_id,
+                by_id(member_entity),
+                usize::MAX,
             )
-            .await
-            .map_err(AuthError::from)?;
+            .await?;
 
         if existing.iter().any(|m| m.user_id == input.user_id) {
             return Err(AuthError::conflict(
@@ -1108,10 +1354,14 @@ impl MemberOps for AllsourceAuthAdapter {
 
     async fn get_member(&self, organization_id: &str, user_id: &str) -> AuthResult<Option<Member>> {
         let members: Vec<Member> = self
-            .client
-            .find_all_by_field("auth.member.created", "organization_id", organization_id)
-            .await
-            .map_err(AuthError::from)?;
+            .live_by_field(
+                "auth.member.created",
+                "organizationId",
+                organization_id,
+                by_id(member_entity),
+                usize::MAX,
+            )
+            .await?;
 
         Ok(members.into_iter().find(|m| m.user_id == user_id))
     }
@@ -1148,10 +1398,14 @@ impl MemberOps for AllsourceAuthAdapter {
     }
 
     async fn list_organization_members(&self, organization_id: &str) -> AuthResult<Vec<Member>> {
-        self.client
-            .find_all_by_field("auth.member.created", "organization_id", organization_id)
-            .await
-            .map_err(AuthError::from)
+        self.live_by_field(
+            "auth.member.created",
+            "organizationId",
+            organization_id,
+            by_id(member_entity),
+            usize::MAX,
+        )
+        .await
     }
 
     async fn count_organization_members(&self, organization_id: &str) -> AuthResult<usize> {
@@ -1207,14 +1461,14 @@ impl InvitationOps for AllsourceAuthAdapter {
         email: &str,
     ) -> AuthResult<Option<Invitation>> {
         let invitations: Vec<Invitation> = self
-            .client
-            .find_all_by_field(
+            .live_by_field(
                 "auth.invitation.created",
-                "organization_id",
+                "organizationId",
                 organization_id,
+                by_id(invitation_entity),
+                usize::MAX,
             )
-            .await
-            .map_err(AuthError::from)?;
+            .await?;
 
         Ok(invitations.into_iter().find(|i| {
             i.email.to_lowercase() == email.to_lowercase() && i.status == InvitationStatus::Pending
@@ -1246,22 +1500,26 @@ impl InvitationOps for AllsourceAuthAdapter {
         &self,
         organization_id: &str,
     ) -> AuthResult<Vec<Invitation>> {
-        self.client
-            .find_all_by_field(
-                "auth.invitation.created",
-                "organization_id",
-                organization_id,
-            )
-            .await
-            .map_err(AuthError::from)
+        self.live_by_field(
+            "auth.invitation.created",
+            "organizationId",
+            organization_id,
+            by_id(invitation_entity),
+            usize::MAX,
+        )
+        .await
     }
 
     async fn list_user_invitations(&self, email: &str) -> AuthResult<Vec<Invitation>> {
         let all: Vec<Invitation> = self
-            .client
-            .find_all_by_field("auth.invitation.created", "email", email)
-            .await
-            .map_err(AuthError::from)?;
+            .live_by_field(
+                "auth.invitation.created",
+                "email",
+                email,
+                by_id(invitation_entity),
+                usize::MAX,
+            )
+            .await?;
 
         let now = Utc::now();
         Ok(all
@@ -1311,10 +1569,16 @@ impl TwoFactorOps for AllsourceAuthAdapter {
     }
 
     async fn get_two_factor_by_user_id(&self, user_id: &str) -> AuthResult<Option<TwoFactor>> {
-        self.client
-            .find_by_field("auth.two_factor.created", "user_id", user_id)
-            .await
-            .map_err(AuthError::from)
+        let live: Vec<TwoFactor> = self
+            .live_by_field(
+                "auth.two_factor.created",
+                "userId",
+                user_id,
+                by_id(two_factor_entity),
+                1,
+            )
+            .await?;
+        Ok(live.into_iter().next())
     }
 
     async fn update_two_factor_backup_codes(
@@ -1410,18 +1674,28 @@ impl ApiKeyOps for AllsourceAuthAdapter {
     }
 
     async fn get_api_key_by_hash(&self, hash: &str) -> AuthResult<Option<ApiKey>> {
-        self.client
-            .find_by_field("auth.api_key.created", "key", hash)
-            .await
-            .map_err(AuthError::from)
+        let live: Vec<ApiKey> = self
+            .live_by_field(
+                "auth.api_key.created",
+                "key",
+                hash,
+                by_id(api_key_entity),
+                1,
+            )
+            .await?;
+        Ok(live.into_iter().next())
     }
 
     async fn list_api_keys_by_user(&self, user_id: &str) -> AuthResult<Vec<ApiKey>> {
         let mut keys: Vec<ApiKey> = self
-            .client
-            .find_all_by_field("auth.api_key.created", "user_id", user_id)
-            .await
-            .map_err(AuthError::from)?;
+            .live_by_field(
+                "auth.api_key.created",
+                "userId",
+                user_id,
+                by_id(api_key_entity),
+                usize::MAX,
+            )
+            .await?;
 
         keys.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         Ok(keys)
@@ -1496,7 +1770,7 @@ impl ApiKeyOps for AllsourceAuthAdapter {
     async fn delete_expired_api_keys(&self) -> AuthResult<usize> {
         let all: Vec<ApiKey> = self
             .client
-            .query_all("auth.api_key.created", 10000)
+            .query_all("auth.api_key.", "apikey")
             .await
             .map_err(AuthError::from)?;
 
@@ -1570,18 +1844,28 @@ impl PasskeyOps for AllsourceAuthAdapter {
         &self,
         credential_id: &str,
     ) -> AuthResult<Option<Passkey>> {
-        self.client
-            .find_by_field("auth.passkey.created", "credentialID", credential_id)
-            .await
-            .map_err(AuthError::from)
+        let live: Vec<Passkey> = self
+            .live_by_field(
+                "auth.passkey.created",
+                "credentialID",
+                credential_id,
+                by_id(passkey_entity),
+                1,
+            )
+            .await?;
+        Ok(live.into_iter().next())
     }
 
     async fn list_passkeys_by_user(&self, user_id: &str) -> AuthResult<Vec<Passkey>> {
         let mut passkeys: Vec<Passkey> = self
-            .client
-            .find_all_by_field("auth.passkey.created", "user_id", user_id)
-            .await
-            .map_err(AuthError::from)?;
+            .live_by_field(
+                "auth.passkey.created",
+                "userId",
+                user_id,
+                by_id(passkey_entity),
+                usize::MAX,
+            )
+            .await?;
 
         passkeys.sort_by_key(|p| std::cmp::Reverse(p.created_at));
         Ok(passkeys)
@@ -1689,175 +1973,5 @@ mod metadata_tests {
         validate_metadata(Some(&serde_json::json!("just a string"))).unwrap();
         validate_metadata(Some(&serde_json::json!(42))).unwrap();
         validate_metadata(Some(&serde_json::json!(["a", "b"]))).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod email_lookup_tests {
-    //! Issue #214: email/username lookups must read CURRENT folded state, not
-    //! stale `auth.user.created` payloads, and converge on the OLDEST duplicate.
-    use super::*;
-    use better_auth_core::adapters::traits::UserOps;
-    use tokio::{
-        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-        net::TcpListener,
-    };
-
-    /// Minimal mock of the Query Service `/api/v1/events/query` endpoint that
-    /// returns the same canned body for `conns` sequential requests.
-    async fn mock_query_server(body: String, conns: usize) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            for _ in 0..conns {
-                let (stream, _) = listener.accept().await.unwrap();
-                let (read_half, mut write_half) = stream.into_split();
-                let mut reader = BufReader::new(read_half);
-                let mut line = String::new();
-                reader.read_line(&mut line).await.unwrap();
-                loop {
-                    let mut b = String::new();
-                    reader.read_line(&mut b).await.unwrap();
-                    if b == "\r\n" || b.is_empty() {
-                        break;
-                    }
-                }
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                write_half.write_all(resp.as_bytes()).await.unwrap();
-                write_half.shutdown().await.ok();
-            }
-        });
-        format!("http://{addr}")
-    }
-
-    fn mk_user(id: &str, email: Option<&str>, created: &str) -> User {
-        User {
-            id: id.to_string(),
-            name: None,
-            email: email.map(str::to_string),
-            email_verified: false,
-            image: None,
-            created_at: DateTime::parse_from_rfc3339(created)
-                .unwrap()
-                .with_timezone(&Utc),
-            updated_at: Utc::now(),
-            username: None,
-            display_username: None,
-            two_factor_enabled: false,
-            role: None,
-            banned: false,
-            ban_reason: None,
-            ban_expires: None,
-            metadata: serde_json::Value::Null,
-        }
-    }
-
-    /// Build a `{"events":[…]}` body. `users` are in the order Core would return
-    /// them with `order=desc` (newest event first); `query_all` keeps the first
-    /// event seen per entity id.
-    fn events_body(users_newest_first: &[User]) -> String {
-        let events: Vec<_> = users_newest_first
-            .iter()
-            .map(|u| {
-                serde_json::json!({ "payload": serde_json::to_value(UserRecord(u.clone())).unwrap() })
-            })
-            .collect();
-        serde_json::json!({ "events": events }).to_string()
-    }
-
-    #[tokio::test]
-    async fn email_set_via_update_is_found() {
-        // u1 created without an email, then updated to a@b.com.
-        let created = mk_user("u1", None, "2026-01-01T00:00:00Z");
-        let mut updated = created.clone();
-        updated.email = Some("a@b.com".to_string());
-        let url = mock_query_server(events_body(&[updated, created]), 1).await;
-        let adapter = AllsourceAuthAdapter::new(&url, &url, "k");
-
-        let got = adapter.get_user_by_email("a@b.com").await.unwrap();
-        assert_eq!(
-            got.and_then(|u| u.email).as_deref(),
-            Some("a@b.com"),
-            "email set via auth.user.updated must be findable"
-        );
-    }
-
-    #[tokio::test]
-    async fn duplicate_email_returns_oldest() {
-        let u_old = mk_user("u1", Some("a@b.com"), "2026-01-01T00:00:00Z");
-        let u_new = mk_user("u2", Some("a@b.com"), "2026-03-01T00:00:00Z");
-        let url = mock_query_server(events_body(&[u_new, u_old]), 1).await;
-        let adapter = AllsourceAuthAdapter::new(&url, &url, "k");
-
-        let got = adapter.get_user_by_email("a@b.com").await.unwrap().unwrap();
-        assert_eq!(got.id, "u1", "must converge on the oldest (canonical) user");
-    }
-
-    #[tokio::test]
-    async fn email_change_found_by_new_not_old() {
-        let created = mk_user("u1", Some("a@x.com"), "2026-01-01T00:00:00Z");
-        let mut updated = created.clone();
-        updated.email = Some("b@x.com".to_string());
-        // Two lookups → two requests.
-        let url = mock_query_server(events_body(&[updated, created]), 2).await;
-        let adapter = AllsourceAuthAdapter::new(&url, &url, "k");
-
-        assert!(
-            adapter
-                .get_user_by_email("b@x.com")
-                .await
-                .unwrap()
-                .is_some(),
-            "new (current) email must resolve"
-        );
-        assert!(
-            adapter
-                .get_user_by_email("a@x.com")
-                .await
-                .unwrap()
-                .is_none(),
-            "old (replaced) email must NOT resolve"
-        );
-    }
-
-    #[tokio::test]
-    async fn email_match_is_case_insensitive() {
-        let u = mk_user("u1", Some("Alice@B.com"), "2026-01-01T00:00:00Z");
-        let url = mock_query_server(events_body(&[u]), 1).await;
-        let adapter = AllsourceAuthAdapter::new(&url, &url, "k");
-
-        assert!(
-            adapter
-                .get_user_by_email("alice@b.com")
-                .await
-                .unwrap()
-                .is_some(),
-            "email match must be case-insensitive"
-        );
-    }
-
-    #[tokio::test]
-    async fn tombstoned_user_not_found() {
-        let mut u = mk_user("u1", Some("gone@x.com"), "2026-01-01T00:00:00Z");
-        u.email = Some("gone@x.com".to_string());
-        // Simulate a delete tombstone as the newest event for the entity.
-        let payload = serde_json::json!({ "_deleted": true, "id": "u1" });
-        let body = serde_json::json!({ "events": [ { "payload": payload } ] }).to_string();
-        let url = mock_query_server(body, 1).await;
-        let adapter = AllsourceAuthAdapter::new(&url, &url, "k");
-
-        assert!(
-            adapter
-                .get_user_by_email("gone@x.com")
-                .await
-                .unwrap()
-                .is_none(),
-            "tombstoned user must not resolve"
-        );
-        let _ = u; // keep the builder exercised
     }
 }

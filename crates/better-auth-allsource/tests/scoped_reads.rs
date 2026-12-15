@@ -182,6 +182,15 @@ fn account_event(n: usize, id: &str, user_id: &str) -> Value {
 async fn a_users_accounts_come_from_a_filtered_paged_read() {
     // 250 accounts for one user: a full first page, then a short second one.
     let recorded = serve_with(|target| {
+        if let Some(entity) = query_param(target, "entity_id") {
+            // Each candidate is confirmed against its own stream: answer with
+            // that account's creation event as the newest event.
+            let n: usize = entity
+                .rsplit_once('a')
+                .and_then(|(_, digits)| digits.parse().ok())
+                .expect("entity id ends in the account index");
+            return vec![account_event(n, &format!("a{n}"), "u1")];
+        }
         let filter = query_param(target, "payload_filter").unwrap_or_default();
         if !filter.contains("userId") {
             return Vec::new();

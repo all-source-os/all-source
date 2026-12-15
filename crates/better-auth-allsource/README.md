@@ -44,6 +44,20 @@ Use Better Auth Core 0.10 with adapter 0.15. Existing session tokens and auth ev
 
 Verification consumption requires an AllSource endpoint that honors version-checked appends. Switch verification consumers together: the atomic guarantee applies only to clients that use the conditional write. Keep existing event streams if rolling back binaries.
 
+### Upgrading: email case
+
+Email lookups and email uniqueness ignore case for every user. Each user event that carries an email also carries `emailNormalized` (the trimmed, lowercased address).
+
+Every writer of auth users must run this version before the backfill. An older writer appends user events without `emailNormalized`. The backfill fails with a conflict naming a user it sees updated by an older writer after its sweep started. It cannot see users an older writer creates after the sweep's read, or an older write landing after its own append, so upgrading every writer first is required, not optional. Call the backfill once at startup, after the upgrade and after every writer runs this version:
+
+```rust,ignore
+let report = adapter.backfill_normalized_emails().await?;
+```
+
+The backfill appends `emailNormalized` to each live user written before this version. It reads the `auth.user.` type once and returns `EmailBackfill` counts. It fails with `Truncated` past 100,000 user events rather than skipping users. Each append is conditional on the version it read, so reruns and concurrent runs are safe: a user already carrying the field is skipped.
+
+Until the backfill has run, a legacy user is found only by an exact-case match on `email`: a user stored in lowercase is missed by a lookup typed in mixed case, and the reverse holds for a user stored in mixed case. A lookup reads `emailNormalized` and then the typed address on `email`, so a miss is two filtered reads in any case, and a candidate matched by both reads costs one entity read. Rolling back to an older binary drops `emailNormalized` from users that binary updates, so rerun the backfill after upgrading again.
+
 ### With a registered client key
 
 Against the hosted gateway, the adapter can sign every request with a P-256 key that an AllSource operator registered on your tenant, instead of holding a long-lived API key. `AllsourceAuthAdapter::with_credential_provider` asks its provider for the bearer before every request. The adapter does not depend on the `allsource` SDK, so add it with the `es256-assertion` feature and wrap its `Es256AssertionProvider` in a closure:
