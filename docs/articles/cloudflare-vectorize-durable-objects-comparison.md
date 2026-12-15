@@ -33,7 +33,7 @@ script checks either of them.
 | Stores you wire together | Durable Object SQLite, Vectorize, Workers AI | Core |
 | Embedding model you call | yes (`@cf/baai/bge-base-en-v1.5`) | no, Core embeds `payload.text` |
 | End-to-end check | [`examples/smoke.ts`](examples/smoke.ts) | same script |
-| Verified here | type-check + `wrangler deploy --dry-run` | smoke PASS 3 of 3 runs, plus a Core restart |
+| Verified here | smoke PASS, 1 run (`wrangler dev`, remote AI + Vectorize) | smoke PASS, 5 of 5 runs, plus a Core restart |
 
 Cloudflare facts below come from Cloudflare's developer docs as read on
 2026-12-15 (pages linked inline). AllSource facts come from this repository at
@@ -84,7 +84,7 @@ bun install                       # or npm install
 npx wrangler login
 npm run create-index              # wrangler vectorize create notes-mvp --dimensions=768 --metric=cosine
 npm run dev                       # wrangler dev; AI and Vectorize run remote (no local simulation)
-bun ../smoke.ts http://localhost:8787
+SMOKE_SEARCH_WAIT_S=270 bun ../smoke.ts http://localhost:8787   # a fresh index needs minutes
 npm run deploy
 ```
 
@@ -178,6 +178,10 @@ hand.
   Mutations are applied in batches of up to 200,000 vectors or 1,000 updates;
   250,000 one-at-a-time inserts "could take at least an hour"
   ([insert best practices](https://developers.cloudflare.com/vectorize/best-practices/insert-vectors/)).
+  On a freshly created index, this MVP's three upserts became searchable
+  after 167 s. In an earlier run, `wrangler vectorize info` showed the first
+  of three vectors processed about 60 s after the upserts and all three
+  after about 3.5 minutes.
 - **Metadata indexes must exist before the vectors.** Vectors upserted before
   a metadata index was created are not indexed for that property until they
   are upserted again.
@@ -342,7 +346,8 @@ stays queryable without a second table, because the log is the table.
 - **Search lags writes, too.** The index catches up with ingest on a
   two-second loop that starts on the first search request; the first search
   also loads the embedding model. The smoke test polls for this reason on
-  both platforms.
+  both platforms. All three notes were searchable 2.0 s and 4.1 s after the
+  writes in two runs.
 - **One fixed embedding model by default.** 384-dimension MiniLM is small and
   fast but weaker than larger models on long or domain-specific text. The
   `prime-remote-embed` build feature routes embedding to an OpenAI- or
@@ -362,7 +367,7 @@ stays queryable without a second table, because the log is the table.
 | Unit of state | one Durable Object per entity, SQLite inside | one entity id, events in a shared log |
 | Write | SQL row + vector upsert, two systems | one event append |
 | Consistency of state | strong, single-threaded per object | append acknowledged after WAL write |
-| Search visibility after write | asynchronous, "a few seconds", batched | asynchronous, 2 s catch-up loop |
+| Search visibility after write | asynchronous, batched; 167 s on a fresh index here | asynchronous, 2 s catch-up loop; 2.0 s and 4.1 s here |
 | History | current rows; 30-day whole-object restore | every event, queryable `as_of` forever |
 | Rebuild index from source | no source of vectors; re-embed from rows | re-index from the log |
 | Embedding | you call a model (any up to 1,536 d) | in-process MiniLM 384 d, or a remote endpoint |
@@ -405,14 +410,16 @@ on the edge and the record stays in a log you can query and replay.
 
 ## Limits of this comparison
 
-- **The Cloudflare example was type-checked and bundled
-  (`wrangler deploy --dry-run` with Wrangler 4.173.1: 4.39 KiB, three
-  bindings resolved), not run against a live account.** Vectorize and Workers
-  AI have no local simulation; running it creates an index in your account.
-  The smoke script is the same one that passes against AllSource.
+- **The Cloudflare example was run end to end once** with `wrangler dev`
+  (Wrangler 4.173.1): the Durable Object ran locally, Workers AI and a newly
+  created Vectorize index ran remote in a real account. The smoke script
+  passed; the index was deleted afterwards. It was not deployed to the edge.
 - **The AllSource example was run end to end** against a local Core built
   with `--features prime-full` (debug build, auth disabled, macOS arm64): the
-  smoke script passed 3 of 3 runs, and the restart check above passed once.
+  smoke script passed 5 of 5 runs, and the restart check above passed once.
+- **Indexing-lag numbers are a handful of samples**, one fresh Vectorize
+  index and one local Core. They show the order of magnitude on day one, not a
+  steady-state latency; Cloudflare documents "a few seconds" as typical.
 - **Hosted AllSource does not serve search today.** The production Core image
   is built with `community` or `enterprise` plus `analytics`, without
   `prime-vectors` (`apps/core/Dockerfile`), and the Query Service gateway the
@@ -424,7 +431,7 @@ on the edge and the record stays in a log you can query and replay.
   example uses `entityState` and `as_of`, which ship in 0.26.0
   (`sdks/typescript`). The example's `package.json` links the in-repo SDK until
   0.26.0 is published.
-- **No latency or throughput numbers.** Neither MVP was load-tested; the
-  table compares documented limits and behaviour, not measured performance.
+- **No request latency or throughput numbers.** Neither MVP was
+  load-tested; the table compares documented limits and behaviour.
 - **Pricing is Cloudflare's list price on 2026-12-15** and will change. The
   AllSource side has no list price for self-hosting; it is your hosting bill.

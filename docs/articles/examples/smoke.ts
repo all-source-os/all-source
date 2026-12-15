@@ -50,8 +50,10 @@ expect(past.length === 1, `as_of before notes 2-3 returns 1 note (got ${past.len
 
 // Both engines index asynchronously: Vectorize applies mutations in batches,
 // Core's search index catches up on a 2 s loop. Poll until all three notes
-// are searchable, for up to 60 s.
-const deadline = Date.now() + 60_000;
+// are searchable, for SMOKE_SEARCH_WAIT_S seconds (a fresh Vectorize index
+// took minutes, not seconds).
+const searchStart = Date.now();
+const deadline = searchStart + Number(process.env.SMOKE_SEARCH_WAIT_S ?? 60) * 1000;
 let top: { text: string } | undefined;
 while (Date.now() < deadline) {
   try {
@@ -63,6 +65,7 @@ while (Date.now() < deadline) {
   }
   await new Promise((r) => setTimeout(r, 2000));
 }
+console.log(`..   all notes searchable after ${((Date.now() - searchStart) / 1000).toFixed(1)} s`);
 expect(top?.text === notes[1], `search ranks the deploy-freeze note first (got ${JSON.stringify(top?.text)})`);
 
 const other = await call("GET", `/users/someone-else-${Date.now()}/search?q=freeze`);
