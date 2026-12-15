@@ -1,7 +1,8 @@
 //! One AllSource Prime memory shared by Claude, ChatGPT, Gemini and Grok.
 //!
 //! `up` starts a throwaway Prime, a gate that exposes only its MCP endpoint
-//! under a secret path, and a Cloudflare quick tunnel, then prints the URL to
+//! under a secret path, and a tunnel (ngrok by default, `--tunnel cloudflared`
+//! optional), then prints the URL to
 //! paste into each app's custom-connector screen. `verify` checks the use case
 //! against the store and the saved answers. See
 //! docs/use-cases/portable-memory/README.md.

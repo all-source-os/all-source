@@ -13,6 +13,8 @@ The people playing each role used the apps' web interfaces and never needed a mo
 
 *Northwind Freight, its people and its vendor are fictional.*
 
+Write-up for engineering leaders: [One memory, four AI vendors](https://www.all-source.xyz/blog/one-memory-four-ai-vendors).
+
 ## The big picture
 
 ![Three roles, four AI products, one memory owned by the CTO](diagrams/overview.svg)

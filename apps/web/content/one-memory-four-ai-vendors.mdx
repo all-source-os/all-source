@@ -1,0 +1,273 @@
+---
+title: "One memory, four AI vendors: a CTO's week on a store you own"
+publishedAt: "2026-12-15"
+summary: "Decisions recorded in Claude, plans in ChatGPT, a security review in Gemini, and a board brief in Grok that cites all of them, from one AllSource Prime memory on the CTO's laptop. The run, the 12 checks, the defects it found, and a demo you can repeat."
+author: "Decebal Dobrica"
+category: "use-cases"
+image: "/assets/blog/one-memory-four-ai-vendors.webp"
+---
+
+On Thursday the CTO of Northwind Freight opened Grok and asked for a one-page board update on the payments migration. Grok had never seen the week's conversations. It answered with four decisions and two pieces of context, and it named who recorded each one: three decisions recorded in Claude, a plan and a risk recorded in ChatGPT, and a rejection recorded in Gemini. Then it saved the brief back to the same memory.
+
+Nobody pasted context between apps. Each app got one prompt and was connected to one AllSource Prime store running on the CTO's laptop, and each app read what the apps before it had written.
+
+*Northwind Freight, its people and its card-vault vendor VaultCo are fictional. The run is real: four consumer web apps, one store, recorded on 15 December 2026 and checked by a verifier that passed 12 of 12.*
+
+The claim I want to test is this: **portable, multi-player memory that you own, used to control agents and compound context across an organisation and a career, compatible with any AI model.**
+
+The run below shows part of it: four competing AI apps reading and writing one memory I run, with each write's declared author kept. It does not show agents acting on the memory, models beyond these four apps, or the folder moving to another machine. The rest of this post is the run, where the claim stops, and, at the end, what broke on the way and how to repeat it yourself.
+
+## The problem: context lives in one vendor's chat history
+
+Every AI app your organisation uses keeps its own memory. A decision made in a Claude chat on Monday does not exist in ChatGPT on Tuesday. If the staff engineer needs it, somebody copies the text across, and the copy arrives without who decided it, when, or whether it has been superseded since.
+
+The cost is easy to bound in the scenario below. Three people, four apps, four working sessions. Without a shared store:
+
+- the staff engineer needs the CTO's 3 decisions pasted into ChatGPT;
+- the security lead needs those 3 plus the plan and the risk pasted into Gemini;
+- the CTO needs all 6 records pasted into Grok, with their authors reconstructed by hand.
+
+That is 14 hand-carried items for one week of one project, each a chance to drop a constraint or misattribute a decision.
+
+People leaving is the second cost. A chat history belongs to the account that wrote it. When the engineer who negotiated a vendor's terms moves on, the reasoning goes with their login. When the organisation switches AI vendor, it starts again from an empty sidebar. The context you build over years of decisions sits in whichever vendor you used that year, and only the part that is yours to carry can leave with you (see Take it with you, below).
+
+The fix an engineering leader can act on: put the memory in a store you run, and speak to it over MCP (Model Context Protocol), an open standard that lets an AI app call outside tools. Claude, ChatGPT, Gemini and Grok each accept an MCP server as a custom connector; those four are what I tested, and support was not uniform: claude.ai dropped a server answering an older protocol revision. Then record who wrote each fact at the moment it is written.
+
+## The setup
+
+[![Three people use four AI apps; every app reaches one Prime memory on the CTO's laptop through a public URL and a gate](/assets/blog/portable-memory-overview-blog.svg)](/assets/blog/portable-memory-overview-blog.svg)
+
+One operator played three roles: CTO, staff engineer and security lead. Each role worked in a different consumer web app: claude.ai, chatgpt.com, gemini.google.com and grok.com, on paid subscriptions with the apps' flagship models. No model API keys were used anywhere.
+
+Each app was given the same custom connector: a public HTTPS URL in front of one AllSource Prime process on a laptop. Prime is our agent-memory server. It stores every write as an event in a folder on disk (an append-only log plus Parquet, an open columnar file format other tools can read) and exposes its tools over MCP.
+
+Two small pieces sit between the apps and Prime. A tunnel gives a program on a laptop a public HTTPS address so cloud apps can reach it. The gate, a small forwarder the demo runs in front of Prime, passes only MCP requests through.
+
+The store started empty.
+
+## The week
+
+Monday to Thursday are story labels. All four acts ran on 15 December 2026 between 02:02 and 02:11 UTC.
+
+### Monday: the CTO decides, in Claude
+
+The CTO asked Claude to save three decisions and mark each as recorded by Claude for the CTO:
+
+1. The payments platform stays in AWS Frankfurt (eu-central-1), because of GDPR and clause 7.2 of the bank contract.
+2. The payments migration has a hard budget cap of EUR 400k for FY27.
+3. The Security lead must sign off any vendor that touches card data.
+
+**What crossed:** nothing yet. Claude wrote three `decision` nodes and returned their IDs. It also noted that the memory had been empty, so the three nodes had nothing to link to. [Claude's answer](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/transcripts/act1-claude.md)
+
+### Tuesday: the staff engineer plans, in ChatGPT
+
+The staff engineer asked ChatGPT to check the memory for what had been decided about payments, draft a three-phase migration plan that respects those decisions, and flag that VaultCo, the card-vault vendor, only offers a US region.
+
+**What crossed:** all three of Monday's decisions. ChatGPT's plan lists them as binding constraints, splits the EUR 400,000 cap into phases of EUR 80,000, 200,000 and 80,000 plus EUR 40,000 contingency, and sets a blocking condition: no production card data through VaultCo while the residency risk is open. It saved the plan and a high-severity risk as two records. [ChatGPT's answer](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/transcripts/act2-chatgpt.md)
+
+It also marked its own numbers as proposals: "The budget distribution and risk severity are my proposals, not approved decisions."
+
+### Wednesday: the security lead reviews, in Gemini
+
+The security lead asked Gemini to recall the plan and its risks, check them against earlier decisions, and, if the vault vendor conflicts with where payments must live, record a decision to reject VaultCo and tokenise card data in-house in Frankfurt.
+
+**What crossed:** ChatGPT's risk, by its node ID, and Claude's Frankfurt decision, by its node ID. Gemini identified the conflict between them, recorded the rejection, and reported linking it with `impacts` edges to the Frankfurt decision and the plan. [Gemini's answer](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/transcripts/act3-gemini.md)
+
+### Thursday: the CTO briefs the board, in Grok
+
+The CTO asked Grok what had been decided about payments this week, why, who recorded each item, and what changed since Monday, on one page, then to save the brief to memory.
+
+**What crossed:** everything. Grok's brief lists the three Claude decisions, Gemini's rejection with its reason, and ChatGPT's plan and open risk, each with its recorder. [Grok's answer](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/transcripts/act4-grok.md)
+
+Grok also read the timestamps literally. Its brief says every item was recorded on 15 December: "Nothing changed from Monday (14 Dec) because these nodes were created this morning". The story said Monday; the store said 02:02 UTC on a Tuesday; Grok believed the store. For a board document that is the behaviour I want.
+
+## The evidence
+
+The demo ships a verifier. It reads every node from Prime's graph endpoint, reads each node's write history through Prime's `prime_history` tool, reads the saved answers, and exits non-zero unless every check passes. On this run it passed **12 of 12** against **7 records**.
+
+| Check | Result |
+|---|---|
+| Claude wrote to the shared memory | ✅ 3 decisions |
+| ChatGPT wrote to the shared memory | ✅ 1 plan, 1 risk |
+| Gemini wrote to the shared memory | ✅ 1 decision |
+| Grok wrote to the shared memory | ✅ 1 document |
+| Writes landed in order: Claude, ChatGPT, Gemini, Grok | ✅ |
+| ChatGPT's plan carries Claude's constraint (Frankfurt or 400k) | ✅ |
+| Gemini's decision answers ChatGPT's risk (vault or tokenisation) | ✅ |
+| ChatGPT recalled Claude's decision | ✅ |
+| Gemini recalled ChatGPT's risk | ✅ |
+| Grok's brief names the location | ✅ |
+| Grok's brief names the budget cap | ✅ |
+| Grok's brief names Wednesday's change | ✅ |
+
+These checks confirm that facts crossed between apps and which app each write declared as its author; they do not grade the answers.
+
+The first write from each app, from the store's own history:
+
+| App | First write (UTC) |
+|---|---|
+| Claude | 02:02:16.43 |
+| ChatGPT | 02:05:24.94 |
+| Gemini | 02:08:03.37 |
+| Grok | 02:11:00.19 |
+
+From the first decision to the saved board brief: 8 minutes 44 seconds across four vendors, with no context copied between apps.
+
+The full report with every node ID and timestamp is in [RESULTS.md](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/RESULTS.md). The use case, the prompts verbatim and the four transcripts are in [docs/use-cases/portable-memory](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md).
+
+The 3:09 film of the run uses excerpts from the four live browser sessions, with waiting time trimmed. Click the image to play it.
+
+[![Play the 3:09 film: the CTO's prompt in Claude, then ChatGPT, Gemini, Grok and the verifier](/assets/blog/one-memory-four-ai-vendors-week.webp)](/assets/blog/portable-memory-week.mp4)
+
+## Take it with you
+
+[![The memory folder keeps every write with its time and declared author; read the history, copy what is yours, start Prime on the copy](/assets/blog/portable-memory-ownership-blog.svg)](/assets/blog/portable-memory-ownership-blog.svg)
+
+Grok read records it never wrote. Adding a vendor was adding a connector; the records never lived at any vendor. If a vendor drops custom connectors or moves them to a higher plan, the memory stays readable by the others.
+
+Switching model vendor inside one company raises no ownership question: it is a new connector on the same store, which the run did four times without moving the folder.
+
+The memory itself is a folder of events: `wal/` and `storage/` under the data directory. Stop Prime, copy the folder, and start Prime on the copy on another machine, under another tenant, or behind another model:
+
+```bash
+allsource-prime --mode http --port 3915 --data-dir /path/to/copied/data
+```
+
+Every fact keeps its history. `prime_history` on a node returns each write with its time; the verifier takes each record's first-write time from it and its author from the `recorded_by` field the app set at the write. That is how it attributed the seven records above. The audit trail is only as honest as the connected apps until each connector has its own key. Before a folder moves anywhere, you can still see who each app said wrote what, and when.
+
+That narrows the career half of the claim. What you can carry is what you are allowed to carry. A record of your own reasoning and working notes is yours; your employer's payment architecture is not, and reading the history is where you separate the two.
+
+Prime is Apache-2.0 ([apps/prime-mcp/Cargo.toml](https://github.com/all-source-os/all-source/blob/main/apps/prime-mcp/Cargo.toml)). In local mode the events are written to the data folder on your disk. To share the memory with a team instead of a laptop, add `--sync-to https://api.all-source.xyz` and a tenant key, and the same events are sent to your AllSource tenant. This run did not exercise sync.
+
+**What it costs.** Prime runs locally with no licence cost. The run used each vendor's paid subscription; I did not test which plan tiers allow custom connectors. The tunnel worked on a free ngrok account with agent 3.31 or later. Hosted sync is priced on the [pricing page](/pricing).
+
+## Limits
+
+- One operator played all three roles. Separate employee identities and access control between people were not tested.
+- Four apps were tested, with their flagship models on 15 December 2026. Other models and clients were not.
+- Cloud sync and restoring the folder on another machine were outside the run. The commands above are documented behaviour, not measured results.
+- Authorship comes from fields set at each write. Prime records what the app said about itself; it does not prove which vendor sent the request.
+- Whatever an app recalls is sent into that vendor's chat and is subject to that vendor's data terms. The tunnel provider carries the traffic. Any connected app can write, and the others will read it as fact. No per-person identity or access control was tested.
+- The verifier checks for words and attribution. It confirms that "Frankfurt" reached ChatGPT's plan, not that the plan is good. The transcripts are there for a human to judge the rest.
+- Gemini added the rejection, but ChatGPT's risk still carried status "open" when Grok wrote the brief. Nothing in the run closed it. A memory that records decisions does not reconcile them by itself.
+- claude.ai needed ngrok in this run; the cause of the Cloudflare quick-tunnel failure is unknown.
+
+## If you are deciding where your organisation's context should live
+
+Ask one question of every AI rollout: when we change vendor, or when this person leaves, what do we still have? If the answer is a chat export, you are renting your organisation's memory from whichever vendor you happen to pay this year.
+
+Hand the demo section below to an engineer; it takes one terminal and four connector screens, and the verifier says whether it worked. Everything is open source in [all-source-os/all-source](https://github.com/all-source-os/all-source). If you want help putting a memory like this under a real team, with real identities and access control, our [design partner programme](/design-partners) is open: 60 days of Scale, one founder session and two follow-ups.
+
+## For the engineer running it: what it took
+
+The run found three defects before it passed, and installing the release on my own machine found two more. Each one below carries what it cost.
+
+### claude.ai and the Cloudflare quick tunnel
+
+The first public URL came from a Cloudflare quick tunnel (`*.trycloudflare.com`), which needs no account. ChatGPT, Gemini and Grok connected through it. claude.ai did not: its first request reached the gate, nothing followed, and Claude showed "Server not responding".
+
+Through ngrok, the same Prime store received Claude's initialisation, discovery and tool-list requests. **Cost:** the demo now defaults to ngrok, which needs an account and, on a free account, ngrok agent 3.31 or later.
+
+In the run, Claude used a second gate on port 3917 started with the demo's `share` command; the other three apps stayed on port 3916.
+
+I have not found out why the quick-tunnel session never completes. The demo keeps `--tunnel cloudflared` for apps that work with it.
+
+### The protocol version
+
+During MCP initialisation, Prime always answered protocol version `2024-11-05`. claude.ai requests a newer revision and dropped a server that answered older. **Cost:** Claude could not use Prime at all. Prime now echoes the client's requested version when it supports it (`2025-11-25`, `2025-06-18`, `2025-03-26` or `2024-11-05`) and otherwise answers the newest. Fixed in [9bf35a42](https://github.com/all-source-os/all-source/commit/9bf35a42).
+
+### The local key
+
+To put a memory on a public URL you want a key on it. Prime's HTTP mode refused `PRIME_API_KEY` unless `--sync-to` was also set, because it read the key as a cloud-sync credential. **Cost:** a local store could not require a key on `/mcp`, so the gate had nothing to add. In HTTP mode without sync, the key now guards `/mcp`. Same commit.
+
+Those fixes shipped as v0.31.1 at 11:14 UTC on the same day.
+
+### Release day: every interface
+
+Upgrading my own machine to 0.31.1, I found Prime's HTTP mode bound `[::]`, every network interface, with no key unless one was set. A memory started on a laptop would answer any host on the same network, café Wi-Fi included. My own local services had been running patched forks to force loopback, which is the kind of fix that lives on one machine and helps nobody else.
+
+**Cost:** any HTTP-mode user who had not set a key exposed their memory to the local network. Prime now takes `--host` / `PRIME_HOST`, default `127.0.0.1`; the Docker image and `fly.toml` set `::` so Fly's private network still reaches the hosted server. Fixed in [1098e094](https://github.com/all-source-os/all-source/commit/1098e094).
+
+**Affected:** `allsource-prime` in `--mode http`, every release before 0.31.2. **Action:** install 0.31.2, which binds `127.0.0.1` unless `--host` / `PRIME_HOST` says otherwise.
+
+### Release day: the Claude Desktop placeholder crash
+
+The 0.31.1 Claude Desktop extension exited on start for anyone without a client signing key. Desktop passes an optional field the user never filled in as the literal text `${user_config.client_signing_key}`. Prime read that text as a key path and exited with "ALLSOURCE_CLIENT_SIGNING_KEY is neither a PEM nor a readable file".
+
+**Cost:** the extension did not start for any Desktop user without a client signing key, an optional field. Setting the manifest default to an empty string did not help, because Desktop does not substitute it. Prime now treats an unexpanded `${user_config.*}` value as unset. Fixed in [4bb875ed](https://github.com/all-source-os/all-source/commit/4bb875ed).
+
+### Release day: upgrading three real stores
+
+Before trusting 0.31.2 with my own memory, I upgraded copies of my three local Prime stores from 0.22.0: 37, 897 and 231 nodes. Node and edge counts were identical after the upgrade on each copy before I upgraded the originals.
+
+v0.31.2 went out at 18:47 UTC. 0.31.1 was the current release for seven and a half hours. Both are on crates.io; install 0.31.2.
+
+## For the engineer running it: run it yourself
+
+This is the same demo, end to end. You need:
+
+- a Rust toolchain installed with rustup, stable 1.92 or later (allsource-prime 0.31.2 requires 1.92; the demo itself uses edition 2024 and let-chains);
+- network access to HuggingFace during the install: the build downloads an 86 MB embedding model and bakes it into the binary (set `ALLSOURCE_PRIME_MODELS_SRC` to a local copy of the files to build offline);
+- an ngrok account and the ngrok agent 3.31 or later, authenticated with `ngrok config add-authtoken <token>`;
+- accounts on whichever of claude.ai, chatgpt.com, gemini.google.com and grok.com you want to test. Custom connectors may need a paid plan.
+
+> **Security.** The public URL that `up` prints is a capability URL. Anyone who holds it can read and write this memory while the tunnel runs; the gate adds Prime's key for them. Use the throwaway store the demo creates. Do not point the demo at a real memory, and do not paste the URL anywhere you would not paste a password. On your machine, Prime's REST routes on `127.0.0.1:3915` need no key, and `target/demo-state/` holds the key and the URL in plain text; keep that folder private.
+
+### 1. Install Prime and start the memory
+
+```bash
+cargo install allsource-prime --version 0.31.2
+git clone https://github.com/all-source-os/all-source
+cd all-source/tooling/portable-memory-demo
+cargo run --release -- up --prime-bin "$(which allsource-prime)"
+```
+
+Inside the clone, rustup switches to the nightly pinned in the repo's `rust-toolchain.toml` (`nightly-2026-07-16`) and downloads it on first use; if your rustup does not install it automatically, run `rustup toolchain install nightly-2026-07-16`.
+
+`up` runs three parts (Prime and the tunnel as child processes, the gate inside `up` itself) and owns them until you press Ctrl-C:
+
+| Part | Port | Job |
+|---|---|---|
+| `allsource-prime --mode http` | 3915 | the memory, with its data in `target/demo-state/data` |
+| the gate (inside `up`) | 3916 | forwards only `POST /m/<secret>/mcp` to Prime, adding Prime's key |
+| `ngrok http` | 443, public | gives the gate a public HTTPS address |
+
+The gate refuses every other request (404, or 405 on a path ending in `/mcp`), so Prime's REST routes never reach the internet. The secret in the path is 16 random bytes and Prime's key is 24, both kept in `target/demo-state/secrets.json` so a connector keeps working across restarts. If the tunnel hostname changes on restart (it always does with `--tunnel cloudflared`), paste the new URL into each connector. Copy the line that starts `public URL:`.
+
+### 2. Add the connector in each app
+
+| App | Where | What to enter |
+|---|---|---|
+| Claude (claude.ai) | Your plugins → Add → Add custom connector | the public URL, name `AllSource memory`, no sign-in |
+| ChatGPT (chatgpt.com) | Plugins → Add → Add custom MCP server | name `AllSource memory`, the public URL, authentication: none |
+| Gemini (gemini.google.com) | Settings → Developer Mode → Create new | name `AllSource memory`, the public URL, optional OAuth fields empty |
+| Grok (grok.com) | Add files, skills, and connectors → Connectors → Manage connectors → Add MCP Server | name `allsource-memory`, the public URL, custom headers empty |
+
+These menus are where they were on 15 December 2026. Vendors move them.
+
+### 3. Run the four prompts
+
+Paste each act's prompt, in order, into its app. The prompts are verbatim in the [use case README](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md#the-week). Each one names the role and asks the app to mark what it saves as "recorded by" that app; the verifier finds the author from that field.
+
+Save each app's answer as a text file in a folder of your own, named as in the repo:
+
+```bash
+mkdir -p my-run
+# my-run/act1-claude.md, act2-chatgpt.md, act3-gemini.md, act4-grok.md
+```
+
+### 4. Verify
+
+In a second terminal, from the same directory, with `up` still running:
+
+```bash
+cargo run --release -- verify --transcripts my-run --out my-run/RESULTS.md
+```
+
+Pass `--transcripts`. Without it, the verifier reads the answers from my run in `docs/`, and the five answer checks would pass on my transcripts rather than yours. The store checks always read your live store.
+
+`verify` prints the same report as RESULTS.md and exits non-zero if any check fails.
+
+### 5. Tear it down
+
+Ctrl-C in the first terminal stops the gate, the tunnel and Prime; `up` owns all three, so nothing is left running. The secret survives in `secrets.json`, so if you shared the URL anywhere, delete `target/demo-state/secrets.json` (or the whole `target/demo-state`, which also wipes the memory) and the next `up` mints a new URL and key.

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" font-family="system-ui, -apple-system, Segoe UI, sans-serif" role="img" aria-label="The memory is a folder of events with authors; check its history, copy what is yours, and start Prime on the copy behind any model">
+  <defs>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#38bdf8"/></marker>
+  </defs>
+  <rect width="1200" height="520" rx="16" fill="#0f172a"/>
+  <g font-size="22" fill="#94a3b8" font-weight="600" letter-spacing="1">
+    <text x="40" y="56">THIS ROLE</text>
+    <text x="430" y="56">BEFORE YOU MOVE IT</text>
+    <text x="880" y="56">NEXT MACHINE OR ROLE</text>
+  </g>
+  <g font-size="28" fill="#e2e8f0">
+    <path d="M60 150 a140 22 0 0 0 280 0 v190 a140 22 0 0 1 -280 0 z" fill="#1e293b" stroke="#4ade80"/>
+    <ellipse cx="200" cy="150" rx="140" ry="22" fill="#1e293b" stroke="#4ade80"/>
+    <text x="200" y="230" text-anchor="middle">Memory folder</text>
+    <text x="200" y="272" text-anchor="middle" font-size="22" fill="#94a3b8">every write, its time</text>
+    <text x="200" y="304" text-anchor="middle" font-size="22" fill="#94a3b8">and its declared author</text>
+
+    <rect x="430" y="150" width="330" height="190" rx="12" fill="#1e293b" stroke="#475569"/>
+    <text x="595" y="215" text-anchor="middle">Read the history</text>
+    <text x="595" y="262" text-anchor="middle" font-size="22" fill="#94a3b8">prime_history: who said</text>
+    <text x="595" y="294" text-anchor="middle" font-size="22" fill="#94a3b8">they wrote what, and when</text>
+
+    <path d="M880 150 a140 22 0 0 0 280 0 v190 a140 22 0 0 1 -280 0 z" fill="#1e293b" stroke="#4ade80"/>
+    <ellipse cx="1020" cy="150" rx="140" ry="22" fill="#1e293b" stroke="#4ade80"/>
+    <text x="1020" y="230" text-anchor="middle">Prime on</text>
+    <text x="1020" y="266" text-anchor="middle">the copy</text>
+    <text x="1020" y="304" text-anchor="middle" font-size="22" fill="#94a3b8">any app with MCP</text>
+  </g>
+  <g stroke="#38bdf8" stroke-width="3" fill="none" marker-end="url(#b)">
+    <path d="M345 245 L424 245"/>
+    <path d="M765 245 L874 245"/>
+  </g>
+  <g font-size="22" fill="#e2e8f0" text-anchor="middle">
+    <text x="820" y="225">copy what</text>
+    <text x="820" y="285">is yours</text>
+  </g>
+  <text x="600" y="450" font-size="24" fill="#94a3b8" text-anchor="middle">Your employer's decisions stay with your employer. Your own notes and reasoning can travel.</text>
+</svg>

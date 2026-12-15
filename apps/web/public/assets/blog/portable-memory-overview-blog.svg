@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" font-family="system-ui, -apple-system, Segoe UI, sans-serif" role="img" aria-label="Three roles use four AI apps; every app reaches one Prime memory on the CTO's laptop through a tunnel and a gate">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#38bdf8"/></marker>
+  </defs>
+  <rect width="1200" height="660" rx="16" fill="#0f172a"/>
+  <g font-size="22" fill="#94a3b8" font-weight="600" letter-spacing="1">
+    <text x="40" y="52">PEOPLE</text>
+    <text x="300" y="52">AI APPS</text>
+    <text x="580" y="52">INTERNET</text>
+    <text x="840" y="52">CTO'S LAPTOP</text>
+  </g>
+  <g font-size="28" fill="#e2e8f0">
+    <rect x="40" y="110" width="210" height="70" rx="12" fill="#1e293b" stroke="#475569"/>
+    <text x="145" y="155" text-anchor="middle">CTO</text>
+    <rect x="40" y="290" width="210" height="70" rx="12" fill="#1e293b" stroke="#475569"/>
+    <text x="145" y="335" text-anchor="middle">Staff engineer</text>
+    <rect x="40" y="420" width="210" height="70" rx="12" fill="#1e293b" stroke="#475569"/>
+    <text x="145" y="465" text-anchor="middle">Security lead</text>
+
+    <rect x="300" y="90" width="220" height="64" rx="12" fill="#172554" stroke="#38bdf8"/>
+    <text x="410" y="132" text-anchor="middle">Claude</text>
+    <rect x="300" y="290" width="220" height="64" rx="12" fill="#172554" stroke="#38bdf8"/>
+    <text x="410" y="332" text-anchor="middle">ChatGPT</text>
+    <rect x="300" y="420" width="220" height="64" rx="12" fill="#172554" stroke="#38bdf8"/>
+    <text x="410" y="462" text-anchor="middle">Gemini</text>
+    <rect x="300" y="180" width="220" height="64" rx="12" fill="#172554" stroke="#38bdf8"/>
+    <text x="410" y="222" text-anchor="middle">Grok</text>
+
+    <rect x="580" y="200" width="200" height="190" rx="12" fill="#1e293b" stroke="#475569"/>
+    <text x="680" y="270" text-anchor="middle">Public</text>
+    <text x="680" y="304" text-anchor="middle">HTTPS URL</text>
+    <text x="680" y="350" text-anchor="middle" font-size="22" fill="#94a3b8">ngrok tunnel</text>
+
+    <rect x="830" y="80" width="330" height="540" rx="16" fill="none" stroke="#64748b" stroke-dasharray="10 8"/>
+    <rect x="860" y="200" width="270" height="110" rx="12" fill="#1e293b" stroke="#475569"/>
+    <text x="995" y="245" text-anchor="middle">Gate</text>
+    <text x="995" y="282" text-anchor="middle" font-size="20" fill="#94a3b8">only MCP, adds Prime's key</text>
+    <rect x="860" y="350" width="270" height="90" rx="12" fill="#052e16" stroke="#4ade80"/>
+    <text x="995" y="405" text-anchor="middle">AllSource Prime</text>
+    <path d="M880 490 a115 18 0 0 0 230 0 v70 a115 18 0 0 1 -230 0 z" fill="#1e293b" stroke="#4ade80"/>
+    <ellipse cx="995" cy="490" rx="115" ry="18" fill="#1e293b" stroke="#4ade80"/>
+    <text x="995" y="540" text-anchor="middle" font-size="24">a folder of events</text>
+    <text x="995" y="600" text-anchor="middle" font-size="20" fill="#94a3b8">yours to copy</text>
+  </g>
+  <g stroke="#38bdf8" stroke-width="3" fill="none" marker-end="url(#a)">
+    <path d="M250 140 L296 125"/>
+    <path d="M250 150 L296 205"/>
+    <path d="M250 325 L296 322"/>
+    <path d="M250 455 L296 452"/>
+    <path d="M520 122 C550 122 550 240 576 250"/>
+    <path d="M520 212 L576 262"/>
+    <path d="M520 322 L576 310"/>
+    <path d="M520 452 C550 452 550 360 576 350"/>
+    <path d="M780 295 L856 260"/>
+    <path d="M995 310 L995 346"/>
+    <path d="M995 440 L995 468"/>
+  </g>
+</svg>
