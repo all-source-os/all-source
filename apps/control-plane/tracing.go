@@ -19,7 +19,7 @@ import (
 
 const (
 	serviceName    = "allsource-control-plane"
-	serviceVersion = "0.31.1"
+	serviceVersion = "0.31.2"
 )
 
 // TracingConfig holds OpenTelemetry configuration
