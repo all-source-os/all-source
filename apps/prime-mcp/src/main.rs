@@ -244,6 +244,12 @@ const SYNC_FLAGS_TOGETHER: &str = "--sync-to needs a credential, and a credentia
      https://www.all-source.xyz/connect; client keys are registered by an operator \
      (docs/runbooks/CLIENT_KEY_ROTATION.md).";
 
+/// In `--mode http` without `--sync-to`, `PRIME_API_KEY` is the key that
+/// `/mcp` requires (`http::auth_boundary`), not a sync credential.
+fn key_guards_http_only(cli: &Cli) -> bool {
+    matches!(cli.mode, Mode::Http) && nonblank(cli.sync_to.as_deref()).is_none()
+}
+
 /// A DXT launcher passes every `${user_config.*}` field, cleared ones as `""`.
 fn nonblank(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|s| !s.is_empty())
@@ -649,7 +655,8 @@ async fn main() -> Result<()> {
     // rather than omitting the flag. Without this guard that empty string would
     // be taken as a real remote and every push would fail against `/api/v1/events`.
     let sync_to = nonblank(cli.sync_to.as_deref());
-    match (sync_to, sync_credential(&cli)?) {
+    let credential = sync_credential(&cli)?.filter(|_| !key_guards_http_only(&cli));
+    match (sync_to, credential) {
         (Some(url), Some(auth)) => {
             tracing::info!(
                 remote_url = %url,
@@ -779,5 +786,25 @@ mod tests {
             expand_home_path(Path::new("/a/~/b")),
             PathBuf::from("/a/~/b")
         );
+    }
+
+    #[test]
+    fn api_key_without_sync_guards_http_mcp_only() {
+        let http = Cli::parse_from(["allsource-prime", "--mode", "http", "--api-key", "k"]);
+        assert!(key_guards_http_only(&http));
+
+        let synced = Cli::parse_from([
+            "allsource-prime",
+            "--mode",
+            "http",
+            "--api-key",
+            "k",
+            "--sync-to",
+            "https://x",
+        ]);
+        assert!(!key_guards_http_only(&synced));
+
+        let stdio = Cli::parse_from(["allsource-prime", "--api-key", "k"]);
+        assert!(!key_guards_http_only(&stdio));
     }
 }

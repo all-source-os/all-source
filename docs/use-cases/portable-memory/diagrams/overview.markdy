@@ -1,0 +1,31 @@
+scene type=architecture
+layout LR
+user CTO "CTO"
+user Staff "Staff engineer"
+user Sec "Security lead"
+runtime Claude "Claude"
+runtime ChatGPT "ChatGPT"
+runtime Gemini "Gemini"
+runtime Grok "Grok"
+service Gate "Connector URL (gate)"
+service Prime "AllSource Prime"
+database Store "Your memory: WAL + Parquet"
+database Core "AllSource Core tenant"
+group apps "Any model, any vendor": Claude ChatGPT Gemini Grok
+group owned "Owned by you": Gate Prime Store
+beat reveal "Overview":
+  show $nodes stagger=50ms
+beat team "Many players":
+  CTO -> Claude "decide"
+  Staff -> ChatGPT "plan"
+  Sec -> Gemini "review"
+  CTO -> Grok "brief"
+beat memory "One memory":
+  Claude -> Gate "MCP"
+  ChatGPT -> Gate "MCP"
+  Gemini -> Gate "MCP"
+  Grok -> Gate "MCP"
+  Gate -> Prime "MCP + key"
+  Prime -> Store "append events"
+beat sync "Optional":
+  Store ~> Core "--sync-to"

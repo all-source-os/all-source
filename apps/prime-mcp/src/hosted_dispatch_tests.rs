@@ -31,6 +31,24 @@ async fn initialize_returns_server_info() {
 }
 
 #[tokio::test]
+async fn initialize_negotiates_protocol_version() {
+    let server = MockServer::start().await;
+    let hosted = HostedPrime::connect(server.uri(), None, 8, Duration::from_mins(1));
+    for (asked, answered) in [
+        (json!({"protocolVersion": "2025-11-25"}), "2025-11-25"),
+        (json!({"protocolVersion": "2024-11-05"}), "2024-11-05"),
+        (json!({"protocolVersion": "1999-01-01"}), "2025-11-25"),
+        (json!({}), "2025-11-25"),
+    ] {
+        let resp = handle_request_hosted(&hosted, "tenant-a", None, &req(1, "initialize", asked))
+            .await
+            .unwrap();
+        let v = serde_json::to_value(&resp).unwrap();
+        assert_eq!(v["result"]["protocolVersion"], answered);
+    }
+}
+
+#[tokio::test]
 async fn notifications_initialized_has_no_reply() {
     let server = MockServer::start().await;
     let hosted = HostedPrime::connect(server.uri(), None, 8, Duration::from_mins(1));

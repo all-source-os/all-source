@@ -1,0 +1,28 @@
+scene type=sequence
+participant CTO "CTO"
+participant Claude "Claude"
+participant Staff "Staff engineer"
+participant ChatGPT "ChatGPT"
+participant Sec "Security lead"
+participant Gemini "Gemini"
+participant Grok "Grok"
+participant Memory "AllSource memory (yours)"
+beat mon "1. Monday: decide":
+  CTO -> Claude "payments stay in Frankfurt, cap 400k EUR"
+  Claude -> Memory "remember decision, source=claude"
+beat tue "2. Tuesday: plan":
+  Staff -> ChatGPT "draft the migration plan"
+  ChatGPT -> Memory "recall payments decisions"
+  ChatGPT <- Memory "Frankfurt, 400k cap, owner"
+  ChatGPT -> Memory "remember plan + risk: vault is US-only"
+beat wed "3. Wednesday: review":
+  Sec -> Gemini "any compliance risk in the plan?"
+  Gemini -> Memory "recall plan and risks"
+  Gemini <- Memory "vault is US-only"
+  Gemini -> Memory "remember: reject vault, tokenize in Frankfurt"
+beat thu "4. Thursday: brief the board":
+  CTO -> Grok "what did we decide, why, who signed off?"
+  Grok -> Memory "recall + history"
+  Grok <- Memory "decisions, authors, timestamps"
+  Grok -> Memory "remember: board brief"
+  CTO <- Grok "one-page brief with sources"

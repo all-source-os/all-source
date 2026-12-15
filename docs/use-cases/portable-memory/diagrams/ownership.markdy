@@ -1,0 +1,15 @@
+scene type=sequence
+participant CTO "CTO"
+participant JobA "Company A"
+participant Memory "Memory folder (yours)"
+participant JobB "Company B or new model"
+beat build "1. Compound":
+  CTO -> JobA "4 apps, 4 roles, one memory"
+  JobA -> Memory "decisions, plans, reviews as events"
+beat audit "2. Audit":
+  CTO -> Memory "who said what, when"
+  CTO <- Memory "history per fact"
+beat move "3. Move":
+  CTO -> Memory "copy the folder"
+  Memory -> JobB "allsource-prime --data-dir"
+  CTO <- JobB "same memory, any model"

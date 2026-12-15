@@ -93,7 +93,11 @@ pub async fn handle_request_hosted(
         // never enables it, matching the embedded `/mcp` handler's `false`.
         "initialize" => Some(Response::success(
             req.id.clone(),
-            protocol::server_info(false, None),
+            protocol::server_info(
+                false,
+                None,
+                protocol::negotiate_protocol_version(req.params.as_ref()),
+            ),
         )),
         "notifications/initialized" => None,
 

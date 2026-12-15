@@ -30,6 +30,8 @@ exclude = [
     # docs/contracts/geo-events/README.md.
     "tooling/geo",
     "tooling/jev-eval",
+    # Demo harness: runs a released allsource-prime binary, never links Core.
+    "tooling/portable-memory-demo",
     "tooling/recall-bench",
     # Measurement harness for the web bundle-size loop. Standalone (own
     # Cargo.lock, zero deps) so a plain `cargo build` at the root never picks up
