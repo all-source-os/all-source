@@ -255,9 +255,13 @@ fn key_guards_http_only(cli: &Cli) -> bool {
     matches!(cli.mode, Mode::Http) && nonblank(cli.sync_to.as_deref()).is_none()
 }
 
-/// A DXT launcher passes every `${user_config.*}` field, cleared ones as `""`.
+/// A DXT launcher passes every `${user_config.*}` field: a cleared one as `""`,
+/// one the user never set as the unexpanded placeholder (Claude Desktop).
 fn nonblank(value: Option<&str>) -> Option<&str> {
-    value.map(str::trim).filter(|s| !s.is_empty())
+    let unexpanded = |s: &str| s.starts_with("${user_config.") && s.ends_with('}');
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !unexpanded(s))
 }
 
 /// The sync credential: a registered client key when its signing key is set,
@@ -811,5 +815,25 @@ mod tests {
 
         let stdio = Cli::parse_from(["allsource-prime", "--api-key", "k"]);
         assert!(!key_guards_http_only(&stdio));
+    }
+
+    #[test]
+    fn unset_dxt_client_key_fields_fall_back_to_the_api_key() {
+        let cli = Cli::parse_from([
+            "allsource-prime",
+            "--sync-to",
+            "https://x",
+            "--api-key",
+            "k",
+            "--client-signing-key",
+            "${user_config.client_signing_key}",
+            "--client-id",
+            "${user_config.client_id}",
+        ]);
+        assert!(matches!(
+            sync_credential(&cli),
+            Ok(Some(remote_auth::RemoteAuth::ApiKey(key))) if key == "k"
+        ));
+        assert_eq!(nonblank(Some("${HOME}/key.pem")), Some("${HOME}/key.pem"));
     }
 }
