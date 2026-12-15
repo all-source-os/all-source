@@ -7,6 +7,7 @@ from pytest_httpx import HTTPXMock
 
 from allsource_client import (
     AllSourceClient,
+    CircuitState,
     EntityState,
     EpochChangedError,
     EventList,
@@ -14,6 +15,7 @@ from allsource_client import (
     InvalidViewError,
     NotModified,
     ReadModelCommit,
+    SearchCapacityError,
     SyncCheckpoint,
     SyncDelete,
     SyncUpsert,
@@ -314,6 +316,77 @@ def views_list(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any
     _only_request(httpx_mock, fx)
 
 
+HYBRID = dict(
+    query="invoice overdue",
+    limit=5,
+    event_type="note.created",
+    semantic_weight=0.7,
+    keyword_weight=0.3,
+)
+SEMANTIC = dict(query="late payment", limit=3, event_type="note.created", min_similarity=0.5)
+NOTE_41 = {"title": "Invoice 1042 overdue", "body": "Chase the client on Friday."}
+
+
+def search_hybrid(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    result = client.search_hybrid(**HYBRID)  # type: ignore[arg-type]
+    assert result.partial is False
+    assert result.mode == "keyword"
+    assert [(h.event_id, h.entity_id, h.keyword_score) for h in result.hits] == [
+        ("0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d01", "note:41", 0.91),
+        ("0193b7a2-4c1e-7d3a-9f10-2b6c8e4a1d02", "note:17", 0.4),
+    ]
+    assert result.hits[0].semantic_score is None
+    assert result.hits[0].payload == NOTE_41
+    _only_request(httpx_mock, fx)
+
+
+def search_semantic(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    result = client.search_semantic(**SEMANTIC)  # type: ignore[arg-type]
+    assert result.partial is True
+    assert result.mode is None
+    assert len(result.hits) == 1
+    hit = result.hits[0]
+    assert (hit.score, hit.event_type, hit.timestamp) == (0.83, "note.created", "2026-12-01T09:30:00Z")
+    assert hit.semantic_score is None and hit.keyword_score is None
+    assert hit.payload == NOTE_41
+    _only_request(httpx_mock, fx)
+
+
+def search_index_building(
+    client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]
+) -> None:
+    sleeps: List[float] = []
+    client._sleep = sleeps.append
+    client._policy.breaker._threshold = 1
+    respond(httpx_mock, fx)
+    answer = load("search_hybrid")
+    respond(httpx_mock, answer)
+    result = client.search_hybrid(**HYBRID)  # type: ignore[arg-type]
+    assert sleeps == [2.0]
+    assert len(result.hits) == 2
+    assert client.circuit_state() is CircuitState.CLOSED
+    requests = httpx_mock.get_requests()
+    assert len(requests) == 2
+    assert_request(requests[0], fx)
+    assert_request(requests[1], answer)
+
+
+def search_capacity(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    client._sleep = lambda _: pytest.fail("search_capacity must not be retried")
+    client._policy.breaker._threshold = 1
+    respond(httpx_mock, fx)
+    with pytest.raises(SearchCapacityError) as err:
+        client.search_semantic(**SEMANTIC)  # type: ignore[arg-type]
+    assert err.value.code == "search_capacity"
+    assert str(err.value) == "search capacity is full; no new tenant can be indexed"
+    assert err.value.status_code == 503
+    assert client.circuit_state() is CircuitState.CLOSED
+    _only_request(httpx_mock, fx)
+
+
+
 DRIVERS: Dict[str, Driver] = {
     "entity_state": entity_state,
     "entity_state_as_of_valid": entity_state_as_of_valid,
@@ -327,6 +400,10 @@ DRIVERS: Dict[str, Driver] = {
     "read_model_commit_conflict": read_model_commit_conflict,
     "read_model_page": read_model_page,
     "read_model_unchanged": read_model_unchanged,
+    "search_capacity": search_capacity,
+    "search_hybrid": search_hybrid,
+    "search_index_building": search_index_building,
+    "search_semantic": search_semantic,
     "view_changes": view_changes,
     "view_changes_empty_after_wait": view_changes_empty_after_wait,
     "view_changes_reset": view_changes_reset,

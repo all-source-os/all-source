@@ -205,6 +205,39 @@ model.commit(ReadModelCommit(
 `EpochChangedError` means the feed generation changed: rebuild from position 0
 of `current_version` and commit with `reset=True`.
 
+## Search
+
+Hybrid (semantic plus keyword) and semantic search over the calling tenant's
+events, through the same gateway and key as every other call. The tenant comes
+from the credential; the SDK never sends `tenant_id`.
+
+```python
+result = client.search_hybrid(
+    "invoice overdue",
+    limit=5,
+    event_type="note.created",  # optional; also entity_id, semantic_weight, keyword_weight
+)
+for hit in result.hits:
+    print(hit.score, hit.entity_id, hit.payload)
+
+client.search_semantic("late payment", limit=3, min_similarity=0.5)
+```
+
+Each `SearchHit` carries `event_id`, `score`, `event_type`, `entity_id`,
+`timestamp` and the event's `payload`; hybrid hits add `semantic_score` and
+`keyword_score`. `result.partial` is true when the tenant reached its index cap
+and results cover only what is indexed. `result.mode` is `"keyword"` when the
+server has no embedder and hybrid answered keyword-only, otherwise `None`. Only
+resident events are searchable, not archived ones.
+
+A tenant's first search enrolls it and its index then builds: Core answers
+`503 index_building` with `Retry-After`. The search methods wait that out for
+`search_index_wait` seconds (constructor argument, default 30) and then raise
+`SearchIndexBuildingError`. `search_capacity` and `search_unavailable` raise
+`SearchCapacityError` and `SearchUnavailableError` at once, without retry. All
+are `SearchError`s carrying Core's `code`. Search failures never count toward
+the circuit breaker, so a building index never blocks the same client's ingest.
+
 ## Async Usage
 
 ```python
@@ -251,6 +284,8 @@ request attempt). `AllSourceAsyncClient` takes the same arguments; its
 | `sync(view, checkpoint, wait, prefix, page_limit, changes_limit, follow)` | Snapshot then follow a view; honours `Retry-After` |
 | `list_prime_projections()` / `define_prime_projection(...)` | Prime projections |
 | `project_node(node_id)` / `node_field_provenance(node_id, field)` | Prime nodes |
+| `search_hybrid(query, limit, event_type, entity_id, semantic_weight, keyword_weight)` | Hybrid search; `SearchResult` with `hits`, `partial`, `mode` |
+| `search_semantic(query, limit, event_type, min_similarity)` | Semantic search; `SearchResult` |
 | `health()` | Check API health |
 
 `AllSourceAsyncClient` has the same methods, all returning coroutines;

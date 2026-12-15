@@ -22,6 +22,7 @@ import httpx
 
 from allsource_client import _listing as listing
 from allsource_client import _protocol as proto
+from allsource_client import _search as search
 from allsource_client._queue_core import QueueRequest
 from allsource_client.async_queue import AsyncQueue
 from allsource_client.models import (
@@ -130,6 +131,7 @@ class AllSourceAsyncClient:
         circuit_breaker_threshold: int = 5,
         circuit_breaker_recovery: float = 30.0,
         caller: Optional[str] = None,
+        search_index_wait: float = search.DEFAULT_SEARCH_INDEX_WAIT,
     ) -> None:
         require_one_credential(api_key, credential_provider)
         headers = {"Content-Type": "application/json", **proto.caller_headers(caller)}
@@ -150,6 +152,7 @@ class AllSourceAsyncClient:
         )
         self._sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
         self._queues: Dict[str, SharedState] = {}
+        self._search_index_wait = search_index_wait
         self._policy = RetryPolicy(
             retry or RetryConfig(),
             CircuitBreaker(circuit_breaker_threshold, circuit_breaker_recovery),
@@ -169,8 +172,13 @@ class AllSourceAsyncClient:
     async def __aexit__(self, *args: object) -> None:
         await self.close()
 
-    async def _send(self, request: proto.Request) -> httpx.Response:
-        run = self._policy.begin(request.method)
+    async def _send(
+        self, request: proto.Request, *, index_wait: Optional[float] = None
+    ) -> httpx.Response:
+        if index_wait is None:
+            run = self._policy.begin(request.method)
+        else:
+            run = self._policy.begin_search(request.method, index_wait)
         try:
             while True:
                 try:
@@ -484,6 +492,50 @@ class AllSourceAsyncClient:
         """Per-event-type counts and the time range of the calling tenant's events."""
         return listing.parse_tenant_stats(await self._send(listing.tenant_stats_request()))
 
+
+    # --- Search ---
+
+    async def search_hybrid(
+        self,
+        query: str,
+        *,
+        limit: Optional[int] = None,
+        event_type: Optional[str] = None,
+        entity_id: Optional[str] = None,
+        semantic_weight: Optional[float] = None,
+        keyword_weight: Optional[float] = None,
+    ) -> search.SearchResult:
+        """Hybrid (semantic plus keyword) search over the calling tenant's resident events.
+
+        The first search enrolls the tenant; while its index builds, `503
+        index_building` is waited out for `search_index_wait` seconds, then
+        `SearchIndexBuildingError` is raised. `SearchCapacityError` and
+        `SearchUnavailableError` are raised without retry. Search failures never
+        count toward the circuit breaker.
+        """
+        request = search.hybrid_request(
+            query,
+            limit=limit,
+            event_type=event_type,
+            entity_id=entity_id,
+            semantic_weight=semantic_weight,
+            keyword_weight=keyword_weight,
+        )
+        return search.parse_search(await self._send(request, index_wait=self._search_index_wait))
+
+    async def search_semantic(
+        self,
+        query: str,
+        *,
+        limit: Optional[int] = None,
+        event_type: Optional[str] = None,
+        min_similarity: Optional[float] = None,
+    ) -> search.SearchResult:
+        """Semantic search over the calling tenant's resident events; same retry rules as `search_hybrid`."""
+        request = search.semantic_request(
+            query, limit=limit, event_type=event_type, min_similarity=min_similarity
+        )
+        return search.parse_search(await self._send(request, index_wait=self._search_index_wait))
 
     async def get_events_by_type(self, event_type: str) -> EventList:
         """Get all events of a specific type."""

@@ -16,6 +16,7 @@ from typing import Callable, Optional, Tuple
 import httpx
 
 from allsource_client._protocol import parse_retry_after
+from allsource_client._search import DEFAULT_INDEX_BUILDING_RETRY, INDEX_BUILDING, SEARCH_CODES
 from allsource_client.types import (
     AllSourceError,
     CircuitOpenError,
@@ -146,6 +147,17 @@ class RetryPolicy:
         probe = self.breaker.acquire()
         return RetryRun(self, method.upper() in IDEMPOTENT_METHODS, probe)
 
+    def begin_search(self, method: str, index_wait: float) -> RetryRun:
+        """Open one search call (ADR-023 section 6).
+
+        `503 index_building` is resent after `Retry-After` (default 2 s) until
+        `index_wait` seconds have passed; every other search code is delivered
+        at once. The breaker is neither consulted nor fed, so a building index
+        never blocks the same client's ingest.
+        """
+        self._check_rate_limit()
+        return RetryRun(self, method.upper() in IDEMPOTENT_METHODS, False, index_wait)
+
     def forget_rate_limit(self) -> None:
         """Drop a pending refusal; for a caller that has itself waited out `Retry-After`."""
         with self._lock:
@@ -176,8 +188,15 @@ class RetryPolicy:
 class RetryRun:
     """One call's attempts. Call `close` when done, whatever the outcome."""
 
-    def __init__(self, policy: RetryPolicy, idempotent: bool, probe: bool) -> None:
+    def __init__(
+        self,
+        policy: RetryPolicy,
+        idempotent: bool,
+        probe: bool,
+        index_wait: Optional[float] = None,
+    ) -> None:
         self._policy = policy
+        self._index_wait = index_wait
         self._idempotent = idempotent
         self._probe = probe
         self._max_retries = 0 if probe else policy.config.max_retries
@@ -191,9 +210,8 @@ class RetryRun:
     def answered(self, response: httpx.Response) -> Optional[float]:
         """Seconds to wait before resending, or `None` to deliver `response`."""
         status = response.status_code
-        breaker = self._policy.breaker
         if status < 400:
-            breaker.record_success()
+            self._success()
             return None
         body = _json(response)
         scope = refusal_scope(body)
@@ -203,6 +221,8 @@ class RetryRun:
                 self._policy._note_rate_limit(retry_after, status, scope)
             return None
         code = error_code(body) if status == 503 else None
+        if self._index_wait is not None and error_code(body) in SEARCH_CODES:
+            return self._index_building(response) if code == INDEX_BUILDING else None
         restarting = code in ("not_ready", "core_unavailable")
         ledger = (
             code == "egress_budget_unavailable"
@@ -217,7 +237,7 @@ class RetryRun:
             if delay is not None:
                 return delay
         if status >= 500:
-            breaker.record_failure()
+            self._failure()
         return None
 
     def failed(self, error: httpx.TransportError) -> Optional[float]:
@@ -226,8 +246,24 @@ class RetryRun:
         if delay is None:
             delay = self._backoff()
         if delay is None:
-            self._policy.breaker.record_failure()
+            self._failure()
         return delay
+
+    def _index_building(self, response: httpx.Response) -> Optional[float]:
+        assert self._index_wait is not None
+        delay = parse_retry_after(response.headers.get("Retry-After"))
+        if delay is None:
+            delay = DEFAULT_INDEX_BUILDING_RETRY
+        elapsed = self._policy.clock() - self._started
+        return delay if elapsed + delay <= self._index_wait else None
+
+    def _success(self) -> None:
+        if self._index_wait is None:
+            self._policy.breaker.record_success()
+
+    def _failure(self) -> None:
+        if self._index_wait is None:
+            self._policy.breaker.record_failure()
 
     def _ride_through(self, restarting: bool) -> Optional[float]:
         if self._probe or not restarting:
@@ -242,7 +278,7 @@ class RetryRun:
     def _backoff(self) -> Optional[float]:
         if self._attempt >= self._max_retries:
             return None
-        self._policy.breaker.record_failure()
+        self._failure()
         self._attempt += 1
         config = self._policy.config
         return float(min(config.base_delay * config.backoff_factor ** (self._attempt - 1), config.max_delay))

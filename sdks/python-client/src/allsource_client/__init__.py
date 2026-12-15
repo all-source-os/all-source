@@ -41,6 +41,14 @@ from allsource_client.projection_worker import (
     ProjectionHandle,
     ProjectionWorker,
 )
+from allsource_client._search import (
+    SearchCapacityError,
+    SearchError,
+    SearchHit,
+    SearchIndexBuildingError,
+    SearchResult,
+    SearchUnavailableError,
+)
 from allsource_client.retry import CircuitBreaker, CircuitState, RetryConfig, is_core_restarting
 from allsource_client.ws import (
     EventStream,
@@ -130,6 +138,12 @@ __all__ = [
     "PrimeProvenance",
     "PrimeSnapshot",
     "RateLimitedError",
+    "SearchCapacityError",
+    "SearchError",
+    "SearchHit",
+    "SearchIndexBuildingError",
+    "SearchResult",
+    "SearchUnavailableError",
     "ReadModelCommit",
     "ReadModelPage",
     "SyncCheckpoint",
