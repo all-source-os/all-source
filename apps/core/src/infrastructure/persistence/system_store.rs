@@ -4,7 +4,7 @@ use crate::{
         value_objects::{
             EntityId,
             system_stream::{
-                SYSTEM_ENTITY_ID_PREFIX, SystemDomain, is_system_event_type,
+                SYSTEM_ENTITY_ID_PREFIX, SystemDomain, is_system_event_type, search_events,
                 system_entity_id_value, system_event_type, system_tenant_id,
             },
         },
@@ -86,6 +86,27 @@ fn in_domain(event: &Event, domain: SystemDomain) -> bool {
         .entity_id_str()
         .strip_prefix(SYSTEM_ENTITY_ID_PREFIX)
         .is_some_and(|rest| rest.starts_with(domain.as_str()))
+}
+
+/// Search enrollment folds per tenant to its latest membership event and its
+/// latest search, so a checkpoint keeps only those and the daily
+/// `tenant_searched` events do not accumulate across checkpoints.
+fn compact_search(verbatim: &mut Vec<(u64, Event)>) {
+    let key = |event: &Event| {
+        (
+            event.entity_id_str().to_string(),
+            event.event_type_str() == search_events::TENANT_SEARCHED,
+        )
+    };
+    let mut latest = std::collections::HashMap::new();
+    for (sequence, event) in verbatim.iter() {
+        if in_domain(event, SystemDomain::Search) {
+            latest.insert(key(event), *sequence);
+        }
+    }
+    verbatim.retain(|(sequence, event)| {
+        !in_domain(event, SystemDomain::Search) || latest.get(&key(event)) == Some(sequence)
+    });
 }
 
 /// What a system checkpoint needs from the store at one sequence.
@@ -414,6 +435,7 @@ impl SystemMetadataStore {
                 }
             }
         }
+        compact_search(&mut verbatim);
         Ok(CheckpointCapture {
             covered_seq,
             segments,

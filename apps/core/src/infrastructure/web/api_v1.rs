@@ -138,6 +138,8 @@ pub struct AppState {
     pub cluster_manager: Option<Arc<ClusterManager>>,
     /// Geo-replication manager for cross-region replication (optional)
     pub geo_replication: Option<Arc<GeoReplicationManager>>,
+    /// Event search, so a tenant deletion unenrolls the tenant at once.
+    pub search: Option<Arc<crate::infrastructure::search::EventSearch>>,
 }
 
 // Enable extracting Arc<EventStore> from AppState
@@ -229,6 +231,8 @@ pub async fn build_v1_router_with_role(
     let http_metrics = store.metrics();
     let read_cost = super::read_cost::ReadCost::from_env(http_metrics.clone());
     super::read_cost::spawn_sweeper(&read_cost);
+    let search_state =
+        super::search_api::start(Arc::clone(&store), service_container.system_store());
     let app_state = AppState {
         store,
         auth_manager: auth_manager.clone(),
@@ -240,6 +244,7 @@ pub async fn build_v1_router_with_role(
         replication_port,
         cluster_manager,
         geo_replication,
+        search: search_state.search(),
     };
 
     let auth_state = AuthState {
@@ -591,9 +596,7 @@ pub async fn build_v1_router_with_role(
         .route("/api/v1/sync/pull", post(super::api::sync_pull_handler))
         .route("/api/v1/sync/push", post(super::api::sync_push_handler));
 
-    let app = app.merge(super::search_api::router(super::search_api::start(
-        Arc::clone(&app_state.store),
-    )));
+    let app = app.merge(super::search_api::router(search_state));
 
     let app = app
         .with_state(app_state.clone())

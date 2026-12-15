@@ -45,6 +45,8 @@ pub enum SystemDomain {
     Consumer,
     /// Auth: API keys, users, and authentication metadata
     Auth,
+    /// Search: which tenants event search indexes (ADR-023)
+    Search,
 }
 
 impl SystemDomain {
@@ -58,6 +60,7 @@ impl SystemDomain {
             Self::Policy => "policy",
             Self::Consumer => "consumer",
             Self::Auth => "auth",
+            Self::Search => "search",
         }
     }
 
@@ -71,6 +74,7 @@ impl SystemDomain {
             Self::Policy,
             Self::Consumer,
             Self::Auth,
+            Self::Search,
         ]
     }
 }
@@ -116,6 +120,14 @@ pub mod policy_events {
 pub mod auth_events {
     pub const KEY_PROVISIONED: &str = "_system.auth.key_provisioned";
     pub const KEY_REVOKED: &str = "_system.auth.key_revoked";
+}
+
+/// System event types for event search enrollment, each `{tenant_id, at}`.
+pub mod search_events {
+    pub const TENANT_ENROLLED: &str = "_system.search.tenant_enrolled";
+    pub const TENANT_UNENROLLED: &str = "_system.search.tenant_unenrolled";
+    /// The tenant searched; written at most once a day per tenant.
+    pub const TENANT_SEARCHED: &str = "_system.search.tenant_searched";
 }
 
 /// System event types for consumer cursor tracking.
@@ -215,7 +227,7 @@ mod tests {
     #[test]
     fn test_system_domain_all() {
         let domains = SystemDomain::all();
-        assert_eq!(domains.len(), 7);
+        assert_eq!(domains.len(), 8);
     }
 
     #[test]
@@ -243,6 +255,9 @@ mod tests {
             consumer_events::REGISTERED,
             consumer_events::ACK_UPDATED,
             consumer_events::DELETED,
+            search_events::TENANT_ENROLLED,
+            search_events::TENANT_UNENROLLED,
+            search_events::TENANT_SEARCHED,
         ];
 
         for constant in constants {

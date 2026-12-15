@@ -1,5 +1,6 @@
-//! Event search routes: `GET /api/v1/search/semantic` and
-//! `POST /api/v1/search/hybrid`.
+//! Event search routes: `GET /api/v1/search/semantic`,
+//! `POST /api/v1/search/hybrid`, and the admin unenroll route
+//! `DELETE /api/v1/admin/search/tenants/{tenant_id}`.
 //!
 //! Mounted inside the authenticated v1 router. The tenant is always the
 //! credential's; a `tenant_id` in the query or body is accepted only when it
@@ -8,20 +9,24 @@
 #[cfg(feature = "search-remote-embed")]
 use crate::infrastructure::search::remote_embedder;
 use crate::infrastructure::{
+    persistence::SystemMetadataStore,
     search::{
         EventSearch, EventSearchError, EventSearchHit, HybridSearchParams, SemanticSearchParams,
     },
-    security::{auth::Permission, middleware::Authenticated},
+    security::{
+        auth::Permission,
+        middleware::{Admin, Authenticated},
+    },
 };
 use axum::{
     Json, Router,
     extract::{
-        Query, State,
+        Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::{HeaderValue, StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,6 +35,7 @@ use tokio::sync::Notify;
 
 pub const SEMANTIC_PATH: &str = "/api/v1/search/semantic";
 pub const HYBRID_PATH: &str = "/api/v1/search/hybrid";
+pub const ADMIN_TENANT_PATH: &str = "/api/v1/admin/search/tenants/{tenant_id}";
 pub const MODE_HEADER: &str = "x-allsource-search-mode";
 const INDEX_BUILDING_RETRY_AFTER: &str = "2";
 
@@ -49,6 +55,10 @@ impl SearchApiState {
             demand: Arc::new(Notify::new()),
         }
     }
+
+    pub fn search(&self) -> Option<Arc<EventSearch>> {
+        self.search.clone()
+    }
 }
 
 pub fn router<S>(state: SearchApiState) -> Router<S>
@@ -58,17 +68,22 @@ where
     Router::new()
         .route(SEMANTIC_PATH, get(semantic))
         .route(HYBRID_PATH, post(hybrid))
+        .route(ADMIN_TENANT_PATH, delete(unenroll_tenant))
         .with_state(state)
 }
 
-/// Builds event search over the live store. On the first search request a
-/// background task starts keeping the index caught up with ingest. With
-/// `prime-vectors` it first loads the embedding model; without it, or when the
-/// model fails to load, hybrid search answers keyword-only and semantic search
-/// answers 503. With `search-remote-embed` and `ALLSOURCE_EMBED_ENDPOINT` set,
-/// the remote embedder is installed from boot instead, once its probe passes.
-pub fn start(store: Arc<crate::store::EventStore>) -> SearchApiState {
-    let search = match EventSearch::new(store) {
+/// Builds event search over the live store and starts keeping it caught up
+/// with the ingest of enrolled tenants, which are folded from `system`.
+/// With `search-remote-embed` and `ALLSOURCE_EMBED_ENDPOINT` set, the remote
+/// embedder is installed once its probe passes. Otherwise, with
+/// `prime-vectors`, the first search loads the in-process model; without
+/// either, or when the model fails to load, hybrid search answers
+/// keyword-only and semantic search answers 503.
+pub fn start(
+    store: Arc<crate::store::EventStore>,
+    system: Option<Arc<SystemMetadataStore>>,
+) -> SearchApiState {
+    let search = match EventSearch::boot(store, system) {
         Ok(search) => search,
         Err(e) => {
             tracing::warn!("event search disabled: {e}");
@@ -103,15 +118,20 @@ pub fn start(store: Arc<crate::store::EventStore>) -> SearchApiState {
     #[cfg(not(feature = "search-remote-embed"))]
     let remote_configured = false;
 
-    let demand = Arc::clone(&state.demand);
+    #[cfg(feature = "prime-vectors")]
+    if !remote_configured {
+        search.expect_embedder();
+        let loading = Arc::clone(&search);
+        let demand = Arc::clone(&state.demand);
+        tokio::spawn(async move {
+            demand.notified().await;
+            load_in_process_embedder(&loading).await;
+        });
+    }
+    #[cfg(not(feature = "prime-vectors"))]
+    let _ = remote_configured;
+
     tokio::spawn(async move {
-        demand.notified().await;
-        #[cfg(feature = "prime-vectors")]
-        if !remote_configured {
-            load_in_process_embedder(&search).await;
-        }
-        #[cfg(not(feature = "prime-vectors"))]
-        let _ = remote_configured;
         loop {
             if let Err(e) = search.catch_up().await {
                 tracing::warn!("event search indexing failed: {e}");
@@ -128,11 +148,35 @@ async fn load_in_process_embedder(search: &EventSearch) {
     match tokio::task::spawn_blocking(crate::prime::vectors::TextEmbedder::new).await {
         Ok(Ok(embedder)) => search.set_embedder(Arc::new(embedder)),
         Ok(Err(e)) => {
+            search.stop_expecting_embedder();
             tracing::warn!("event search is keyword-only: embedding model failed to load: {e}");
         }
         Err(e) => {
+            search.stop_expecting_embedder();
             tracing::warn!("event search is keyword-only: embedding model load panicked: {e}");
         }
+    }
+}
+
+/// `DELETE /api/v1/admin/search/tenants/{tenant_id}`: unenroll a tenant.
+async fn unenroll_tenant(
+    State(state): State<SearchApiState>,
+    _admin: Admin,
+    Path(tenant_id): Path<String>,
+) -> Response {
+    let Some(search) = state.search.clone() else {
+        return error(&EventSearchError::Unavailable(
+            "event search failed to start in this Core".to_string(),
+        ));
+    };
+    match off_worker(move || search.unenroll(&tenant_id)).await {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => coded(
+            StatusCode::NOT_FOUND,
+            "not_enrolled",
+            "the tenant is not enrolled in event search",
+        ),
+        Err(e) => error(&e),
     }
 }
 
@@ -177,7 +221,11 @@ async fn semantic(
         event_type: query.event_type,
         min_similarity: query.min_similarity,
     };
-    let result = off_worker(move || search.semantic(&tenant, &params)).await;
+    let result = off_worker(move || {
+        search.admit(&tenant)?;
+        search.semantic(&tenant, &params)
+    })
+    .await;
     respond(result.map(|hits| (hits, false)), |h| {
         json!({
             "event_id": h.event_id,
@@ -212,7 +260,11 @@ async fn hybrid(
         semantic_weight: body.semantic_weight,
         keyword_weight: body.keyword_weight,
     };
-    let result = off_worker(move || search.hybrid(&tenant, params)).await;
+    let result = off_worker(move || {
+        search.admit(&tenant)?;
+        search.hybrid(&tenant, params)
+    })
+    .await;
     respond(result.map(|r| (r.hits, r.keyword_only)), |h| {
         json!({
             "event_id": h.event_id,

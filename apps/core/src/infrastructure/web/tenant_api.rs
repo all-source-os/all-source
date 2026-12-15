@@ -648,6 +648,16 @@ pub async fn delete_tenant_handler(
         ));
     }
 
+    // Drop the tenant from event search now rather than at the next boot's
+    // fold of the deletion.
+    if let Some(search) = state.search.clone() {
+        match tokio::task::spawn_blocking(move || search.unenroll(&tenant_id)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => tracing::warn!("deleted tenant not unenrolled from event search: {e}"),
+            Err(e) => tracing::warn!("deleted tenant not unenrolled from event search: {e}"),
+        }
+    }
+
     Ok(StatusCode::NO_CONTENT)
 }
 

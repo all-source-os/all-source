@@ -55,6 +55,7 @@ struct Harness {
     search: Arc<EventSearch>,
     key_a: String,
     key_b: String,
+    key_admin: String,
 }
 
 fn harness(search_state: impl FnOnce(Arc<EventSearch>) -> SearchApiState) -> Harness {
@@ -65,6 +66,12 @@ fn harness(search_state: impl FnOnce(Arc<EventSearch>) -> SearchApiState) -> Har
         auth_manager.create_api_key("a".into(), "tenant-a".into(), Role::ReadOnly, None);
     let (_, key_b) =
         auth_manager.create_api_key("b".into(), "tenant-b".into(), Role::ReadOnly, None);
+    let (_, key_admin) =
+        auth_manager.create_api_key("ops".into(), "tenant-ops".into(), Role::Admin, None);
+    // Both tenants have searched before, so their events are indexed.
+    for tenant in ["tenant-a", "tenant-b"] {
+        let _ = search.admit(tenant);
+    }
     let app = Router::new()
         .merge(router(search_state(Arc::clone(&search))))
         .layer(middleware::from_fn_with_state(
@@ -77,6 +84,7 @@ fn harness(search_state: impl FnOnce(Arc<EventSearch>) -> SearchApiState) -> Har
         search,
         key_a,
         key_b,
+        key_admin,
     }
 }
 
@@ -940,4 +948,89 @@ async fn query_embedding_never_blocks_the_async_worker() {
         let (status, _, body) = request.await.unwrap();
         assert_eq!(status, StatusCode::OK, "{body}");
     }
+}
+
+#[tokio::test]
+async fn enrollment_starts_with_the_first_search_and_answers_index_building() {
+    let h = harness(|s| SearchApiState::new(Some(s)));
+    let auth_manager = Arc::new(AuthManager::new("search-api-test-secret"));
+    let (_, key_c) =
+        auth_manager.create_api_key("c".into(), "tenant-c".into(), Role::ReadOnly, None);
+    let app = Router::new()
+        .merge(router(SearchApiState::new(Some(Arc::clone(&h.search)))))
+        .layer(middleware::from_fn_with_state(
+            AuthState { auth_manager },
+            auth_middleware,
+        ));
+    h.search.set_embedder(Arc::new(HashingEmbedder));
+    let id = ingest(
+        &h.store,
+        "tenant-c",
+        "doc.saved",
+        "d-1",
+        "quarterly forecast",
+    );
+    h.search.catch_up().await.unwrap();
+    assert_eq!(h.search.enrollment().state("tenant-c"), None);
+
+    let (status, headers, body) =
+        send_with_headers(&app, &key_c, "GET", &semantic_uri("forecast"), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "2");
+    assert_coded(&body, "index_building");
+    assert_eq!(
+        h.search.enrollment().state("tenant-c"),
+        Some(crate::infrastructure::search::enrollment::TenantSearchState::Backfilling)
+    );
+
+    h.search.catch_up().await.unwrap();
+    let (status, _, body) =
+        send_with_headers(&app, &key_c, "GET", &semantic_uri("forecast"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ids(&body), vec![id.to_string()]);
+}
+
+#[tokio::test]
+async fn enrollment_never_happens_for_a_mismatched_tenant() {
+    let h = harness(|s| SearchApiState::new(Some(s)));
+    let auth_manager = Arc::new(AuthManager::new("search-api-test-secret"));
+    let (_, key_c) =
+        auth_manager.create_api_key("c".into(), "tenant-c".into(), Role::ReadOnly, None);
+    let app = Router::new()
+        .merge(router(SearchApiState::new(Some(Arc::clone(&h.search)))))
+        .layer(middleware::from_fn_with_state(
+            AuthState { auth_manager },
+            auth_middleware,
+        ));
+
+    let (status, _, body) = send_with_headers(
+        &app,
+        &key_c,
+        "POST",
+        "/api/v1/search/hybrid",
+        Some(json!({ "query": "x", "tenant_id": "tenant-a" })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_coded(&body, "tenant_mismatch");
+    assert_eq!(h.search.enrollment().state("tenant-c"), None);
+}
+
+#[tokio::test]
+async fn enrollment_admin_route_requires_admin_and_unenrolls() {
+    let h = ready_harness();
+    let path = "/api/v1/admin/search/tenants/tenant-a";
+
+    let (status, _, _) = send_with_headers(&h.app, &h.key_a, "DELETE", path, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(h.search.enrollment().state("tenant-a").is_some());
+
+    let (status, _, _) = send_with_headers(&h.app, &h.key_admin, "DELETE", path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(h.search.enrollment().state("tenant-a"), None);
+
+    let (status, _, body) = send_with_headers(&h.app, &h.key_admin, "DELETE", path, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "not_enrolled");
 }

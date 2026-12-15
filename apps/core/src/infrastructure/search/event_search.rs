@@ -8,7 +8,9 @@
 
 use super::{
     EmbeddedEvent, HybridSearchEngine, KeywordSearchEngine, SearchQuery, VectorSearchEngine,
-    VectorSearchEngineConfig, hybrid_search_engine::SearchMode,
+    VectorSearchEngineConfig,
+    enrollment::{Enrollment, TenantSearchState, idle_from_env},
+    hybrid_search_engine::SearchMode,
 };
 use crate::{
     application::{
@@ -20,6 +22,7 @@ use crate::{
     error::{AllSourceError, Result},
     infrastructure::{
         memory::ledger::{Owner, Tally},
+        persistence::SystemMetadataStore,
         repositories::InMemoryVectorSearchRepository,
     },
     store::EventStore,
@@ -167,6 +170,9 @@ pub struct EventSearch {
     hybrid: HybridSearchEngine,
     indexer: Mutex<IndexerState>,
     ready: AtomicBool,
+    enrollment: Enrollment,
+    /// A tenant entered `backfilling`; the next catch-up rescans for it.
+    rescan_requested: AtomicBool,
     /// Indexed ids, the event payloads the keyword and hybrid indexes keep, and
     /// the embeddings: charged to `search` as they are added.
     charged: Tally,
@@ -176,6 +182,18 @@ impl EventSearch {
     /// Subscribes to the store's ingest broadcast immediately, so nothing
     /// ingested between now and the first catch-up is missed.
     pub fn new(store: Arc<EventStore>) -> Result<Arc<Self>> {
+        Self::with_enrollment(store, Enrollment::in_memory())
+    }
+
+    /// Folds the enrolled tenants from the system store, every one `cold`.
+    pub fn boot(
+        store: Arc<EventStore>,
+        system: Option<Arc<SystemMetadataStore>>,
+    ) -> Result<Arc<Self>> {
+        Self::with_enrollment(store, Enrollment::boot(system, Utc::now(), idle_from_env()))
+    }
+
+    pub fn with_enrollment(store: Arc<EventStore>, enrollment: Enrollment) -> Result<Arc<Self>> {
         let vector_service = Arc::new(
             VectorSearchService::new(Arc::new(InMemoryVectorSearchRepository::new())).with_config(
                 VectorSearchConfig {
@@ -208,6 +226,8 @@ impl EventSearch {
                 expected_total: 0,
             }),
             ready: AtomicBool::new(false),
+            enrollment,
+            rescan_requested: AtomicBool::new(false),
             charged: Tally::new(Owner::Search),
         }))
     }
@@ -225,8 +245,46 @@ impl EventSearch {
         self.embedder_expected.store(true, Ordering::Release);
     }
 
+    /// The expected embedder will not arrive: answer keyword-only again.
+    pub fn stop_expecting_embedder(&self) {
+        self.embedder_expected.store(false, Ordering::Release);
+    }
+
     pub fn is_ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
+    }
+
+    pub fn enrollment(&self) -> &Enrollment {
+        &self.enrollment
+    }
+
+    /// Admits a search by `tenant_id`, enrolling it on its first search. A
+    /// tenant whose index is not built answers `index_building`. Writes to the
+    /// system WAL: call it off the async workers.
+    pub fn admit(&self, tenant_id: &str) -> std::result::Result<(), EventSearchError> {
+        let before = self.enrollment.state(tenant_id);
+        let after = self.enrollment.admit(tenant_id, Utc::now()).map_err(|e| {
+            EventSearchError::Unavailable(format!("event search could not enroll the tenant: {e}"))
+        })?;
+        match after {
+            TenantSearchState::Ready | TenantSearchState::Capped => Ok(()),
+            TenantSearchState::Cold | TenantSearchState::Backfilling => {
+                if before != Some(TenantSearchState::Backfilling) {
+                    self.rescan_requested.store(true, Ordering::Release);
+                }
+                Err(EventSearchError::IndexBuilding(
+                    "event search is indexing this tenant's events; retry shortly".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Returns whether the tenant was enrolled. Writes to the system WAL: call
+    /// it off the async workers.
+    pub fn unenroll(&self, tenant_id: &str) -> std::result::Result<bool, EventSearchError> {
+        self.enrollment
+            .unenroll(tenant_id, Utc::now())
+            .map_err(|e| EventSearchError::Unavailable(format!("could not unenroll: {e}")))
     }
 
     /// Indexes every event the store holds that is not indexed yet.
@@ -235,7 +293,16 @@ impl EventSearch {
     /// answers keyword-only and semantic search stays unavailable.
     pub async fn catch_up(&self) -> std::result::Result<usize, EventSearchError> {
         let embedder = self.embedder.get().cloned();
+        // Nothing enters the index without its embedding. The receiver lags
+        // meanwhile, and the lag forces a rescan once the embedder arrives.
+        if embedder.is_none() && self.embedder_expected.load(Ordering::Acquire) {
+            return Ok(0);
+        }
         let mut state = self.indexer.lock().await;
+        if self.rescan_requested.swap(false, Ordering::AcqRel) {
+            state.needs_rescan = true;
+        }
+        let backfilling = self.enrollment.in_state(TenantSearchState::Backfilling);
 
         let total_before_drain = self.store.total_events();
         let mut pending = Vec::new();
@@ -272,6 +339,12 @@ impl EventSearch {
             }
             state.expected_total = state.expected_total.max(total);
             state.needs_rescan = false;
+            // Only tenants backfilling before the rescan started are complete.
+            self.enrollment.promote(
+                &backfilling,
+                TenantSearchState::Backfilling,
+                TenantSearchState::Ready,
+            );
         }
         indexed += self.index(&mut state, embedder.as_ref(), pending).await?;
 
@@ -441,6 +514,8 @@ impl EventSearch {
         let fresh: Vec<Arc<Event>> = events
             .into_iter()
             .filter(|e| !state.indexed.contains(&e.id()))
+            // VERIFY(tenant_enrolled): before any text reaches the embedder.
+            .filter(|e| self.enrollment.indexes(e.tenant_id_str()))
             .collect();
         if fresh.is_empty() {
             return Ok(0);
