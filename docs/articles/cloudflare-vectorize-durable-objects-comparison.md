@@ -220,8 +220,7 @@ server holds nothing and calls no model.
 cargo build --release -p allsource-core --features prime-full
 ALLSOURCE_AUTH_DISABLED=1 ./target/release/allsource-core      # dev only; listens on :3900
 
-# 2. The MVP, using the in-repo SDK (see "Limits")
-(cd sdks/typescript && bun install && bun run build)
+# 2. The MVP, on @allsourcedev/client from npm
 cd docs/articles/examples/notes-mvp-allsource
 bun install
 ALLSOURCE_URL=http://localhost:3900 bun run start              # :8787
@@ -427,10 +426,6 @@ on the edge and the record stays in a log you can query and replay.
   (`apps/query-service/lib/query_service_ex_web/router.ex`). The AllSource
   example therefore targets a self-hosted Core built with
   `--features prime-full`.
-- **The npm SDK lags the repo.** `@allsourcedev/client` on npm is 0.23.1; the
-  example uses `entityState` and `as_of`, which ship in 0.26.0
-  (`sdks/typescript`). The example's `package.json` links the in-repo SDK until
-  0.26.0 is published.
 - **No request latency or throughput numbers.** Neither MVP was
   load-tested; the table compares documented limits and behaviour.
 - **Pricing is Cloudflare's list price on 2026-12-15** and will change. The
