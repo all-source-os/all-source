@@ -236,6 +236,7 @@ async fn semantic(
             "event_type": h.event_type,
             "entity_id": h.entity_id,
             "timestamp": h.timestamp,
+            "payload": h.payload,
         })
     })
 }
@@ -279,6 +280,7 @@ async fn hybrid(
             "event_type": h.event_type,
             "entity_id": h.entity_id,
             "timestamp": h.timestamp,
+            "payload": h.payload,
         })
     })
 }

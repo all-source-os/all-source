@@ -309,6 +309,17 @@ pub struct WebhookDeliveryTask {
     _queued: Lease,
 }
 
+/// How [`EventStore::resolve_for_tenant`] found one id.
+#[derive(Debug, Clone)]
+pub enum TenantHit {
+    /// Resident and the tenant's own.
+    Resident(Event),
+    /// Resident under another tenant: never returned to this one.
+    OtherTenant,
+    /// Not resident.
+    Absent,
+}
+
 /// Time axis a query window is ordered by.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WindowOrder {
@@ -2698,6 +2709,54 @@ impl EventStore {
         } else {
             Ok(None)
         }
+    }
+
+    /// Resolves `ids` for `tenant` with eviction held off. The flag is true
+    /// when the tenant's whole history was resident for every lookup, so an
+    /// [`TenantHit::Absent`] id is gone from the store (trimmed or compacted
+    /// away), not merely evicted.
+    pub fn resolve_for_tenant(&self, tenant: &str, ids: &[uuid::Uuid]) -> (Vec<TenantHit>, bool) {
+        let _resident = self.cache_residency_gate.read();
+        let complete = self.storage.is_none()
+            || (self.tenant_loader.is_loaded(tenant) && self.tenant_loader.is_complete(tenant));
+        let events = self.events.read();
+        let hits = ids
+            .iter()
+            .map(|id| {
+                match self
+                    .index
+                    .get_by_id(id)
+                    .and_then(|offset| events.get(offset))
+                    .filter(|event| event.id == *id)
+                {
+                    Some(event) if event.tenant_id_str() == tenant => {
+                        TenantHit::Resident(event.clone())
+                    }
+                    Some(_) => TenantHit::OtherTenant,
+                    None => TenantHit::Absent,
+                }
+            })
+            .collect();
+        (hits, complete)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_entity_for_test(&self, entity: &str) {
+        let mut events = self.events.write();
+        self.retain_events(&mut events, |e| e.entity_id_str() != entity);
+    }
+
+    /// Every later load of `tenant` times out after `timeout`.
+    #[cfg(test)]
+    pub(crate) fn block_tenant_loads_for_test(
+        &mut self,
+        tenant: &str,
+        timeout: std::time::Duration,
+    ) {
+        self.tenant_loader = Arc::new(TenantLoader::with_timeout(timeout));
+        let lock = self.tenant_loader.lock_for(tenant);
+        std::mem::forget(lock.lock());
+        std::mem::forget(lock);
     }
 
     /// A resident event by UUID, cloned only when it belongs to `tenant`.

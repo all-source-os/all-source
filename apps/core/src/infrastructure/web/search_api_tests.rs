@@ -191,7 +191,8 @@ async fn semantic_search_returns_the_callers_closest_event_in_the_wire_contract(
     assert!(top["score"].as_f64().unwrap() > 0.5);
     assert!(top["timestamp"].as_str().is_some());
     let keys: Vec<&String> = top.as_object().unwrap().keys().collect();
-    assert_eq!(keys.len(), 5, "unexpected fields: {keys:?}");
+    assert_eq!(keys.len(), 6, "unexpected fields: {keys:?}");
+    assert_eq!(top["payload"], json!({ "text": "invoice paid by acme" }));
 }
 
 #[tokio::test]
@@ -290,7 +291,8 @@ async fn hybrid_search_fuses_semantic_and_keyword_scores_for_the_callers_tenant_
     assert_eq!(top["event_type"], "order.shipped");
     assert_eq!(top["entity_id"], "order-7");
     assert!(top["timestamp"].as_str().is_some());
-    assert_eq!(top.as_object().unwrap().len(), 7);
+    assert_eq!(top.as_object().unwrap().len(), 8);
+    assert_eq!(top["payload"], json!({ "text": "order shipped to berlin" }));
 }
 
 #[tokio::test]

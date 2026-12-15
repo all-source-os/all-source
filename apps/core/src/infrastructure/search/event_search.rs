@@ -28,7 +28,7 @@ use crate::{
         persistence::SystemMetadataStore,
         repositories::InMemoryVectorSearchRepository,
     },
-    store::{EventStore, feed::FeedCursor},
+    store::{EventStore, TenantHit, feed::FeedCursor},
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -149,6 +149,8 @@ pub struct EventSearchHit {
     pub event_type: String,
     pub entity_id: String,
     pub timestamp: DateTime<Utc>,
+    /// The event's own payload, so a caller needs no second read.
+    pub payload: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -180,7 +182,8 @@ struct IndexerState {
 
 #[derive(Default)]
 struct TenantIndex {
-    ids: Vec<Uuid>,
+    /// Each indexed id and the bytes it was charged.
+    ids: HashMap<Uuid, u64>,
     bytes: u64,
 }
 
@@ -411,10 +414,10 @@ impl EventSearch {
     async fn purge(&self, tenant_id: &str) -> std::result::Result<(), EventSearchError> {
         let mut state = self.indexer.lock().await;
         if let Some(index) = state.tenants.remove(tenant_id) {
-            for id in &index.ids {
+            for id in index.ids.keys() {
                 state.indexed.remove(id);
             }
-            let ids: HashSet<Uuid> = index.ids.into_iter().collect();
+            let ids: HashSet<Uuid> = index.ids.into_keys().collect();
             self.hybrid.delete_tenant(tenant_id, &ids)?;
             self.vector_service
                 .delete_tenant_embeddings(tenant_id)
@@ -722,9 +725,11 @@ impl EventSearch {
                 ..SemanticSearchUseCaseRequest::default()
             }))?;
 
+        let ids: Vec<Uuid> = response.results.iter().map(|r| r.event_id).collect();
+        let events = self.resolve(tenant_id, &ids)?;
         let mut hits = Vec::with_capacity(limit);
-        for result in response.results {
-            let Some(event) = self.tenant_event(tenant_id, result.event_id)? else {
+        for (result, event) in response.results.iter().zip(events) {
+            let Some(event) = event else {
                 continue;
             };
             if params
@@ -781,9 +786,12 @@ impl EventSearch {
             search = search.with_entity_id(entity_id);
         }
 
+        let results = self.hybrid.search(&search)?;
+        let ids: Vec<Uuid> = results.iter().map(|r| r.event_id).collect();
+        let events = self.resolve(tenant_id, &ids)?;
         let mut hits = Vec::new();
-        for result in self.hybrid.search(&search)? {
-            if let Some(event) = self.tenant_event(tenant_id, result.event_id)? {
+        for (result, event) in results.iter().zip(events) {
+            if let Some(event) = event {
                 hits.push(hit(
                     &event,
                     result.score,
@@ -835,17 +843,90 @@ impl EventSearch {
         Ok(values)
     }
 
-    /// Defence in depth: a hit is returned only when the store still holds the
-    /// event and it belongs to the caller's tenant.
-    fn tenant_event(
+    /// Hydrates the tenant's history, then resolves each id against the
+    /// store's own copy: a hit is returned only when the store holds the event
+    /// under the caller's tenant. Sync Parquet I/O: run on a blocking thread.
+    fn resolve(
         &self,
         tenant_id: &str,
-        event_id: Uuid,
-    ) -> std::result::Result<Option<Event>, EventSearchError> {
-        Ok(self
-            .store
-            .get_event_by_id(&event_id)?
-            .filter(|e| e.tenant_id_str() == tenant_id))
+        ids: &[Uuid],
+    ) -> std::result::Result<Vec<Option<Event>>, EventSearchError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // A failed hydration answers 503 and purges nothing: absence proves
+        // nothing about an event the store could not load.
+        self.store.ensure_tenant_loaded(tenant_id).map_err(|e| {
+            EventSearchError::Unavailable(format!(
+                "event search could not load this tenant's events: {e}"
+            ))
+        })?;
+        let (found, complete) = self.store.resolve_for_tenant(tenant_id, ids);
+        let metrics = self.metrics.search();
+        let mut stale = Vec::new();
+        let events = ids
+            .iter()
+            .zip(found)
+            .map(|(id, found)| match found {
+                TenantHit::Resident(event) => Some(event),
+                TenantHit::OtherTenant => {
+                    metrics.cross_tenant_drops_total.inc();
+                    tracing::error!(
+                        event_id = %id,
+                        tenant_id,
+                        "event search dropped a hit the store holds under another tenant"
+                    );
+                    None
+                }
+                TenantHit::Absent => {
+                    // VERIFY(event_trimmed): the tenant's whole history was
+                    // resident, eviction held off, for the lookup; anything
+                    // else drops the hit and keeps the entry.
+                    if complete {
+                        metrics.stale_drops_total.inc();
+                        stale.push(*id);
+                    }
+                    None
+                }
+            })
+            .collect();
+        if !stale.is_empty() {
+            // `futures`' executor, not Tokio's: this runs on a blocking thread.
+            futures::executor::block_on(self.purge_events(tenant_id, &stale))?;
+        }
+        Ok(events)
+    }
+
+    /// Drops events gone from the store from every index and frees their bytes.
+    async fn purge_events(
+        &self,
+        tenant_id: &str,
+        ids: &[Uuid],
+    ) -> std::result::Result<(), EventSearchError> {
+        let mut state = self.indexer.lock().await;
+        let mut freed = 0;
+        for id in ids {
+            state.indexed.remove(id);
+            if let Some(index) = state.tenants.get_mut(tenant_id)
+                && let Some(cost) = index.ids.remove(id)
+            {
+                index.bytes -= cost;
+                freed += cost;
+            }
+            self.hybrid.delete_event(*id)?;
+            self.vector_service.delete_embedding(*id).await?;
+        }
+        self.total_bytes.fetch_sub(freed, Ordering::AcqRel);
+        self.charged.sub(freed);
+        self.metrics
+            .search()
+            .bytes
+            .set(self.total_bytes.load(Ordering::Acquire) as i64);
+        tracing::info!(
+            "event search purged {} entries of {tenant_id} whose events left the store",
+            ids.len()
+        );
+        Ok(())
     }
 
     /// Indexes `events` that are new, of an indexed tenant and not skipped.
@@ -924,7 +1005,7 @@ impl EventSearch {
             total += cost;
             let index = state.tenants.entry(tenant.to_string()).or_default();
             index.bytes += cost;
-            index.ids.push(event.id());
+            index.ids.insert(event.id(), cost);
             accepted.push((event, embedding, cost));
         }
         self.total_bytes.store(total, Ordering::Release);
@@ -1102,6 +1183,7 @@ fn hit(
         event_type: event.event_type_str().to_string(),
         entity_id: event.entity_id_str().to_string(),
         timestamp: event.timestamp(),
+        payload: event.payload().clone(),
     }
 }
 
@@ -1193,3 +1275,7 @@ mod event_search_backfill_tests;
 #[cfg(test)]
 #[path = "event_search_caps_tests.rs"]
 mod event_search_caps_tests;
+
+#[cfg(test)]
+#[path = "event_search_resolve_tests.rs"]
+mod event_search_resolve_tests;

@@ -769,6 +769,14 @@ impl HybridSearchEngine {
         self.metadata_cache.write().clear();
     }
 
+    /// Drops one event from both engines and the metadata cache.
+    pub fn delete_event(&self, event_id: Uuid) -> Result<()> {
+        self.vector_engine.delete(event_id)?;
+        self.keyword_engine.delete_event(event_id)?;
+        self.metadata_cache.write().remove(&event_id);
+        Ok(())
+    }
+
     /// Drops `tenant_id`'s entries from both engines, and `event_ids` (its
     /// events) from the metadata cache, which is not keyed by tenant.
     pub fn delete_tenant(&self, tenant_id: &str, event_ids: &HashSet<Uuid>) -> Result<usize> {

@@ -87,6 +87,10 @@ impl LedgerMetrics {
 pub struct SearchMetrics {
     pub bytes: IntGauge,
     pub tenant_capped: IntGaugeVec,
+    /// A search hit the store holds under another tenant. Pages on any rise.
+    pub cross_tenant_drops_total: IntCounter,
+    /// A search hit whose event is gone from the store.
+    pub stale_drops_total: IntCounter,
 }
 
 impl SearchMetrics {
@@ -105,8 +109,24 @@ impl SearchMetrics {
                 &["tenant_id"],
             )
             .unwrap(),
+            cross_tenant_drops_total: IntCounter::with_opts(Opts::new(
+                "allsource_search_cross_tenant_drops_total",
+                "Search hits dropped because the store holds the event under another tenant",
+            ))
+            .unwrap(),
+            stale_drops_total: IntCounter::with_opts(Opts::new(
+                "allsource_search_stale_drops_total",
+                "Search hits dropped because their event is gone from the store",
+            ))
+            .unwrap(),
         };
         registry.register(Box::new(metrics.bytes.clone())).unwrap();
+        registry
+            .register(Box::new(metrics.cross_tenant_drops_total.clone()))
+            .unwrap();
+        registry
+            .register(Box::new(metrics.stale_drops_total.clone()))
+            .unwrap();
         registry
             .register(Box::new(metrics.tenant_capped.clone()))
             .unwrap();
