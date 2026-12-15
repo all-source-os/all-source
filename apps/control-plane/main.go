@@ -733,6 +733,7 @@ func (cp *ControlPlane) setupRoutes() {
 	api.GET("/streams", RequirePermission(entities.PermissionRead), cp.ProxyStreams)
 	api.GET("/entities/:entity_id/state", RequirePermission(entities.PermissionRead), cp.ProxyEntityState)
 	api.GET("/entities/:entity_id/snapshot", RequirePermission(entities.PermissionRead), cp.ProxyEntitySnapshot)
+	cp.registerSearchRoutes(api)
 
 	// Prime catch-all: all /api/v1/prime/* methods (GET graph queries, POST
 	// nodes/edges/vectors, recall, etc.) forward to the Prime service. Tenant

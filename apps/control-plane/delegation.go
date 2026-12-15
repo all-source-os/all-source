@@ -372,7 +372,7 @@ func validReadHeader(h http.Header, name string, valid func(string) bool) string
 	return invalidValue
 }
 
-var forwardedResponseHeaders = []string{"Content-Type", "Content-Encoding", "Vary", "ETag", "Retry-After", "Cache-Control"}
+var forwardedResponseHeaders = []string{"Content-Type", "Content-Encoding", "Vary", "ETag", "Retry-After", "Cache-Control", "X-Allsource-Search-Partial", "X-Allsource-Search-Mode"}
 
 // copyResponseHeaders adds backend RateLimit fields to any the guard set, since
 // both are structured-field lists of independent policies.
@@ -688,6 +688,72 @@ func (cp *ControlPlane) proxyEntity(c *gin.Context, suffix string) {
 	}
 	path := "/api/v1/entities/" + url.PathEscape(entityID) + "/" + suffix
 	cp.delegation.forwardRequest(c, http.MethodGet, cp.delegation.coreForTenant(tenantID), path, q, nil, bearer, nil)
+}
+
+const (
+	searchSemanticPath = "/api/v1/search/semantic"
+	searchHybridPath   = "/api/v1/search/hybrid"
+	searchBodyLimit    = 16 * 1024
+)
+
+// registerSearchRoutes mounts event search on the /api/v1 group (ADR-023 §5).
+// A view-as session is refused on the hybrid POST by ViewAsWriteRefusal, like
+// every non-GET in that mode.
+func (cp *ControlPlane) registerSearchRoutes(api *gin.RouterGroup) {
+	api.GET("/search/semantic", RequirePermission(entities.PermissionRead), cp.ProxySearchSemantic)
+	api.POST("/search/hybrid", MaxBodySize(searchBodyLimit), RequirePermission(entities.PermissionRead), cp.ProxySearchHybrid)
+}
+
+// ProxySearchSemantic forwards GET /api/v1/search/semantic to the tenant's
+// Core with tenant_id forced from auth. One successful search is one query.
+func (cp *ControlPlane) ProxySearchSemantic(c *gin.Context) {
+	_, tenantID, _, ok := authIdentityFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized", "message": "no auth context"})
+		return
+	}
+	q := c.Request.URL.Query()
+	q.Set("tenant_id", tenantID)
+	bearer, ok := cp.mintBearer(c)
+	if !ok {
+		return
+	}
+	cp.delegation.forwardRequestChecked(c, http.MethodGet, cp.delegation.coreForTenant(tenantID), searchSemanticPath, q, nil, bearer, nil, func() error {
+		return cp.recordQueryUsage(c.Request.Context(), tenantID)
+	})
+}
+
+// ProxySearchHybrid forwards POST /api/v1/search/hybrid to the tenant's Core
+// with tenant_id forced into the JSON body; the caller's query string is
+// dropped so no second tenant_id reaches Core.
+func (cp *ControlPlane) ProxySearchHybrid(c *gin.Context) {
+	_, tenantID, _, ok := authIdentityFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized", "message": "no auth context"})
+		return
+	}
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "payload_too_large", "message": "Request body exceeds 16KB limit", "limit": searchBodyLimit})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_input", "message": err.Error()})
+		return
+	}
+	rewritten, err := injectTenantIntoObject(body, tenantID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_input", "message": "request body must be a JSON object"})
+		return
+	}
+	bearer, ok := cp.mintBearer(c)
+	if !ok {
+		return
+	}
+	cp.delegation.forwardRequestChecked(c, http.MethodPost, cp.delegation.coreForTenant(tenantID), searchHybridPath, nil, rewritten, bearer, nil, func() error {
+		return cp.recordQueryUsage(c.Request.Context(), tenantID)
+	})
 }
 
 func (cp *ControlPlane) ProxyEventsQuery(c *gin.Context) {
