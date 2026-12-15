@@ -1,0 +1,69 @@
+# Fly.io configuration for allsource-embed: the embedding service behind
+# Core's hosted event search (docs/adr/023-hosted-event-search.md).
+# Deploy from the repo root:
+#   fly deploy --config apps/embed/fly.toml
+# Private only: no [[services]] and no [http_service], so the app gets no
+# public IP. Core reaches it at http://allsource-embed.internal:8080.
+
+app = "allsource-embed"
+primary_region = "iad"  # Core's region; embeddings cross no region boundary.
+
+# text-embeddings-inference 1.10.1, CPU build, linux/amd64. Pinned by the
+# multi-arch index digest of tag cpu-1.10.1; the amd64 manifest under it is
+# sha256:dea45f2894045c6679a26d2327944311ca89bc06e6f4eecfd160937ce63e1896.
+# The arm64 build of the same release (local runs on Apple Silicon) is tag
+# cpu-arm64-1.10.1@sha256:87deff984691099dd5339bfb9dea0da0cd70536915fd4b7369cc6fdf01163f81.
+[build]
+  image = "ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f"
+
+[env]
+  # The image defaults to 8 threads; more than the machine's vCPUs only adds
+  # contention.
+  RAYON_NUM_THREADS = "2"
+
+# Replaces the image CMD; the image ENTRYPOINT text-embeddings-router stays.
+# --hostname is an argument, not the HOSTNAME env: Fly sets HOSTNAME to the
+# machine id, and the default 0.0.0.0 is unreachable over Fly's IPv6-only
+# private network.
+# --revision pins the model: a new upload to the hub repo changes the vectors
+# and invalidates every embedding Core holds.
+# --auto-truncate cuts inputs past 256 tokens instead of failing their batch.
+[experimental]
+  cmd = [
+    "--model-id", "sentence-transformers/all-MiniLM-L6-v2",
+    "--revision", "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+    "--hostname", "::",
+    "--port", "8080",
+    "--auto-truncate",
+    "--json-output",
+  ]
+
+# The model (90 MB) downloads from huggingface.co on first boot into
+# HUGGINGFACE_HUB_CACHE=/data; later boots read it from the volume.
+[mounts]
+  source = "embed_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+# Machine check on the private address; it exposes nothing publicly.
+[checks.health]
+  grace_period = "60s"
+  interval = "30s"
+  method = "GET"
+  path = "/health"
+  port = 8080
+  protocol = "http"
+  timeout = "5s"
+  type = "http"
+
+# TEI's HTTP server serves Prometheus metrics on the API port.
+[metrics]
+  port = 8080
+  path = "/metrics"
+
+[[vm]]
+  # The model and router held 271 MiB RSS in the local spike; 2 GiB leaves
+  # room for 32-input batches at 256 tokens and the tokenizer workers.
+  cpu_kind = "shared"
+  cpus = 2
+  memory_mb = 2048
