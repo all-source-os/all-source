@@ -96,43 +96,43 @@ COPY --from=planner /app/recipe.json recipe.json
 # flight, so the window must outlast the slowest single crate (datafusion-sql
 # took ~100s at codegen-units=1). Pausable phases skip the registry export,
 # so 230s fits the 285s phase with the ~35s seed import.
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-warm AS builder-deps-resume
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume AS builder-deps-resume2
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume2 AS builder-deps-resume3
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume3 AS builder-deps-resume4
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume4 AS builder-deps-resume5
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume5 AS builder-deps
-RUN timeout -k 15 240 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics
+RUN timeout -k 15 240 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed
 
 FROM builder-deps AS builder-base
 
@@ -168,22 +168,22 @@ RUN mkdir -p apps/core/benches apps/core/tests/stress_tests && \
 # =============================================================================
 FROM builder-base AS builder-community-lib
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo build --release -p allsource-core \
-        --lib --features community,analytics
+        --lib --features community,analytics,search-remote-embed
 
 FROM builder-community-lib AS builder-community-core
 # Separate binaries prevent concurrent linkers from exhausting builder memory.
 RUN CARGO_BUILD_JOBS=4 RUSTC_LOG=rustc_codegen_ssa::back::link=info,rustc_codegen_ssa::back::write=info \
     timeout -k 15 255 cargo rustc --release -p allsource-core \
-        --bin allsource-core --features community,analytics -- -C lto=thin -C codegen-units=16 -C llvm-args=-import-instr-limit=0
+        --bin allsource-core --features community,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16 -C llvm-args=-import-instr-limit=0
 FROM builder-community-core AS builder-community-migrate
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-migrate-storage --features community,analytics -- -C lto=thin -C codegen-units=16
+        --bin allsource-migrate-storage --features community,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16
 FROM builder-community-migrate AS builder-community-repack
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-repack-archive --features community,analytics -- -C lto=thin -C codegen-units=16
+        --bin allsource-repack-archive --features community,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16
 FROM builder-community-repack AS builder-community
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-erase --features community,analytics -- -C lto=thin -C codegen-units=16 && \
+        --bin allsource-erase --features community,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16 && \
     strip /app/target/release/allsource-core /app/target/release/allsource-migrate-storage /app/target/release/allsource-repack-archive /app/target/release/allsource-erase
 
 # =============================================================================
@@ -191,22 +191,22 @@ RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core
 # =============================================================================
 FROM builder-base AS builder-enterprise-lib
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo build --release -p allsource-core \
-        --lib --features enterprise,analytics
+        --lib --features enterprise,analytics,search-remote-embed
 
 FROM builder-enterprise-lib AS builder-enterprise-core
 # One binary per invocation — see the community stage for why.
 RUN CARGO_BUILD_JOBS=4 RUSTC_LOG=rustc_codegen_ssa::back::link=info,rustc_codegen_ssa::back::write=info \
     timeout -k 15 255 cargo rustc --release -p allsource-core \
-        --bin allsource-core --features enterprise,analytics -- -C lto=thin -C codegen-units=16 -C llvm-args=-import-instr-limit=0
+        --bin allsource-core --features enterprise,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16 -C llvm-args=-import-instr-limit=0
 FROM builder-enterprise-core AS builder-enterprise-migrate
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-migrate-storage --features enterprise,analytics -- -C lto=thin -C codegen-units=16
+        --bin allsource-migrate-storage --features enterprise,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16
 FROM builder-enterprise-migrate AS builder-enterprise-repack
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-repack-archive --features enterprise,analytics -- -C lto=thin -C codegen-units=16
+        --bin allsource-repack-archive --features enterprise,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16
 FROM builder-enterprise-repack AS builder-enterprise
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-erase --features enterprise,analytics -- -C lto=thin -C codegen-units=16 && \
+        --bin allsource-erase --features enterprise,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16 && \
     strip /app/target/release/allsource-core /app/target/release/allsource-migrate-storage /app/target/release/allsource-repack-archive /app/target/release/allsource-erase
 
 # =============================================================================

@@ -81,6 +81,18 @@ kill_timeout = 65
   ALLSOURCE_SYSTEM_CHECKPOINT_INTERVAL_SECONDS = "300"
   ALLSOURCE_SYSTEM_CHECKPOINT_VERIFY = "false"
 
+  # Event search (docs/adr/023-hosted-event-search.md). Embeddings come from the
+  # internal-only allsource-embed app (TEI, all-MiniLM-L6-v2, 384 dims) over the
+  # private network; Core installs the embedder once a probe returns 384 finite
+  # values and retries every 60 s until the app answers. Only tenants that have
+  # searched are indexed, each capped at 256 MiB of index memory and all of them
+  # at 1 GiB; a tenant idle for 30 days is unenrolled at boot.
+  ALLSOURCE_EMBED_ENDPOINT = "http://allsource-embed.internal:8080/v1/embeddings"
+  ALLSOURCE_EMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+  ALLSOURCE_SEARCH_MAX_TENANT_BYTES = "268435456"
+  ALLSOURCE_SEARCH_MAX_BYTES = "1073741824"
+  ALLSOURCE_SEARCH_IDLE_DAYS = "30"
+
 # Core is internal-only (bead t-0ff8). Public ingress removed 2026-04-17.
 # All user-facing traffic enters through Control Plane's delegation layer.
 # Internal .fly network (http://allsource-core.internal:3900) still works
