@@ -23,8 +23,10 @@ export default function HttpPage() {
             {`allsource-prime --mode http --port 3905 --data-dir ~/.prime/memory`}
           </pre>
           <p className="text-sm text-muted-foreground mt-2">
-            The server binds to <code>0.0.0.0:3905</code> by default. All data is persisted to the
-            specified data directory.
+            The server binds to <code>127.0.0.1:3905</code> by default, so only this machine can
+            reach it. Set <code>--host</code> (or <code>PRIME_HOST</code>) to listen elsewhere, for
+            example <code>::</code> in a container. All data is persisted to the specified data
+            directory.
           </p>
         </section>
 

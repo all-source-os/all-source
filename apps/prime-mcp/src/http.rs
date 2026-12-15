@@ -440,17 +440,19 @@ async fn openapi_json() -> impl IntoResponse {
     Json(openapi_document())
 }
 
-/// Start the HTTP server on the given port.
-pub async fn serve(state: Arc<AppState>, port: u16) -> anyhow::Result<()> {
-    let app = router(state);
+pub(crate) fn bind_addr(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
 
-    // Bind to the IPv6 wildcard so Fly's internal network (which resolves
-    // .internal names to IPv6) can reach us. `[::]` accepts both IPv4 and
-    // IPv6 connections on Linux (dual-stack), matching what Core does via
-    // the ALLSOURCE_HOST=":: " env var. A plain `0.0.0.0` bind is IPv4-only
-    // and caused "connection refused" on Fly's private network even though
-    // the public hostname worked via Fly's edge proxy.
-    let addr = format!("[::]:{port}");
+/// Start the HTTP server on `host:port`. An IPv6 host such as `::` is
+/// bracketed; Fly resolves `.internal` names to IPv6, so its image binds `::`.
+pub async fn serve(state: Arc<AppState>, host: &str, port: u16) -> anyhow::Result<()> {
+    let app = router(state);
+    let addr = bind_addr(host, port);
     tracing::info!("HTTP server listening on {addr}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     axum::serve(listener, app).await?;

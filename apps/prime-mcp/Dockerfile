@@ -107,6 +107,7 @@ USER prime
 
 ENV PRIME_DATA_DIR=/data \
     PRIME_MODE=http \
+    PRIME_HOST=:: \
     PRIME_PORT=3905 \
     PRIME_LOG_LEVEL=info
 

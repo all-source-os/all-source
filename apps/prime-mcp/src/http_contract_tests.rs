@@ -511,3 +511,10 @@ async fn an_extraction_without_its_run_and_source_is_refused() {
         );
     }
 }
+
+#[test]
+fn bind_addr_brackets_ipv6_hosts_only() {
+    assert_eq!(bind_addr("127.0.0.1", 3905), "127.0.0.1:3905");
+    assert_eq!(bind_addr("::", 3905), "[::]:3905");
+    assert_eq!(bind_addr("::1", 80), "[::1]:80");
+}

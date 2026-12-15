@@ -97,6 +97,11 @@ struct Cli {
     #[arg(long, env = "PRIME_MODE", default_value = "mcp")]
     mode: Mode,
 
+    /// HTTP bind address (only used in http mode). Loopback by default, so a
+    /// local memory is not reachable from the network; containers set `::`.
+    #[arg(long, env = "PRIME_HOST", default_value = "127.0.0.1")]
+    host: String,
+
     /// HTTP port (only used in http mode)
     #[arg(long, env = "PRIME_PORT", default_value = "3905")]
     port: u16,
@@ -427,7 +432,7 @@ async fn main() -> Result<()> {
                     .filter(|k| !k.is_empty()),
             });
             tracing::info!("Starting HTTP server on port {}", cli.port);
-            http::serve(state, cli.port).await?;
+            http::serve(state, &cli.host, cli.port).await?;
             return Ok(());
         }
     }
@@ -748,7 +753,7 @@ async fn main() -> Result<()> {
                     .ok()
                     .filter(|k| !k.is_empty()),
             });
-            http::serve(state, cli.port).await?;
+            http::serve(state, &cli.host, cli.port).await?;
         }
         // Warm exits earlier, before sync/recall setup.
         Mode::Warm => unreachable!("warm mode returns before the server match"),

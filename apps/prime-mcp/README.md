@@ -74,6 +74,10 @@ Restart Claude Desktop. You now have 23 `prime_*` tools, including:
 allsource-prime --mode http --port 3905 --data-dir ~/.prime/memory
 ```
 
+The server listens on `127.0.0.1` unless `--host` (or `PRIME_HOST`) says
+otherwise; the Docker image sets `PRIME_HOST=::`. Set `PRIME_API_KEY` before
+binding anything other than loopback.
+
 ```bash
 # Create a node
 curl -X POST http://localhost:3905/api/v1/prime/nodes \
