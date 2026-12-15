@@ -167,6 +167,7 @@ describe("Integration: Error Handling", () => {
       baseUrl: "http://127.0.0.1:19999",
       apiKey: "key",
       timeout: 2000,
+      retry: { unavailableWindow: 0, baseDelay: 1 },
     });
 
     try {

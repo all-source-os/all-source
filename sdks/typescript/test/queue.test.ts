@@ -801,6 +801,7 @@ describe("Semantic ISA matrix, SDK sinks", () => {
     expect(own(Queue.prototype).filter((n) => !PRIVATE_QUEUE.has(n))).toEqual([
       "dismiss",
       "enqueue",
+      "ensureView",
       "list",
       "migrateView",
       "sweep",
@@ -822,7 +823,6 @@ const PRIVATE_QUEUE = new Set([
   "checkLane",
   "isOpenState",
   "leaseLive",
-  "ensureView",
   "checkView",
   "viewInfo",
   "putDefinition",

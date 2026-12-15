@@ -5,9 +5,26 @@ import {
   type RotatedClientKey,
   type SuccessorKey,
 } from "./assertion";
-import { CircuitBreaker } from "./circuit-breaker";
+import { CircuitBreaker, type CircuitState } from "./circuit-breaker";
+import type {
+  ConsumerEvent,
+  ConsumerState,
+  DetectDuplicatesOptions,
+  DetectDuplicatesResponse,
+  ListEntitiesParams,
+  ListEntitiesResponse,
+  ListStreamsResponse,
+  ProjectionReplayAnalysis,
+  ProjectionReplayRun,
+  ProjectionsResponse,
+  StreamInfo,
+  StreamsParams,
+  TenantStats,
+} from "./core-types";
 import { CredentialError, type CredentialProvider, resolveBearer } from "./credentials";
 import { type EventFolder, foldEvents } from "./fold";
+import { normalizeEventType } from "./normalize";
+import { EntityPaginator, EventPaginator } from "./paginate";
 import { Queue } from "./queue";
 import {
   type DirectAnswer,
@@ -24,6 +41,11 @@ import {
   type EntityState,
   type EntityStateOptions,
   EpochChangedError,
+  type Event,
+  isCoreRestarting,
+  ProtocolError,
+  type ResponseMeta,
+  type WebSocketConstructor,
   type FeedOptions,
   type FeedPage,
   type HealthResponse,
@@ -60,15 +82,20 @@ import {
   type ViewSyncItem,
   type ViewSyncOptions,
 } from "./types";
+import { EventStreamClient, encodeSegment } from "./ws";
 
 const DEFAULT_TIMEOUT = 30_000;
 
-const DEFAULT_RETRY: RetryConfig = {
+const DEFAULT_RETRY: Required<RetryConfig> = {
   maxRetries: 3,
   baseDelay: 200,
   backoffFactor: 2.0,
   maxDelay: 10_000,
+  unavailableWindow: 20_000,
 };
+
+const RESTART_FIRST_DELAY_MS = 250;
+const RESTART_MAX_DELAY_MS = 2_000;
 
 const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
@@ -105,7 +132,22 @@ type Credential =
 interface RawResponse {
   status: number;
   etag: string | null;
+  headers: Headers;
   body: unknown;
+  bodyBytes: number;
+}
+
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+function responseMeta(res: RawResponse): ResponseMeta {
+  return {
+    etag: res.etag,
+    rateLimit: res.headers.get("RateLimit"),
+    rateLimitPolicy: res.headers.get("RateLimit-Policy"),
+    bodyBytes: res.bodyBytes,
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -201,6 +243,37 @@ function callerHeaders(caller: string | undefined): Record<string, string> | und
   return { "X-Allsource-Caller": caller };
 }
 
+const READ_ID_HEADER = "X-Allsource-Read-Id";
+
+function normalizedInput(event: IngestEventInput): IngestEventInput {
+  return { ...event, event_type: normalizeEventType(event.event_type) };
+}
+
+/** The listing as Core sends it, before completeness is judged. */
+interface RawListStreams {
+  streams: StreamInfo[];
+  total: number;
+  complete?: boolean | null;
+  reason?: string | null;
+}
+
+function judgeStreams(raw: RawListStreams, withBytes: boolean): ListStreamsResponse {
+  const sized = raw.streams.every(
+    (s) => typeof s.estimated_bytes === "number" && typeof s.events_last_7d === "number"
+  );
+  let incomplete: string | null;
+  if (withBytes && (typeof raw.complete !== "boolean" || !sized)) {
+    incomplete = "bytes_unavailable";
+  } else if (raw.complete === true) {
+    incomplete = null;
+  } else if (raw.complete === false) {
+    incomplete = raw.reason ?? "scan_interrupted";
+  } else {
+    incomplete = "completeness_unknown";
+  }
+  return { streams: raw.streams, total: raw.total, complete: incomplete === null, incomplete };
+}
+
 function parseBody(text: string): unknown {
   if (text === "") return null;
   try {
@@ -240,10 +313,12 @@ export class AllSourceClient {
   private readonly baseUrl: string;
   private readonly credential: Credential;
   private readonly timeout: number;
-  private readonly retryConfig: RetryConfig;
+  private readonly retryConfig: Required<RetryConfig>;
   private readonly circuitBreaker: CircuitBreaker;
   private readonly fetch: typeof globalThis.fetch;
   private readonly queueShared = new Map<string, QueueShared>();
+  private readonly encodingHeader: Record<string, string>;
+  private readonly webSocket: WebSocketConstructor | undefined;
 
   constructor(config: AllSourceConfig) {
     if (!config.baseUrl) throw new Error("baseUrl is required");
@@ -267,10 +342,27 @@ export class AllSourceClient {
       baseDelay: config.retry?.baseDelay ?? DEFAULT_RETRY.baseDelay,
       backoffFactor: config.retry?.backoffFactor ?? DEFAULT_RETRY.backoffFactor,
       maxDelay: config.retry?.maxDelay ?? DEFAULT_RETRY.maxDelay,
+      unavailableWindow: config.retry?.unavailableWindow ?? DEFAULT_RETRY.unavailableWindow,
     };
 
     this.circuitBreaker = new CircuitBreaker(config.circuitBreaker);
     this.fetch = config.fetch ?? globalThis.fetch;
+    this.encodingHeader = config.gzip === false ? {} : { "Accept-Encoding": "gzip" };
+    this.webSocket = config.webSocket;
+  }
+
+  /** The circuit breaker's current state. */
+  circuitState(): CircuitState {
+    return this.circuitBreaker.state;
+  }
+
+  /**
+   * A client for Core's event stream with this client's base URL and
+   * credential. Point the client at Core (`:3900`) to use it.
+   */
+  eventStream(): EventStreamClient {
+    const credential = this.credential.kind === "static" ? this.credential.key : this.credential.provider;
+    return new EventStreamClient(this.baseUrl, credential, this.webSocket);
   }
 
   /**
@@ -278,11 +370,12 @@ export class AllSourceClient {
    *
    * Returns the created event's `id`, `timestamp` and `version`. The gateway
    * wraps the ack in a `{ data }` envelope and keys the id as `event_id`; this
-   * unwraps and normalizes it to `id`.
+   * unwraps and normalizes it to `id`. The event type is sent through
+   * `normalizeEventType`, so `UserCreated` is stored as `user.created`.
    */
   async ingestEvent(event: IngestEventInput, options: IngestOptions = {}): Promise<CreatedEvent> {
     const res = await this.send("POST", "/api/v1/events", {
-      body: event,
+      body: normalizedInput(event),
       headers: callerHeaders(options.caller),
     });
     const body = res.body as { data?: RawCreatedEvent } & RawCreatedEvent;
@@ -312,7 +405,9 @@ export class AllSourceClient {
    * Ingest a batch of events into AllSource Core.
    *
    * Returns how many were ingested and the created events
-   * (`id` / `timestamp` / `version`).
+   * (`id` / `timestamp` / `version`). Event types are normalized as in
+   * `ingestEvent`. `expected_version` is honoured per item and items apply in
+   * order, so a conflict can leave the batch partly applied.
    */
   async ingestBatch(
     events: IngestEventInput[]
@@ -320,7 +415,7 @@ export class AllSourceClient {
     const res = await this.request<{ data: RawCreatedEvent[]; count: number }>(
       "POST",
       "/api/v1/events/batch",
-      { events }
+      { events: events.map(normalizedInput) }
     );
     return { count: res.count, events: (res.data ?? []).map(normalizeCreated) };
   }
@@ -340,12 +435,193 @@ export class AllSourceClient {
     params: QueryEventsParams = {},
     options: ConditionalReadOptions = {}
   ): Promise<QueryEventsResponse | NotModified> {
-    const res = await this.send("GET", withQuery("/api/v1/events/query", params), {
-      headers: conditionalHeaders(options.ifNoneMatch),
+    const { caller, read_id, payload_filter, ...filters } = params;
+    const path = withQuery("/api/v1/events/query", {
+      ...filters,
+      payload_filter: payload_filter === undefined ? undefined : JSON.stringify(payload_filter),
+    });
+    const res = await this.send("GET", path, {
+      headers: {
+        ...conditionalHeaders(options.ifNoneMatch),
+        ...callerHeaders(caller),
+        ...(read_id === undefined ? undefined : { [READ_ID_HEADER]: read_id.toString() }),
+      },
     });
     if (res.status === 304) return new NotModified(res.etag ?? options.ifNoneMatch ?? null);
     const body = res.body as QueryEventsResponse;
-    return res.etag === null ? body : { ...body, etag: res.etag };
+    const meta = responseMeta(res);
+    return res.etag === null ? { ...body, meta } : { ...body, etag: res.etag, meta };
+  }
+
+  /**
+   * Walk `queryEvents` page by page with `limit`/`offset` (`limit` defaults to
+   * 100 per page). Every page carries one `X-Allsource-Read-Id`. Throws
+   * `ProtocolError` when the server repeats a page instead of honouring
+   * `offset`.
+   */
+  queryEventsPaged(params: QueryEventsParams = {}): EventPaginator {
+    return new EventPaginator((p) => this.queryEvents(p), params);
+  }
+
+  /** Every event of one entity. */
+  getEntityEvents(entityId: string): Promise<QueryEventsResponse> {
+    return this.queryEvents({ entity_id: entityId });
+  }
+
+  /** Every event of one type. */
+  getEventsByType(eventType: string): Promise<QueryEventsResponse> {
+    return this.queryEvents({ event_type: eventType });
+  }
+
+  /**
+   * Distinct entities, most recently active first unless `order: "asc"`.
+   * The order is total (ties break on `entity_id`), so offset paging is stable.
+   */
+  async listEntities(params: ListEntitiesParams = {}): Promise<ListEntitiesResponse> {
+    const res = await this.send("GET", withQuery("/api/v1/entities", params));
+    return res.body as ListEntitiesResponse;
+  }
+
+  /** Walk `listEntities` page by page; see `queryEventsPaged`. */
+  listEntitiesPaged(params: ListEntitiesParams = {}): EntityPaginator {
+    return new EntityPaginator((p) => this.listEntities(p), params);
+  }
+
+  /**
+   * Entities sharing values of the payload fields in `groupBy` (comma
+   * separated), among those with an event of `eventTypePrefix`.
+   */
+  async detectDuplicates(
+    eventTypePrefix: string,
+    groupBy: string,
+    options: DetectDuplicatesOptions = {}
+  ): Promise<DetectDuplicatesResponse> {
+    const path = withQuery("/api/v1/entities/duplicates", {
+      event_type_prefix: eventTypePrefix,
+      group_by: groupBy,
+      limit: options.limit,
+      offset: options.offset,
+    });
+    const res = await this.send("GET", path);
+    return res.body as DetectDuplicatesResponse;
+  }
+
+  /** Core's projections. */
+  async listProjections(): Promise<ProjectionsResponse> {
+    const res = await this.send("GET", "/api/v1/projections");
+    return res.body as ProjectionsResponse;
+  }
+
+  /** Analyze one enabled tenant projection without changing events or state. */
+  async analyzeProjectionReplay(projectionName: string): Promise<ProjectionReplayAnalysis> {
+    return this.data("POST", "/api/replay/preview", { projection_name: projectionName });
+  }
+
+  /** Start an atomic rebuild of one enabled tenant projection. */
+  async startProjectionReplay(projectionName: string): Promise<ProjectionReplayRun> {
+    return this.data("POST", "/api/replay", { projection_name: projectionName });
+  }
+
+  /** The authenticated tenant's replay runs. */
+  async listProjectionReplays(): Promise<ProjectionReplayRun[]> {
+    return this.data("GET", "/api/replay");
+  }
+
+  /** One of the tenant's replay runs. */
+  async getProjectionReplay(replayId: string): Promise<ProjectionReplayRun> {
+    return this.data("GET", `/api/replay/${segment(replayId)}`);
+  }
+
+  /** Cancel a running rebuild without publishing its partial generation. */
+  async cancelProjectionReplay(replayId: string): Promise<ProjectionReplayRun> {
+    return this.data("POST", `/api/replay/${segment(replayId)}/cancel`, {});
+  }
+
+  /**
+   * Register a durable consumer. Core tracks its WAL position; reconnecting
+   * the event stream with its id replays everything since the last ack.
+   */
+  async registerConsumer(
+    consumerId: string,
+    eventTypeFilters: readonly string[] = []
+  ): Promise<ConsumerState> {
+    const res = await this.send("POST", "/api/v1/consumers", {
+      body: { consumer_id: consumerId, event_type_filters: eventTypeFilters },
+    });
+    return res.body as ConsumerState;
+  }
+
+  /** A consumer's cursor position and filters. */
+  async getConsumer(consumerId: string): Promise<ConsumerState> {
+    const res = await this.send("GET", `/api/v1/consumers/${encodeSegment(consumerId)}`);
+    return res.body as ConsumerState;
+  }
+
+  /**
+   * Events since the consumer's last ack (Core caps a batch at 100 by
+   * default). The cursor moves only on `ackConsumer`, so an unacked poll
+   * returns the same events again.
+   */
+  async pollConsumerEvents(consumerId: string, limit?: number): Promise<ConsumerEvent[]> {
+    const path = withQuery(`/api/v1/consumers/${encodeSegment(consumerId)}/events`, { limit });
+    const res = await this.send("GET", path);
+    const events = isRecord(res.body) && Array.isArray(res.body.events) ? res.body.events : [];
+    return events.map((raw: Record<string, unknown>) => {
+      const { position, ...event } = raw;
+      return { position: position as number, event: event as unknown as Event };
+    });
+  }
+
+  /** Acknowledge events up to `position`; a reconnect replays from `position + 1`. */
+  async ackConsumer(consumerId: string, position: number): Promise<void> {
+    await this.send("POST", `/api/v1/consumers/${encodeSegment(consumerId)}/ack`, {
+      body: { position },
+    });
+  }
+
+  /** Save a projection worker's checkpoint: `ackConsumer` under the worker's name. */
+  saveCheckpoint(workerName: string, position: number): Promise<void> {
+    return this.ackConsumer(workerName, position);
+  }
+
+  /** A projection worker's last checkpoint, `null` for a fresh worker. */
+  async loadCheckpoint(workerName: string): Promise<number | null> {
+    return (await this.getConsumer(workerName)).cursor_position ?? null;
+  }
+
+  /** The calling tenant's streams, judged for completeness. */
+  async listStreams(params: StreamsParams = {}): Promise<ListStreamsResponse> {
+    const path = withQuery("/api/v1/streams", {
+      with_bytes: params.withBytes ? "true" : undefined,
+      sort: params.sort,
+      limit: params.limit,
+      offset: params.offset,
+    });
+    const res = await this.send("GET", path);
+    return judgeStreams(res.body as RawListStreams, params.withBytes === true);
+  }
+
+  /**
+   * Per-event-type counts and the time range of the calling tenant's events.
+   * Throws `ProtocolError` when the reply has no census, rather than report
+   * an empty one.
+   */
+  async tenantStats(): Promise<TenantStats> {
+    const res = await this.send("GET", "/api/v1/stats");
+    const body = res.body;
+    if (!isRecord(body) || !isRecord(body.event_types)) {
+      throw new ProtocolError("GET /api/v1/stats answered without `event_types`");
+    }
+    return {
+      event_types: body.event_types as Record<string, number>,
+      oldest: (body.oldest_event as string | null | undefined) ?? null,
+      newest: (body.newest_event as string | null | undefined) ?? null,
+    };
+  }
+
+  private async data<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await this.send(method, path, { body });
+    return (res.body as { data: T }).data;
   }
 
   /**
@@ -736,6 +1012,12 @@ export class AllSourceClient {
     return res.body as T;
   }
 
+  /**
+   * One call with retries. A Core restart (`isCoreRestarting`, or for a GET an
+   * unreachable egress ledger) is resent for up to `unavailableWindow` without
+   * spending `maxRetries` or counting towards the breaker; other transient
+   * failures get `maxRetries` backed-off resends, honouring `Retry-After`.
+   */
   private async send(
     method: string,
     path: string,
@@ -743,113 +1025,102 @@ export class AllSourceClient {
   ): Promise<RawResponse> {
     this.circuitBreaker.check();
 
-    const url = `${this.baseUrl}${path}`;
-    const accept = options.accept ?? [];
-    const timeout = options.timeoutMs ?? this.timeout;
-
-    let lastError: unknown;
-    let retryAfterMs: number | undefined;
-    const maxAttempts = this.retryConfig.maxRetries + 1;
-
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (attempt > 0) {
-        const delay = retryAfterMs ?? this.computeDelay(attempt);
-        retryAfterMs = undefined;
-        await new Promise((r) => setTimeout(r, delay));
-      }
-
+    const idempotent = method === "GET" || method === "HEAD";
+    const started = Date.now();
+    let restartDelay = RESTART_FIRST_DELAY_MS;
+    let attempt = 0;
+    for (;;) {
       // Resolved per attempt so a short-lived assertion is fresh after a backoff
       // wait. A CredentialError escapes the retry loop and the circuit breaker.
       const minted = options.mint ? await options.mint() : undefined;
-      const body = minted ? minted.body : options.body;
-      const headers: Record<string, string> = {
-        ...(minted ? { Authorization: `Bearer ${minted.bearer}` } : await this.authHeaders()),
-        Accept: "application/json",
-        ...options.headers,
-        ...minted?.headers,
-      };
-      if (body !== undefined) {
-        headers["Content-Type"] = "application/json";
-      }
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeout);
-
+      const auth = minted ? { Authorization: `Bearer ${minted.bearer}` } : await this.authHeaders();
       try {
-        const response = await this.fetch(url, {
-          method,
-          headers,
-          body: body !== undefined ? JSON.stringify(body) : undefined,
-          signal: controller.signal,
-        });
-        const etag = response.headers.get("ETag");
-
-        if (response.status === 304) {
-          this.circuitBreaker.recordSuccess();
-          return { status: 304, etag, body: null };
-        }
-
-        if (!response.ok && !accept.includes(response.status)) {
-          const text = await response.text();
-          let responseBody: unknown;
-          try {
-            responseBody = JSON.parse(text);
-          } catch {
-            responseBody = text;
-          }
-          const error = apiError(
-            response.status,
-            response.statusText,
-            responseBody,
-            parseRetryAfter(response.headers.get("Retry-After"))
-          );
-
-          if (RETRYABLE_STATUS_CODES.has(response.status) && attempt < maxAttempts - 1) {
-            lastError = error;
-            retryAfterMs = error.retryAfterMs;
-            continue;
-          }
-
-          this.circuitBreaker.recordFailure();
-          throw error;
-        }
-
+        const res = await this.attempt(method, path, options, auth, minted);
         this.circuitBreaker.recordSuccess();
-        const text = await response.text();
-        return { status: response.status, etag, body: text ? JSON.parse(text) : null };
+        return res;
       } catch (error) {
-        if (error instanceof AllSourceError) {
-          if (error.isRetryable() && attempt < maxAttempts - 1) {
-            lastError = error;
-            continue;
-          }
-          this.circuitBreaker.recordFailure();
-          throw error;
+        const ridesThrough =
+          isCoreRestarting(error) ||
+          (idempotent && error instanceof AllSourceError && error.isEgressLedgerUnavailable());
+        if (ridesThrough && Date.now() - started + restartDelay <= this.retryConfig.unavailableWindow) {
+          await sleep(restartDelay);
+          restartDelay = Math.min(restartDelay * 2, RESTART_MAX_DELAY_MS);
+          continue;
         }
-        if (error instanceof DOMException && error.name === "AbortError") {
-          const timeoutErr = new AllSourceError(`Request timeout after ${timeout}ms`, 0);
-          if (attempt < maxAttempts - 1) {
-            lastError = timeoutErr;
-            continue;
-          }
-          this.circuitBreaker.recordFailure();
-          throw timeoutErr;
-        }
-        // Network errors are retryable
-        if (attempt < maxAttempts - 1) {
-          lastError = error;
+        const retryable =
+          !(error instanceof AllSourceError) ||
+          error.status === 0 ||
+          RETRYABLE_STATUS_CODES.has(error.status);
+        if (retryable && attempt < this.retryConfig.maxRetries) {
+          attempt++;
+          const retryAfter = error instanceof AllSourceError ? error.retryAfterMs : undefined;
+          await sleep(retryAfter ?? this.computeDelay(attempt));
           continue;
         }
         this.circuitBreaker.recordFailure();
         throw error;
-      } finally {
-        clearTimeout(timer);
       }
     }
+  }
 
-    // Should not reach here, but just in case
-    this.circuitBreaker.recordFailure();
-    throw lastError;
+  private async attempt(
+    method: string,
+    path: string,
+    options: SendOptions,
+    auth: Record<string, string>,
+    minted: MintedAttempt | undefined
+  ): Promise<RawResponse> {
+    const accept = options.accept ?? [];
+    const timeout = options.timeoutMs ?? this.timeout;
+    const body = minted ? minted.body : options.body;
+    const headers: Record<string, string> = {
+      ...auth,
+      Accept: "application/json",
+      ...this.encodingHeader,
+      ...options.headers,
+      ...minted?.headers,
+    };
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await this.fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+      const etag = response.headers.get("ETag");
+      if (response.status === 304) {
+        return { status: 304, etag, headers: response.headers, body: null, bodyBytes: 0 };
+      }
+      const text = await response.text();
+      if (!response.ok && !accept.includes(response.status)) {
+        throw apiError(
+          response.status,
+          response.statusText,
+          parseBody(text),
+          parseRetryAfter(response.headers.get("Retry-After"))
+        );
+      }
+      return {
+        status: response.status,
+        etag,
+        headers: response.headers,
+        body: text ? JSON.parse(text) : null,
+        bodyBytes: utf8Length(text),
+      };
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw new AllSourceError(`Request timeout after ${timeout}ms`, 0);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** One attempt, any status returned; `maxRetries` and the circuit breaker are not involved. */
@@ -857,6 +1128,7 @@ export class AllSourceClient {
     const headers: Record<string, string> = {
       ...(await this.authHeaders()),
       Accept: "application/json",
+      ...this.encodingHeader,
       ...request.headers,
     };
     if (request.body !== undefined) headers["Content-Type"] = "application/json";
@@ -896,3 +1168,17 @@ export class AllSourceClient {
     return Math.floor(jitter);
   }
 }
+
+/**
+ * `AllSourceClient` pointed at Core (`:3900`): one hop, no rate-limit or quota
+ * layer. Use it for co-located writers, consumers, the event stream and
+ * `ProjectionWorker`. Same methods as `AllSourceClient`.
+ */
+export class CoreClient extends AllSourceClient {}
+
+/**
+ * `AllSourceClient` pointed at the Query Service (`:3902`) or the hosted
+ * gateway, which own authentication caching, rate limits and quotas. Use it
+ * for multi-tenant and external traffic. Same methods as `AllSourceClient`.
+ */
+export class QueryClient extends AllSourceClient {}

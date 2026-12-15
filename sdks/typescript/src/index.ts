@@ -12,10 +12,43 @@ export {
 } from "./assertion";
 export type { CircuitState } from "./circuit-breaker";
 export { CircuitBreaker } from "./circuit-breaker";
-export { AllSourceClient } from "./client";
+export { AllSourceClient, CoreClient, QueryClient } from "./client";
+export type {
+  ConsumerEvent,
+  ConsumerState,
+  DetectDuplicatesOptions,
+  DetectDuplicatesResponse,
+  DuplicateGroup,
+  EntitySummary,
+  ListEntitiesParams,
+  ListEntitiesResponse,
+  ListStreamsResponse,
+  Projection,
+  ProjectionReplayAnalysis,
+  ProjectionReplayCheck,
+  ProjectionReplayEntity,
+  ProjectionReplayEventType,
+  ProjectionReplayRun,
+  ProjectionsResponse,
+  StreamInfo,
+  StreamsParams,
+  TenantStats,
+} from "./core-types";
 export { CredentialError, type CredentialProvider } from "./credentials";
 export type { EventFolder } from "./fold";
 export { foldEvents } from "./fold";
+export { normalizeEventType } from "./normalize";
+export { DEFAULT_PAGE_SIZE, EntityPaginator, EventPaginator } from "./paginate";
+export {
+  commitChunks,
+  ProjectionHandle,
+  ProjectionWorker,
+  ProjectionWorkerBuilder,
+  type Reducer,
+  reconnectDelay,
+  type StateFlusher,
+  type WorkerErrorPhase,
+} from "./projection-worker";
 export {
   type DismissOptions,
   type EnqueueInput,
@@ -68,20 +101,25 @@ export {
   type IngestEventInput,
   type IngestOptions,
   InvalidViewError,
+  isCoreRestarting,
   type LatestManyOptions,
   NotModified,
   type PrimeProjection,
   type PrimeProjectionAck,
   type PrimeProvenance,
   type PrimeSnapshot,
+  ProtocolError,
   type QueryEventsParams,
   type QueryEventsResponse,
+  ReadId,
   type ReadModelCommit,
   type ReadModelCommitResult,
   type ReadModelHandle,
   type ReadModelPage,
   type ReadModelPageOptions,
+  type ResponseMeta,
   type RetryConfig,
+  type SortOrder,
   VersionConflictError,
   type ViewChange,
   type ViewChangesOptions,
@@ -100,4 +138,16 @@ export {
   type ViewSyncItem,
   type ViewSyncOptions,
   type ViewValueExpr,
+  type WebSocketConstructor,
+  WebSocketError,
+  type WebSocketLike,
 } from "./types";
+export {
+  EventStream,
+  EventStreamClient,
+  eventStreamUrl,
+  parseStreamFrame,
+  type StreamedEvent,
+  type StreamItem,
+  type StreamMode,
+} from "./ws";

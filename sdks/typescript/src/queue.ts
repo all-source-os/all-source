@@ -325,7 +325,14 @@ export class Queue {
     );
   }
 
-  private ensureView(): Promise<void> {
+  /**
+   * Check that the view exists with this SDK's definition, defining it on
+   * `404` when `defineView` is on. Never replaces a stored definition: a
+   * different one throws `QueueDefinitionMismatch`, a missing one with
+   * `defineView` off throws `ViewNotDefined`. The first success is cached per
+   * queue name on this client; `enqueue` and `work` also check it.
+   */
+  ensureView(): Promise<void> {
     const { shared } = this.core;
     shared.viewReady ??= this.checkView().catch((error) => {
       shared.viewReady = undefined;

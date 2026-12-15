@@ -10,6 +10,14 @@ export interface RetryConfig {
   backoffFactor: number;
   /** Maximum delay in milliseconds. Defaults to 10000. */
   maxDelay: number;
+  /**
+   * Milliseconds a call keeps resending while Core is restarting (see
+   * `isCoreRestarting`). These resends count against neither `maxRetries` nor
+   * the circuit breaker; once the window is spent the ordinary retries follow.
+   * Defaults to 20000, which covers a machine swap behind a gateway that holds
+   * each attempt for 6 s. `0` turns the ride-through off.
+   */
+  unavailableWindow?: number;
 }
 
 /** Circuit breaker configuration. */
@@ -32,7 +40,32 @@ export interface AllSourceConfigBase {
   circuitBreaker?: Partial<CircuitBreakerConfig>;
   /** Custom fetch function. Defaults to globalThis.fetch. */
   fetch?: typeof globalThis.fetch;
+  /**
+   * Send `Accept-Encoding: gzip`; fetch decodes a compressed answer. Defaults
+   * to true. A browser ignores the header and negotiates on its own.
+   */
+  gzip?: boolean;
+  /**
+   * WebSocket constructor for `eventStream` and `ProjectionWorker`. Defaults to
+   * the runtime's global `WebSocket` (Node 22+, Bun), which must accept
+   * `{ headers }` as its second argument to send the bearer.
+   */
+  webSocket?: WebSocketConstructor;
 }
+
+/** The subset of a WebSocket the event stream uses. */
+export interface WebSocketLike {
+  readonly readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: "open" | "close" | "error" | "message", listener: (event: never) => void): void;
+}
+
+/** Builds a WebSocket; `init.headers` carries `Authorization`. */
+export type WebSocketConstructor = new (
+  url: string,
+  init?: { headers?: Record<string, string> }
+) => WebSocketLike;
 
 /** Configuration options for the AllSource client: exactly one of `apiKey` or `credentials`. */
 export type AllSourceConfig = AllSourceConfigBase &
@@ -136,6 +169,54 @@ export interface QueryEventsParams {
   since_valid?: string;
   /** Valid-time upper bound on `valid_from`, inclusive (ISO 8601). */
   until_valid?: string;
+  /** Event-type prefix, e.g. `order.` matches `order.placed`. Exclusive with `event_type`. */
+  event_type_prefix?: string;
+  /** Exact matches on top-level payload fields, ANDed; sent as JSON. */
+  payload_filter?: Record<string, string>;
+  /** By `(timestamp, version)`. Core defaults to `asc`. */
+  order?: SortOrder;
+  /** Sent as `X-Allsource-Caller`, never as a query parameter. `^[a-z][a-z0-9_.]{0,63}$`. */
+  caller?: string;
+  /** Sent as `X-Allsource-Read-Id`. `queryEventsPaged` sets one per walk. */
+  read_id?: ReadId;
+}
+
+/** Sort direction for queries and listings. */
+export type SortOrder = "asc" | "desc";
+
+/**
+ * Identifies one read walk: every page of an `EventPaginator` carries the same
+ * id, so the server counts a walk's pages together. 16 lowercase hex characters.
+ */
+export class ReadId {
+  private constructor(private readonly value: string) {}
+
+  /** A new random id. */
+  static create(): ReadId {
+    const bytes = crypto.getRandomValues(new Uint8Array(8));
+    return new ReadId(Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""));
+  }
+
+  /** The id in `text`, or `undefined` unless it is exactly 16 lowercase hex characters. */
+  static parse(text: string): ReadId | undefined {
+    return /^[0-9a-f]{16}$/.test(text) ? new ReadId(text) : undefined;
+  }
+
+  toString(): string {
+    return this.value;
+  }
+}
+
+/** Response headers a caller needs to poll politely. Absent headers are `null`. */
+export interface ResponseMeta {
+  /** `ETag`, verbatim. */
+  etag: string | null;
+  /** `RateLimit` (IETF draft structured field), verbatim. */
+  rateLimit: string | null;
+  /** `RateLimit-Policy`, verbatim. */
+  rateLimitPolicy: string | null;
+  /** Length of the decoded body in bytes. */
+  bodyBytes: number | null;
 }
 
 /** Response from querying events. */
@@ -148,6 +229,8 @@ export interface QueryEventsResponse {
   entity_version?: number;
   /** `ETag` of the response, to pass as `ifNoneMatch` on the next read. */
   etag?: string;
+  /** Response headers and body size. */
+  meta?: ResponseMeta;
 }
 
 /** Options for a conditional read. */
@@ -530,6 +613,87 @@ export class AllSourceError extends Error {
   isRetryable(): boolean {
     return [408, 429, 500, 502, 503, 504].includes(this.status);
   }
+
+  /**
+   * The refusal code: `{"error": "<code>"}` from Core and the control plane,
+   * `{"error": {"code": "<code>"}}` from the Query Service.
+   */
+  get code(): string | undefined {
+    const body = this.body;
+    if (typeof body !== "object" || body === null) return undefined;
+    const error = (body as Record<string, unknown>).error;
+    if (typeof error === "string") return error;
+    if (typeof error === "object" && error !== null) {
+      const code = (error as Record<string, unknown>).code;
+      if (typeof code === "string") return code;
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether Core or a gateway answered `503 not_ready` or `503
+   * core_unavailable`: Core is restarting and no handler ran, so resending is
+   * safe for any method. A refused connection means the same; test any error
+   * with the exported `isCoreRestarting`.
+   */
+  isCoreRestarting(): boolean {
+    return this.status === 503 && (this.code === "not_ready" || this.code === "core_unavailable");
+  }
+
+  /**
+   * Whether a gateway's egress ledger was unreachable. The gateway can report
+   * this after Core ran the request, so only reads resend it.
+   */
+  isEgressLedgerUnavailable(): boolean {
+    return (
+      this.status === 503 &&
+      this.code === "egress_budget_unavailable" &&
+      isRecordWith(this.body, "reason", "ledger_unavailable")
+    );
+  }
+}
+
+function isRecordWith(body: unknown, key: string, value: string): boolean {
+  return typeof body === "object" && body !== null && (body as Record<string, unknown>)[key] === value;
+}
+
+/**
+ * The server answered well-formed but broke the API contract, so the client
+ * cannot make progress: a paginator saw a page repeat, or a reply lacked a
+ * required field.
+ */
+export class ProtocolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProtocolError";
+  }
+}
+
+/** Error from the event-stream WebSocket: connect, frame or transport. */
+export class WebSocketError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WebSocketError";
+  }
+}
+
+function connectionRefused(error: unknown): boolean {
+  for (let e: unknown = error, depth = 0; e && depth < 4; depth++) {
+    const code = (e as { code?: unknown }).code;
+    if (code === "ECONNREFUSED" || code === "ConnectionRefused") return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
+ * Whether `error` says Core is restarting and no handler can have run: the
+ * connection was refused, or the answer was `503 not_ready` / `503
+ * core_unavailable`.
+ */
+export function isCoreRestarting(error: unknown): boolean {
+  if (error instanceof AllSourceError) return error.isCoreRestarting();
+  return connectionRefused(error);
 }
 
 /** `409 version_conflict`: a read-model commit's `expected_revision` is stale. Not retried. */

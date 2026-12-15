@@ -171,7 +171,10 @@ describe("queryEvents", () => {
 
     const result = await client.queryEvents();
 
-    expect(result).toEqual(response);
+    expect(result).toEqual({
+      ...response,
+      meta: { etag: null, rateLimit: null, rateLimitPolicy: null, bodyBytes: 23 },
+    });
     const [url] = mockFetch.mock.calls[0] as [string];
     expect(url).toBe(`${MOCK_BASE_URL}/api/v1/events/query`);
   });

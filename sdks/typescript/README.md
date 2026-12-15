@@ -315,6 +315,49 @@ needs a key with `projections:write`.
 `nodeFieldProvenance(nodeId, field)` — declarative projections with per-field
 merge policies and provenance.
 
+### Paging, entities and streams
+
+```typescript
+for await (const page of client.queryEventsPaged({ event_type_prefix: "auth.org.", limit: 200 })) {
+  console.log(page.length);
+}
+const orgs = await client.listEntitiesPaged({ event_type_prefix: "auth.org." }).collectAll();
+```
+
+Paginators walk `limit`/`offset` and throw `ProtocolError` when the server
+repeats a page. `detectDuplicates`, `listProjections`, `listStreams`,
+`tenantStats` and the projection replay calls (`analyzeProjectionReplay`,
+`startProjectionReplay`, `listProjectionReplays`, `getProjectionReplay`,
+`cancelProjectionReplay`) cover the rest of Core's reads.
+
+### Consumers and projection workers
+
+`CoreClient` points at Core (`:3900`), `QueryClient` at the Query Service or
+gateway; both are `AllSourceClient`s. Against Core, a durable consumer can be
+polled (`registerConsumer`, `pollConsumerEvents`, `ackConsumer`) or streamed:
+
+```typescript
+import { CoreClient, ProjectionWorker } from "@allsourcedev/client";
+
+const core = new CoreClient({ baseUrl: "http://localhost:3900", apiKey: "ask_..." });
+const handle = await ProjectionWorker.builder<Record<string, number>>(core)
+  .name("order-totals")
+  .eventTypes(["order."])
+  .reducer((totals, event) => {
+    totals[event.entity_id] = (totals[event.entity_id] ?? 0) + 1;
+  })
+  .stateFlushEntities((totals) => Object.entries(totals))
+  .build()
+  .start();
+// ...
+await handle.stop();
+```
+
+The worker checkpoints during replay, so a restart replays only what came
+after, skips versions an entity already applied, and reconnects with backoff.
+`eventStream().connect(consumerId, filters)` gives the raw stream. Both use the
+runtime's `WebSocket` (Node 22+, Bun) or `config.webSocket`.
+
 ### `client.getHealth()` → `HealthResponse`
 
 Service health. Unauthenticated.
@@ -323,6 +366,10 @@ Service health. Unauthenticated.
 
 Every request goes through exponential-backoff retries (on 408/429/5xx and
 network errors) and a circuit breaker. Both are configurable via the constructor.
+While Core restarts (`503 not_ready` / `core_unavailable`, or a refused
+connection) calls keep resending for `retry.unavailableWindow` (20 s) without
+spending retries or tripping the breaker. `circuitState()` reads the breaker.
+Requests offer `Accept-Encoding: gzip`.
 
 ### Error handling
 

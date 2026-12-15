@@ -6,6 +6,57 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.31.1] — 2026-12-15
+
+Parity with the Rust SDK 0.31.1. The version jumps from 0.26.0 to line up
+with the other SDKs.
+
+### Added
+
+- `CoreClient` (Core, `:3900`) and `QueryClient` (Query Service or gateway,
+  `:3902`), both `AllSourceClient` subclasses; `AllSourceClient` is unchanged.
+- `circuitState()` reads the circuit breaker.
+- `listEntities` and `listEntitiesPaged`, `queryEventsPaged`: offset walks
+  (`EventPaginator`, `EntityPaginator`) with `nextPage`, `collectAll` and
+  `for await`. A page that repeats the previous page's first item throws
+  `ProtocolError` instead of looping. Every page of one event walk carries
+  the same `X-Allsource-Read-Id`.
+- `ReadId` and `QueryEventsParams.read_id`; `QueryEventsParams.caller`,
+  `event_type_prefix`, `payload_filter` and `order`. Caller and read id go
+  out as headers, never as query parameters.
+- `QueryEventsResponse.meta`: `etag`, `rateLimit`, `rateLimitPolicy`,
+  `bodyBytes`.
+- `getEntityEvents`, `getEventsByType`, `detectDuplicates`,
+  `listProjections`.
+- Projection replays: `analyzeProjectionReplay`, `startProjectionReplay`,
+  `listProjectionReplays`, `getProjectionReplay`, `cancelProjectionReplay`.
+- Durable consumers: `registerConsumer`, `getConsumer`,
+  `pollConsumerEvents`, `ackConsumer`, `saveCheckpoint`, `loadCheckpoint`.
+- `listStreams` (`withBytes`, `sort`, `limit`, `offset`) with `complete` and
+  the `incomplete` reason, and `tenantStats`.
+- `eventStream()` and `EventStreamClient`: Core's `/api/v1/events/stream`
+  over the runtime's `WebSocket` (or `config.webSocket`), with replay,
+  `replay_complete`, live and `lagged` items.
+- `ProjectionWorker`, `ProjectionWorkerBuilder` and `ProjectionHandle`:
+  durable consumer plus event stream, per-entity version dedup, replay
+  checkpoints, read-model state flush and reconnect backoff.
+- `RetryConfig.unavailableWindow` (default 20 s): a `503 not_ready` /
+  `core_unavailable` or a refused connection is resent until Core is back,
+  without spending `maxRetries` or counting towards the breaker; a GET also
+  waits out `503 egress_budget_unavailable` / `ledger_unavailable`.
+- `AllSourceError.isCoreRestarting()`, `isEgressLedgerUnavailable()` and
+  `code`; `isCoreRestarting(error)` for any thrown value.
+- `normalizeEventType`, applied by `ingestEvent` and `ingestBatch`.
+- `Queue.ensureView()` is public.
+- Requests send `Accept-Encoding: gzip`; `gzip: false` turns it off.
+
+### Changed
+
+- `ingestEvent` and `ingestBatch` normalize event types: `UserCreated` is
+  stored as `user.created`.
+- A refused connection is now resent for up to 20 s before the ordinary
+  retries; set `retry.unavailableWindow: 0` for the old behaviour.
+
 ## [0.26.0] — 2026-12-09
 
 Work queues on Core views. Each item is its own entity
