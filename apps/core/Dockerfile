@@ -94,9 +94,11 @@ COPY --from=planner /app/recipe.json recipe.json
 # one deadline allows. Exit 124 keeps the finished units for the next phase to
 # resume; any other failure stops the build. A pause kills the crates in
 # flight, so the window must outlast the slowest single crate (datafusion-sql
-# took ~100s at codegen-units=1). Pausable phases skip the registry export,
-# so 230s fits the 285s phase with the ~35s seed import.
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
+# took ~100s at codegen-units=1). Pausable phases skip the registry export.
+# This first phase also imports the seed and the chef layers, which took ~60s
+# on a cold runner, so it cooks for 170s; the resume phases below start from
+# the job's local cache and keep 230s of the 285s phase.
+RUN timeout -k 15 170 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
