@@ -144,6 +144,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [`api.all-source.xyz` subdomain setup](deployment/API_SUBDOMAIN_SETUP.md): pointing the public API subdomain at the gateway.
 - [Release guide](guides/RELEASE.md): the release workflow for the monorepo.
 - [Release procedure](guides/RELEASE_PROCEDURE.md): cutting a new release of the monorepo.
+- [SDK release](runbooks/SDK_RELEASE.md): `tooling/sdk-release` tags the TypeScript, Python and Go SDKs and `sdk-publish.yml` publishes them through npm and PyPI trusted publishing and the Go proxy; one-time publisher setup.
 - [Branch protection](guides/BRANCH_PROTECTION.md): branch protection settings.
 - [Quality gates setup](guides/QUALITY_GATES_SETUP.md): the quality gates configured for CI and pre-push.
 - [Quality gates](current/QUALITY_GATES.md): the CI and quality enforcement standards for Core.

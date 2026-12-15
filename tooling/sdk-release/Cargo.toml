@@ -1,0 +1,14 @@
+# Standalone crate, kept out of the root Cargo workspace (repo convention for
+# tooling/).
+[workspace]
+
+[package]
+name = "sdk-release"
+version = "0.1.0"
+edition = "2021"
+description = "Tags SDK releases and checks that npm, PyPI, the Go proxy and crates.io serve them."
+publish = false
+
+[dependencies]
+serde_json = "1"
+ureq = "3"
