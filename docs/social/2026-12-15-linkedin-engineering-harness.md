@@ -1,7 +1,7 @@
 # LinkedIn company post: engineering harness repositioning
 
 Status: published 2026-12-15 on the AllSource company page (`146657792`):
-https://www.linkedin.com/feed/update/urn:li:activity:7538565239559356428/
+https://www.linkedin.com/feed/update/urn:li:activity:7538569663065026560/
 Framework: PAS (problem, agitation, solution), the conversion post in the
 4-3-2-1 mix. The CTA points at a real asset: the runnable checkout example on
 https://www.all-source.xyz/#build-your-first-harness.
@@ -9,13 +9,16 @@ https://www.all-source.xyz/#build-your-first-harness.
 Facts come from `apps/web/src/components/sections/hero.tsx` and
 `harness-home.tsx` as of `6fb3e28b`. Published with the homepage link card.
 
+AllSource is what a team builds its harness with, not the harness itself. Copy
+that says "AllSource is a harness" misstates the product.
+
 ## Post
 
 A release stalls in production. Staging passed. The engineer who ran it has gone home, and the agent that helped has lost its context.
 
 The next person has to work out which check failed, which build it was, and what finally shipped. Usually that answer is spread across CI logs, a chat thread and someone's terminal history.
 
-We rebuilt all-source.xyz around that handoff. AllSource is now a self-service engineering harness:
+AllSource gives your team the parts to build its own release harness around that handoff:
 
 - Release rules and the checkout skill live in Git
 - Every release attempt, with its skill version and check results, goes into Prime, an event-sourced memory store

@@ -1,7 +1,8 @@
 # AllSource LinkedIn company page
 
 Published on 2026-09-30. Company ID: `146657792`. Repositioned on 2026-12-15
-to match the engineering-harness homepage (`apps/web/src/app/page.tsx`). Each
+to match the engineering-harness homepage (`apps/web/src/app/page.tsx`).
+AllSource is what teams build a harness with, never the harness itself. Each
 field below was read back from the admin edit page after saving.
 
 ## Page details
@@ -22,24 +23,24 @@ The public URL slug still says `event-store`. Changing it breaks existing links.
 
 ## Tagline
 
-Self-service engineering harness: from terminal to work delivered. Agent memory + event store for release evidence.
+Event store and agent memory for building your own engineering harness. From terminal to work delivered.
 
 ## Overview
 
-AllSource is a self-service engineering harness that takes work from the
-terminal to delivered.
+AllSource is the event store and agent memory teams use to build their own
+engineering harness, from terminal to work delivered.
 
-Keep release rules in Git, share approved skills across your team's coding
-agents, and keep release evidence in an event store. When a release stalls,
-the next engineer or a fresh agent can see which check failed and what finally
+Your team keeps release rules in Git and shares approved skills across its
+coding agents. AllSource keeps the release evidence. When a release stalls, the
+next engineer or a fresh agent can see which check failed and what finally
 shipped.
 
 • AllSource Core: a Rust event store that records changes as immutable events, with replay and point-in-time queries
 • AllSource Prime: graph, vector and temporal memory for AI agents over MCP. Hand a release to a new Claude Code or Codex session with the evidence attached
 • Share approved skills with Wolf Pack
 
-Start with the runnable checkout example: trace a change from a Git commit
-through staging and production, then hand the evidence to a fresh agent.
+Start with the runnable checkout example: build a release harness on your
+laptop, trace a change from a Git commit through staging and production, then hand the evidence to a fresh agent.
 Public source, documentation and runnable benchmarks explain the capabilities
 and their limits.
 
