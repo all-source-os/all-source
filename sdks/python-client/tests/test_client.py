@@ -21,6 +21,7 @@ from allsource_client import (
     SyncReset,
     SyncUpsert,
 )
+from allsource_client.retry import RetryConfig
 from tests.contract import load, respond
 
 
@@ -379,6 +380,9 @@ class TestSync:
     def test_rate_limit_without_retry_after_raises(
         self, client: AllSourceClient, httpx_mock: HTTPXMock
     ) -> None:
+        client = AllSourceClient(
+            api_key="test-key", base_url=BASE_URL, retry=RetryConfig(max_retries=0)
+        )
         httpx_mock.add_response(status_code=503, content=b"")
         sleeps: List[float] = []
         client._sleep = sleeps.append
@@ -393,6 +397,9 @@ class TestSync:
     def test_503_retry_after_is_honoured(
         self, client: AllSourceClient, httpx_mock: HTTPXMock
     ) -> None:
+        client = AllSourceClient(
+            api_key="test-key", base_url=BASE_URL, retry=RetryConfig(max_retries=0)
+        )
         httpx_mock.add_response(status_code=503, headers={"Retry-After": "2"}, content=b"")
         respond(httpx_mock, load("view_changes"))
         sleeps: List[float] = []
@@ -543,7 +550,8 @@ class TestErrorHandling:
         assert exc_info.value.status_code == 403
 
     def test_non_json_error(self, client: AllSourceClient, httpx_mock: HTTPXMock) -> None:
-        httpx_mock.add_response(status_code=502, text="bad gateway")
+        httpx_mock.add_response(status_code=502, text="bad gateway", is_reusable=True)
+        client._sleep = lambda _: None
 
         with pytest.raises(AllSourceError) as exc_info:
             client.list_views()

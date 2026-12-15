@@ -6,6 +6,70 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-15
+
+Parity with the Rust SDK 0.31.1, sync and async. The version jumps from 0.26.0
+to match the other SDKs.
+
+### Added
+
+- Retry and circuit breaking on every client call: `RetryConfig` (`max_retries`
+  3, `base_delay` 0.2 s, `backoff_factor` 2, `max_delay` 10 s), resending 408,
+  500, 502, 503, 504 and transport errors; `circuit_breaker_threshold` (5) and
+  `circuit_breaker_recovery` (30 s); `client.circuit_state()` returns a
+  `CircuitState`. A half-open breaker admits one probe, sent once.
+- Core-restart ride-through: `RetryConfig.unavailable_window` (20 s) keeps
+  resending a refused connection or `503 not_ready` / `core_unavailable`, and
+  for reads `503 egress_budget_unavailable` with reason `ledger_unavailable`,
+  with delays from 0.25 s doubling to 2 s, outside `max_retries` and the
+  breaker. `is_core_restarting(error)`, `AllSourceError.is_core_restarting()`
+  and `is_egress_ledger_unavailable()`, plus `is_retryable`, `is_server_error`,
+  `is_rate_limited`, `is_not_found`, `is_bad_request`, `is_unauthorized`,
+  `is_circuit_open`.
+- Rate-limit fast-fail: a 429, or a 503 naming a refusal `scope`, is never
+  resent or counted by the breaker; while its `Retry-After` runs every call
+  fails with `RateLimitedError` without a request. `RateLimitedError.scope`.
+  `CircuitOpenError`, `ProtocolError`.
+- `list_entities`, `list_entities_paged` (`EntityPaginator`),
+  `query_events_paged` (`EventPaginator`, one `ReadId` per walk) and
+  `detect_duplicates`. A paginator stops on `has_more: false` or a short page,
+  and raises `ProtocolError` instead of looping when a server ignores `offset`.
+- Projections and replays: `list_projections`, `analyze_projection_replay`,
+  `start_projection_replay`, `list_projection_replays`,
+  `get_projection_replay`, `cancel_projection_replay`.
+- Durable consumers: `register_consumer`, `get_consumer`,
+  `poll_consumer_events`, `ack_consumer`, `save_checkpoint`, `load_checkpoint`.
+- `list_streams` (`with_bytes`, `sort`, `limit`, `offset`) with `complete` and
+  the `incomplete` reason (`bytes_unavailable`, `completeness_unknown`,
+  `scan_interrupted` or Core's own), and `tenant_stats`.
+- `EventStreamClient` / `SyncEventStreamClient` over
+  `/api/v1/events/stream?consumer_id=`, yielding `StreamedEvent`,
+  `ReplayComplete` and `Lagged`; needs the new `ws` extra
+  (`pip install 'allsource-client[ws]'`).
+- `AsyncProjectionWorker` / `ProjectionWorker` (a background thread): durable
+  consumer, reducer with per-entity version dedup, checkpoints every
+  `checkpoint_interval` replay events and at `replay_complete`, optional state
+  flush into the read model named after the worker, reconnect with backoff
+  (0.1 s doubling to 30 s). Handles expose `state`, `current_position`,
+  `is_caught_up`, `get_state(entity_id)`, `error` and `stop()`.
+- `ReadId` and `query_events(read_id=..., caller=...)`, sent as
+  `X-Allsource-Read-Id` and `X-Allsource-Caller`. A client-wide `caller`
+  argument sends `X-Allsource-Caller` on every request.
+- `ResponseMeta` (`etag`, `rate_limit`, `rate_limit_policy`, `body_bytes`) on
+  `EventList.meta`, and on `NotModified.meta` for a 304 from `query_events`.
+- `normalize_event_type`, applied by `ingest` and `ingest_batch`.
+- `Queue.ensure_view()` / `AsyncQueue.ensure_view()`, `view_entities`,
+  `get_entity_events`, and the `CoreClient` / `QueryClient` (and `Async*`)
+  names for the two deployment targets; each is a full client.
+
+### Changed
+
+- Every call except queue and client-key requests now retries as above. A bare
+  503 (no `scope`) is resent with backoff before it surfaces as
+  `RateLimitedError`; pass `retry=RetryConfig(max_retries=0)` for the old
+  single attempt.
+- Callers `unattributed`, `other` and `invalid` are refused before sending.
+
 ## [0.26.0] - 2026-12-09
 
 Work queues on Core views, sync and async. Each item is its own entity

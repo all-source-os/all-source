@@ -16,7 +16,10 @@ from urllib.parse import quote
 
 import httpx
 
+from allsource_client.models import ReadId
+from allsource_client.normalize import normalize_event_type
 from allsource_client.types import (
+    ResponseMeta,
     AllSourceError,
     EntityState,
     EpochChangedError,
@@ -54,6 +57,9 @@ RETRY_AFTER_STATUSES = (429, 503)
 
 _VIEW_NAME = re.compile(r"^[a-z0-9_-]{1,48}$")
 _CALLER = re.compile(r"^[a-z][a-z0-9_.]{0,63}$")
+RESERVED_CALLERS = ("unattributed", "other", "invalid")
+CALLER_HEADER = "X-Allsource-Caller"
+READ_ID_HEADER = "X-Allsource-Read-Id"
 
 
 @dataclass(frozen=True)
@@ -188,12 +194,20 @@ def _data(result: Any) -> Any:
 # --- Events ---
 
 
+def check_caller(caller: str) -> str:
+    """Refuse a caller the gateway and Core would count as `invalid`."""
+    if not _CALLER.fullmatch(caller) or caller in RESERVED_CALLERS:
+        raise ValueError(
+            f"caller must match ^[a-z][a-z0-9_.]{{0,63}}$ and not be "
+            f"unattributed, other or invalid, got {caller!r}"
+        )
+    return caller
+
+
 def caller_headers(caller: Optional[str]) -> Dict[str, str]:
     if caller is None:
         return {}
-    if not _CALLER.fullmatch(caller):
-        raise ValueError(f"caller must match ^[a-z][a-z0-9_.]{{0,63}}$, got {caller!r}")
-    return {"X-Allsource-Caller": caller}
+    return {CALLER_HEADER: check_caller(caller)}
 
 
 def ingest_request(
@@ -206,7 +220,11 @@ def ingest_request(
     expected_version: Optional[int] = None,
     caller: Optional[str] = None,
 ) -> Request:
-    body: Dict[str, Any] = {"event_type": event_type, "entity_id": entity_id, "payload": payload}
+    body: Dict[str, Any] = {
+        "event_type": normalize_event_type(event_type),
+        "entity_id": entity_id,
+        "payload": payload,
+    }
     if valid_from is not None:
         body["valid_from"] = valid_from
     if valid_to is not None:
@@ -236,7 +254,13 @@ def parse_ingest(response: httpx.Response, sent: Mapping[str, Any]) -> Event:
 
 
 def ingest_batch_request(events: List[Dict[str, Any]]) -> Request:
-    return Request("POST", "/api/v1/events/batch", body={"events": events})
+    normalized = [
+        {**event, "event_type": normalize_event_type(str(event["event_type"]))}
+        if "event_type" in event
+        else dict(event)
+        for event in events
+    ]
+    return Request("POST", "/api/v1/events/batch", body={"events": normalized})
 
 
 def parse_ingest_batch(response: httpx.Response, sent: List[Dict[str, Any]]) -> List[Event]:
@@ -263,7 +287,12 @@ def query_events_request(
     limit: Optional[int] = None,
     offset: Optional[int] = None,
     if_none_match: Optional[str] = None,
+    caller: Optional[str] = None,
+    read_id: Optional[ReadId] = None,
 ) -> Request:
+    headers = {**_conditional(if_none_match), **caller_headers(caller)}
+    if read_id is not None:
+        headers[READ_ID_HEADER] = str(read_id)
     params: Dict[str, str] = {}
     if event_type is not None:
         params["event_type"] = event_type
@@ -291,16 +320,16 @@ def query_events_request(
         params["limit"] = str(limit)
     if offset is not None:
         params["offset"] = str(offset)
-    return Request(
-        "GET", "/api/v1/events/query", params=params, headers=_conditional(if_none_match)
-    )
+    return Request("GET", "/api/v1/events/query", params=params, headers=headers)
 
 
 def parse_query_events(response: httpx.Response) -> Union[EventList, NotModified]:
     if response.status_code == 304:
-        return NotModified(etag=response.headers.get("ETag"))
+        meta = ResponseMeta.from_headers(response.headers)
+        return NotModified(etag=meta.etag, meta=meta)
     result = _data(parse_json(response))
-    return EventList.from_dict(result if isinstance(result, dict) else {}, response.headers.get("ETag"))
+    meta = ResponseMeta.from_headers(response.headers, body_bytes=len(response.content))
+    return EventList.from_dict(result if isinstance(result, dict) else {}, meta.etag, meta)
 
 
 def entity_state_request(

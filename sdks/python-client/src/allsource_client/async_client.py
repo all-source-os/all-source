@@ -20,9 +20,24 @@ from typing import (
 
 import httpx
 
+from allsource_client import _listing as listing
 from allsource_client import _protocol as proto
 from allsource_client._queue_core import QueueRequest
 from allsource_client.async_queue import AsyncQueue
+from allsource_client.models import (
+    ConsumerEvent,
+    ConsumerState,
+    DetectDuplicatesResponse,
+    ListEntitiesResponse,
+    ListStreamsResponse,
+    ProjectionReplayAnalysis,
+    ProjectionReplayRun,
+    ProjectionsResponse,
+    ReadId,
+    TenantStats,
+)
+from allsource_client.paginate import AsyncEntityPaginator, AsyncEventPaginator
+from allsource_client.retry import CircuitBreaker, CircuitState, RetryConfig, RetryPolicy
 from allsource_client.queue import SharedState
 from allsource_client.credentials import AsyncCredentialProvider, ProviderAuth, require_one_credential
 from allsource_client.fold import EventFolder, fold_events
@@ -42,6 +57,7 @@ from allsource_client.types import (
     ReadModelPage,
     SyncItem,
     ViewChanges,
+    ViewEntitiesPage,
     ViewInfo,
     ViewLatest,
     ViewNotFound,
@@ -98,6 +114,9 @@ class AllSourceAsyncClient:
     return a string or an awaitable of one; it is called on every request
     attempt, retries included, and its value is sent as
     `Authorization: Bearer <token>`.
+
+    Retry, Core-restart ride-through, circuit breaking, rate-limit fast-fail,
+    `caller` and gzip behave as on `AllSourceClient`.
     """
 
     def __init__(
@@ -107,15 +126,22 @@ class AllSourceAsyncClient:
         timeout: float = 30.0,
         *,
         credential_provider: Optional[AsyncCredentialProvider] = None,
+        retry: Optional[RetryConfig] = None,
+        circuit_breaker_threshold: int = 5,
+        circuit_breaker_recovery: float = 30.0,
+        caller: Optional[str] = None,
     ) -> None:
         require_one_credential(api_key, credential_provider)
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json", **proto.caller_headers(caller)}
         auth: Optional[httpx.Auth] = None
         if credential_provider is not None:
             auth = ProviderAuth(credential_provider)
         else:
             headers["Authorization"] = f"Bearer {api_key}"
         self._base_url = base_url.rstrip("/")
+        self._credential: Union[str, AsyncCredentialProvider] = (
+            credential_provider if credential_provider is not None else str(api_key)
+        )
         self._http = httpx.AsyncClient(
             base_url=self._base_url,
             headers=headers,
@@ -124,6 +150,14 @@ class AllSourceAsyncClient:
         )
         self._sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
         self._queues: Dict[str, SharedState] = {}
+        self._policy = RetryPolicy(
+            retry or RetryConfig(),
+            CircuitBreaker(circuit_breaker_threshold, circuit_breaker_recovery),
+        )
+
+    def circuit_state(self) -> CircuitState:
+        """The circuit breaker's current state."""
+        return self._policy.breaker.state()
 
     async def close(self) -> None:
         """Close the underlying HTTP connection."""
@@ -136,13 +170,28 @@ class AllSourceAsyncClient:
         await self.close()
 
     async def _send(self, request: proto.Request) -> httpx.Response:
-        return await self._http.request(
-            request.method,
-            request.path,
-            params=request.params or None,
-            json=request.body,
-            headers=request.headers or None,
-        )
+        run = self._policy.begin(request.method)
+        try:
+            while True:
+                try:
+                    response = await self._http.request(
+                        request.method,
+                        request.path,
+                        params=request.params or None,
+                        json=request.body,
+                        headers=request.headers or None,
+                    )
+                except httpx.TransportError as error:
+                    delay = run.failed(error)
+                    if delay is None:
+                        raise
+                else:
+                    delay = run.answered(response)
+                    if delay is None:
+                        return response
+                await self._sleep(delay)
+        finally:
+            run.close()
 
     async def _send_queue(self, request: QueueRequest) -> httpx.Response:
         """Send once with the measured body bytes; queues never retry at this layer."""
@@ -161,8 +210,8 @@ class AllSourceAsyncClient:
     def _queue_shared(self, name: str) -> SharedState:
         return self._queues.setdefault(name, SharedState())
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
-        return proto.parse_json(await self._http.request(method, path, **kwargs))
+    async def _request(self, method: str, path: str, json: Any = None) -> Any:
+        return proto.parse_json(await self._send(proto.Request(method, path, body=json)))
 
     # --- Work queues ---
 
@@ -211,9 +260,10 @@ class AllSourceAsyncClient:
         self,
         events: List[Dict[str, Any]],
     ) -> List[Event]:
-        """Ingest a batch of events."""
-        response = await self._send(proto.ingest_batch_request(events))
-        return proto.parse_ingest_batch(response, events)
+        """Ingest a batch of events; event types are normalized as on `AllSourceClient`."""
+        request = proto.ingest_batch_request(events)
+        sent = request.body["events"] if isinstance(request.body, dict) else events
+        return proto.parse_ingest_batch(await self._send(request), sent)
 
     async def query_events(
         self,
@@ -232,11 +282,15 @@ class AllSourceAsyncClient:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         if_none_match: Optional[str] = None,
+        caller: Optional[str] = None,
+        read_id: Optional[ReadId] = None,
     ) -> Union[EventList, NotModified]:
         """Query events. `entity_version` is set when filtering by `entity_id`.
 
         `since`, `until` and `as_of` bound record time; the `*_valid` arguments bound valid time.
-        Returns `NotModified` when `if_none_match` still matches.
+        Returns `NotModified` when `if_none_match` still matches. The response
+        headers are in `.meta`. `caller` overrides the client's
+        `X-Allsource-Caller`; `read_id` is sent as `X-Allsource-Read-Id`.
         """
         request = proto.query_events_request(
             event_type=event_type,
@@ -253,8 +307,27 @@ class AllSourceAsyncClient:
             limit=limit,
             offset=offset,
             if_none_match=if_none_match,
+            caller=caller,
+            read_id=read_id,
         )
         return proto.parse_query_events(await self._send(request))
+
+    def query_events_paged(
+        self,
+        *,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+        read_id: Optional[ReadId] = None,
+        **filters: Any,
+    ) -> AsyncEventPaginator:
+        """Walk `query_events` page by page.
+
+        `limit` (default 100) is the page size and `offset` the starting offset;
+        `filters` are the other `query_events` arguments. Every page carries the
+        same `read_id`, a fresh one unless given.
+        """
+        return AsyncEventPaginator(self, filters, limit, offset, read_id)
+
 
     async def query(
         self,
@@ -285,6 +358,132 @@ class AllSourceAsyncClient:
     async def get_events_by_entity(self, entity_id: str) -> EventList:
         """Get all events for a specific entity."""
         return await self.query(entity_id=entity_id)
+
+    get_entity_events = get_events_by_entity
+
+    # --- Entities ---
+
+    async def list_entities(
+        self,
+        *,
+        event_type_prefix: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+        order: Optional[str] = None,
+    ) -> ListEntitiesResponse:
+        """Distinct entities, most recently active first unless `order="asc"`.
+
+        The order is total (ties broken by `entity_id`), so `limit`/`offset`
+        paging is stable; see `list_entities_paged`.
+        """
+        request = listing.list_entities_request(
+            event_type_prefix=event_type_prefix, limit=limit, offset=offset, order=order
+        )
+        return listing.parse_list_entities(await self._send(request))
+
+    def list_entities_paged(
+        self,
+        *,
+        event_type_prefix: Optional[str] = None,
+        order: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> AsyncEntityPaginator:
+        """Walk `list_entities` page by page; `limit` (default 100) is the page size."""
+        filters = {"event_type_prefix": event_type_prefix, "order": order}
+        return AsyncEntityPaginator(self, filters, limit, offset)
+
+    async def detect_duplicates(
+        self,
+        event_type_prefix: str,
+        group_by: str,
+        *,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> DetectDuplicatesResponse:
+        """Entities sharing the values of the `group_by` payload fields, within `event_type_prefix`."""
+        request = listing.detect_duplicates_request(
+            event_type_prefix, group_by, limit=limit, offset=offset
+        )
+        return listing.parse_detect_duplicates(await self._send(request))
+
+    # --- Projections and replays ---
+
+    async def list_projections(self) -> ProjectionsResponse:
+        return listing.parse_projections(await self._send(listing.list_projections_request()))
+
+    async def analyze_projection_replay(self, projection_name: str) -> ProjectionReplayAnalysis:
+        """Analyze one enabled tenant projection without changing events or state."""
+        request = listing.replay_preview_request(projection_name)
+        return listing.parse_replay_analysis(await self._send(request))
+
+    async def start_projection_replay(self, projection_name: str) -> ProjectionReplayRun:
+        """Start an atomic rebuild of one enabled tenant projection."""
+        request = listing.replay_start_request(projection_name)
+        return listing.parse_replay_run(await self._send(request))
+
+    async def list_projection_replays(self) -> List[ProjectionReplayRun]:
+        """The authenticated tenant's replay runs."""
+        return listing.parse_replay_runs(await self._send(listing.replay_list_request()))
+
+    async def get_projection_replay(self, replay_id: str) -> ProjectionReplayRun:
+        return listing.parse_replay_run(await self._send(listing.replay_get_request(replay_id)))
+
+    async def cancel_projection_replay(self, replay_id: str) -> ProjectionReplayRun:
+        """Cancel a running rebuild without publishing its partial generation."""
+        return listing.parse_replay_run(await self._send(listing.replay_cancel_request(replay_id)))
+
+    # --- Durable consumers ---
+
+    async def register_consumer(
+        self, consumer_id: str, event_type_filters: Sequence[str] = ()
+    ) -> ConsumerState:
+        """Register a durable consumer; Core tracks its WAL position server-side."""
+        request = listing.register_consumer_request(consumer_id, event_type_filters)
+        return listing.parse_consumer(await self._send(request))
+
+    async def get_consumer(self, consumer_id: str) -> ConsumerState:
+        return listing.parse_consumer(await self._send(listing.get_consumer_request(consumer_id)))
+
+    async def poll_consumer_events(
+        self, consumer_id: str, limit: Optional[int] = None
+    ) -> List[ConsumerEvent]:
+        """Events since the consumer's last ack. Unacked, the next poll returns them again."""
+        request = listing.poll_consumer_request(consumer_id, limit)
+        return listing.parse_consumer_events(await self._send(request))
+
+    async def ack_consumer(self, consumer_id: str, position: int) -> None:
+        """Advance the consumer's cursor to `position`; reconnects replay from `position + 1`."""
+        proto.parse_json(await self._send(listing.ack_consumer_request(consumer_id, position)))
+
+    async def save_checkpoint(self, worker_name: str, position: int) -> None:
+        """Persist a projection worker's checkpoint: an ack of `position`."""
+        await self.ack_consumer(worker_name, position)
+
+    async def load_checkpoint(self, worker_name: str) -> Optional[int]:
+        """A worker's last checkpoint; `None` for a fresh worker."""
+        return (await self.get_consumer(worker_name)).cursor_position
+
+    # --- Streams ---
+
+    async def list_streams(
+        self,
+        *,
+        with_bytes: bool = False,
+        sort: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> ListStreamsResponse:
+        """The calling tenant's streams. `with_bytes` sizes each; `sort` is `events` or `bytes`."""
+        request = listing.list_streams_request(
+            with_bytes=with_bytes, sort=sort, limit=limit, offset=offset
+        )
+        return listing.parse_list_streams(await self._send(request), with_bytes)
+
+    async def tenant_stats(self) -> TenantStats:
+        """Per-event-type counts and the time range of the calling tenant's events."""
+        return listing.parse_tenant_stats(await self._send(listing.tenant_stats_request()))
+
 
     async def get_events_by_type(self, event_type: str) -> EventList:
         """Get all events of a specific type."""
@@ -402,6 +601,18 @@ class AllSourceAsyncClient:
                 return
             after = page.next
 
+    async def view_entities(
+        self,
+        view: str,
+        *,
+        prefix: Optional[str] = None,
+        after: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> ViewEntitiesPage:
+        """One page of a view's rows; pass `page.next` as `after` for the next."""
+        request = proto.view_entities_request(view, prefix=prefix, after=after, limit=limit)
+        return proto.parse_view_entities(await self._send(request))
+
     async def view_changes(
         self,
         view: str,
@@ -445,6 +656,7 @@ class AllSourceAsyncClient:
             delay = proto.retry_after_delay(response)
             if delay is not None:
                 await self._sleep(delay)
+                self._policy.forget_rate_limit()
                 continue
             for item in plan.accept(response):
                 yield item
@@ -549,3 +761,11 @@ class AllSourceAsyncClient:
     async def health(self) -> Dict[str, Any]:
         """Check API health."""
         return await self._request("GET", "/health")  # type: ignore[no-any-return]
+
+
+class AsyncQueryClient(AllSourceAsyncClient):
+    """`QueryClient` on the async client: traffic through the Query Service or gateway."""
+
+
+class AsyncCoreClient(AllSourceAsyncClient):
+    """`CoreClient` on the async client: straight at Core, one hop."""

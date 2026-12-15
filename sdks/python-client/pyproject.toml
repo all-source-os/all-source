@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "allsource-client"
-version = "0.26.0"
+version = "0.31.1"
 description = "Python SDK for AllSource Event Store"
 readme = "README.md"
 license = "MIT"
@@ -26,7 +26,9 @@ dependencies = ["httpx>=0.25.0"]
 
 [project.optional-dependencies]
 assertion = ["cryptography>=41"]
+ws = ["websockets>=13"]
 dev = [
+    "websockets>=13",
     "pytest>=7.0",
     "pytest-asyncio>=0.21",
     "pytest-httpx>=0.30",

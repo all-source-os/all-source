@@ -2,8 +2,58 @@
 
 from typing import TYPE_CHECKING, Any
 
-from allsource_client.client import AllSourceClient, ReadModel
-from allsource_client.async_client import AllSourceAsyncClient, AsyncReadModel
+from allsource_client.client import AllSourceClient, CoreClient, QueryClient, ReadModel
+from allsource_client.async_client import (
+    AllSourceAsyncClient,
+    AsyncCoreClient,
+    AsyncQueryClient,
+    AsyncReadModel,
+)
+from allsource_client.models import (
+    ConsumerEvent,
+    ConsumerState,
+    DetectDuplicatesResponse,
+    DuplicateGroup,
+    EntitySummary,
+    ListEntitiesResponse,
+    ListStreamsResponse,
+    Projection,
+    ProjectionReplayAnalysis,
+    ProjectionReplayCheck,
+    ProjectionReplayEntity,
+    ProjectionReplayEventType,
+    ProjectionReplayRun,
+    ProjectionsResponse,
+    ReadId,
+    StreamInfo,
+    TenantStats,
+)
+from allsource_client.normalize import normalize_event_type
+from allsource_client.paginate import (
+    AsyncEntityPaginator,
+    AsyncEventPaginator,
+    EntityPaginator,
+    EventPaginator,
+)
+from allsource_client.projection_worker import (
+    AsyncProjectionHandle,
+    AsyncProjectionWorker,
+    ProjectionHandle,
+    ProjectionWorker,
+)
+from allsource_client.retry import CircuitBreaker, CircuitState, RetryConfig, is_core_restarting
+from allsource_client.ws import (
+    EventStream,
+    EventStreamClient,
+    Lagged,
+    ReplayComplete,
+    StreamedEvent,
+    StreamError,
+    StreamItem,
+    StreamMode,
+    SyncEventStream,
+    SyncEventStreamClient,
+)
 from allsource_client.credentials import AsyncCredentialProvider, CredentialProvider
 from allsource_client.fold import EventFolder, fold_events
 from allsource_client.queue import Job, Queue
@@ -12,6 +62,9 @@ from allsource_client._queue_core import QueueEnqueued, QueuePage, QueueRow, Swe
 from allsource_client.types import (
     LEGACY_KEY_SUNSET,
     AllSourceError,
+    CircuitOpenError,
+    ProtocolError,
+    ResponseMeta,
     AlreadyEnqueued,
     EventRejected,
     InvalidQueueInput,
@@ -117,6 +170,53 @@ __all__ = [
     "OutcomeUnknown",
     "QuotaExceeded",
     "EventRejected",
+    "CoreClient",
+    "QueryClient",
+    "AsyncCoreClient",
+    "AsyncQueryClient",
+    "ConsumerEvent",
+    "ConsumerState",
+    "DetectDuplicatesResponse",
+    "DuplicateGroup",
+    "EntitySummary",
+    "ListEntitiesResponse",
+    "ListStreamsResponse",
+    "Projection",
+    "ProjectionReplayAnalysis",
+    "ProjectionReplayCheck",
+    "ProjectionReplayEntity",
+    "ProjectionReplayEventType",
+    "ProjectionReplayRun",
+    "ProjectionsResponse",
+    "ReadId",
+    "StreamInfo",
+    "TenantStats",
+    "normalize_event_type",
+    "EventPaginator",
+    "EntityPaginator",
+    "AsyncEventPaginator",
+    "AsyncEntityPaginator",
+    "ProjectionWorker",
+    "ProjectionHandle",
+    "AsyncProjectionWorker",
+    "AsyncProjectionHandle",
+    "RetryConfig",
+    "CircuitBreaker",
+    "CircuitState",
+    "is_core_restarting",
+    "EventStreamClient",
+    "EventStream",
+    "SyncEventStreamClient",
+    "SyncEventStream",
+    "StreamItem",
+    "StreamedEvent",
+    "StreamMode",
+    "ReplayComplete",
+    "Lagged",
+    "StreamError",
+    "CircuitOpenError",
+    "ProtocolError",
+    "ResponseMeta",
 ]
 
 if TYPE_CHECKING:

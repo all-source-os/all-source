@@ -76,7 +76,8 @@ class TestSyncProvider:
 
         items = list(client.sync("ops_status", checkpoint=61, wait=0, follow=False))
 
-        assert sleeps == [1.0]
+        # A bare 503 is a server error: the transport resends it after its first backoff.
+        assert sleeps == [0.2]
         assert items[-1] == SyncCheckpoint(revision=62, generation=2)
         requests = httpx_mock.get_requests()
         assert [r.headers["Authorization"] for r in requests] == [

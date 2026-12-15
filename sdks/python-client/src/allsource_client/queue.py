@@ -98,6 +98,17 @@ class Queue:
     def lanes(self) -> Tuple[str, ...]:
         return tuple(self._core.lanes)
 
+    def ensure_view(self) -> None:
+        """Check that the view `queue_<name>` exists with this SDK's definition.
+
+        Defines it on `404` when `define_view` is on; never replaces a stored
+        definition. A different one raises `QueueDefinitionMismatch`, a missing
+        one with `define_view` off raises `ViewNotDefined`. The first success is
+        cached for every queue on this client with this name, which `enqueue`
+        and `work` also check.
+        """
+        self._handle(core.EnsureView())
+
     # --- Effects ---
 
     def _handle(self, effect: core.Effect) -> Any:

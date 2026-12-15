@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Union
 
 
@@ -25,6 +25,102 @@ class AllSourceError(Exception):
     def reason(self) -> Optional[str]:
         """The gateway's refusal reason (e.g. `legacy_key_sunset`), when the body carries one."""
         return body_reason(self.body)
+
+    def is_unauthorized(self) -> bool:
+        return self.status_code == 401
+
+    def is_bad_request(self) -> bool:
+        return self.status_code == 400
+
+    def is_not_found(self) -> bool:
+        return self.status_code == 404
+
+    def is_rate_limited(self) -> bool:
+        """A `429`, or a `503` whose body names a refusal `scope`."""
+        return is_rate_limit_refusal(self.status_code, refusal_scope(self.body))
+
+    def is_server_error(self) -> bool:
+        """A 5xx that is not a capacity refusal."""
+        return self.status_code >= 500 and not self.is_rate_limited()
+
+    def is_circuit_open(self) -> bool:
+        return False
+
+    def is_retryable(self) -> bool:
+        """A transient status that may succeed when resent."""
+        return self.status_code in RETRYABLE_STATUSES and not self.is_rate_limited()
+
+    def is_core_restarting(self) -> bool:
+        """`503 not_ready` or `503 core_unavailable`: no handler ran, so any method may be resent.
+
+        A refused connection means the same; it surfaces as `httpx.ConnectError`,
+        which `allsource_client.is_core_restarting` also recognises.
+        """
+        return self.status_code == 503 and error_code(self.body) in RESTART_CODES
+
+    def is_egress_ledger_unavailable(self) -> bool:
+        """`503 egress_budget_unavailable` with reason `ledger_unavailable`.
+
+        A gateway can report this after Core ran the request, so only reads resend it.
+        """
+        return (
+            self.status_code == 503
+            and error_code(self.body) == "egress_budget_unavailable"
+            and isinstance(self.body, dict)
+            and self.body.get("reason") == "ledger_unavailable"
+        )
+
+
+RETRYABLE_STATUSES = (408, 500, 502, 503, 504)
+RESTART_CODES = ("not_ready", "core_unavailable")
+
+
+def error_code(body: Any) -> Optional[str]:
+    """`{"error": "<code>"}` from Core and the control plane, `{"error": {"code": ...}}` from the Query Service."""
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if isinstance(error, str):
+        return error
+    if isinstance(error, dict) and isinstance(error.get("code"), str):
+        return str(error["code"])
+    return None
+
+
+def refusal_scope(body: Any) -> Optional[str]:
+    """The refusal `scope` from a rate-limit body, top level or under `error`."""
+    if not isinstance(body, dict):
+        return None
+    scope = body.get("scope")
+    if scope is None and isinstance(body.get("error"), dict):
+        scope = body["error"].get("scope")
+    return scope if isinstance(scope, str) else None
+
+
+def is_rate_limit_refusal(status: int, scope: Optional[str]) -> bool:
+    """A 429 always; a 503 only when the body names a refusal `scope`."""
+    return status == 429 or (status == 503 and scope is not None)
+
+
+class ProtocolError(AllSourceError):
+    """The server answered well-formed but broke the API contract, so the client cannot progress."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("protocol", message)
+
+
+class CircuitOpenError(AllSourceError):
+    """The circuit breaker is open: calls fail fast for `retry_after_secs`."""
+
+    def __init__(self, retry_after_secs: int) -> None:
+        super().__init__(
+            "circuit_open",
+            f"circuit breaker open: backend unavailable, retry after {retry_after_secs}s",
+        )
+        self.retry_after_secs = retry_after_secs
+
+    def is_circuit_open(self) -> bool:
+        return True
 
 
 def body_reason(body: Any) -> Optional[str]:
@@ -102,7 +198,12 @@ class InvalidViewError(AllSourceError):
 
 
 class RateLimitedError(AllSourceError):
-    """`429` or `503`; `retry_after` is in seconds when the server sent one."""
+    """`429` or `503`; `retry_after` is in seconds when the server sent one.
+
+    `scope` is the refusal scope (`tenant`, `global_fair_share`, `global`) when
+    the body names one. A `503` without a scope is a server error that was
+    already retried; `is_rate_limited()` tells the two apart.
+    """
 
     def __init__(
         self,
@@ -111,9 +212,11 @@ class RateLimitedError(AllSourceError):
         status_code: int,
         retry_after: Optional[float],
         body: Optional[Any] = None,
+        scope: Optional[str] = None,
     ) -> None:
         super().__init__(code, message, status_code, body)
         self.retry_after = retry_after
+        self.scope = scope if scope is not None else refusal_scope(body)
 
 
 class QueueError(AllSourceError):
@@ -217,10 +320,37 @@ class EventRejected(QueueError):
 
 
 @dataclass(frozen=True)
+class ResponseMeta:
+    """Response headers a caller needs to poll politely.
+
+    `etag`, `rate_limit` (`RateLimit`) and `rate_limit_policy` (`RateLimit-Policy`)
+    are verbatim. `body_bytes` is the decoded body length, `None` on a 304.
+    """
+
+    etag: Optional[str] = None
+    rate_limit: Optional[str] = None
+    rate_limit_policy: Optional[str] = None
+    body_bytes: Optional[int] = None
+
+    @classmethod
+    def from_headers(cls, headers: Mapping[str, str], body_bytes: Optional[int] = None) -> ResponseMeta:
+        return cls(
+            etag=headers.get("etag"),
+            rate_limit=headers.get("ratelimit"),
+            rate_limit_policy=headers.get("ratelimit-policy"),
+            body_bytes=body_bytes,
+        )
+
+
+@dataclass(frozen=True)
 class NotModified:
-    """`304 Not Modified`: the state behind `etag` is unchanged."""
+    """`304 Not Modified`: the state behind `etag` is unchanged.
+
+    `meta` carries the 304's own headers where the call reports them.
+    """
 
     etag: Optional[str]
+    meta: Optional[ResponseMeta] = field(default=None, compare=False)
 
 
 @dataclass
@@ -264,9 +394,17 @@ class EventList:
     has_more: bool = False
     entity_version: Optional[int] = None
     etag: Optional[str] = None
+    meta: Optional[ResponseMeta] = field(default=None, compare=False)
+    has_more_reported: bool = field(default=False, compare=False)
+    """False when an older Core sent no `has_more`, so `has_more` is a guess."""
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any], etag: Optional[str] = None) -> EventList:
+    def from_dict(
+        cls,
+        data: Dict[str, Any],
+        etag: Optional[str] = None,
+        meta: Optional[ResponseMeta] = None,
+    ) -> EventList:
         events_data = data.get("events", data.get("data", []))
         return cls(
             events=[Event.from_dict(e) for e in events_data],
@@ -275,6 +413,8 @@ class EventList:
             has_more=bool(data.get("has_more", False)),
             entity_version=data.get("entity_version"),
             etag=etag,
+            meta=meta,
+            has_more_reported=isinstance(data.get("has_more"), bool),
         )
 
 
