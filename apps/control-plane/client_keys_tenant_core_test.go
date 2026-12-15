@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,8 +133,10 @@ func revokeProof(t *testing.T, f clientKeyFixture, jti string) map[string]string
 
 func errorCode(t *testing.T, recorder *httptest.ResponseRecorder) string {
 	t.Helper()
-	code, _ := decodeBody(t, recorder)["error"].(string)
-	return code
+	if code, ok := decodeBody(t, recorder)["error"].(string); ok {
+		return code
+	}
+	return ""
 }
 
 func publicRegistration(t *testing.T, f clientKeyFixture, scopes ...string) string {
@@ -239,42 +242,42 @@ func TestKeyRotationAgainstCore(t *testing.T) {
 	if body := decodeBody(t, recorder); recorder.Code != http.StatusCreated || body["kid"] != kid2.kid || body["registered_by_kid"] != kid1.kid || body["client_id"] != assertedClient {
 		t.Fatalf("rotation: %d %s", recorder.Code, recorder.Body)
 	}
-	if recorder := s.do(t, tenantAssertion(t, kid1), http.MethodPost, post, rotation, nil); recorder.Code != http.StatusConflict || errorCode(t, recorder) != "proof_replayed" {
-		t.Fatalf("replayed proof: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid1), http.MethodPost, post, rotation, nil); rec.Code != http.StatusConflict || errorCode(t, rec) != "proof_replayed" {
+		t.Fatalf("replayed proof: %d %s", rec.Code, rec.Body)
 	}
-	if recorder := s.do(t, tenantAssertion(t, kid1), http.MethodPost, post, rotationBody(t, kid1, kid3, []string{managedScopeRead}, false, "rotate-2"), nil); recorder.Code != http.StatusConflict || errorCode(t, recorder) != "successor_exists" {
-		t.Fatalf("second successor: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid1), http.MethodPost, post, rotationBody(t, kid1, kid3, []string{managedScopeRead}, false, "rotate-2"), nil); rec.Code != http.StatusConflict || errorCode(t, rec) != "successor_exists" {
+		t.Fatalf("second successor: %d %s", rec.Code, rec.Body)
 	}
-	if recorder := s.do(t, tenantAssertion(t, kid2), http.MethodPost, post, rotationBody(t, kid2, kid3, []string{managedScopeRead}, false, "rotate-3"), nil); recorder.Code != http.StatusConflict || errorCode(t, recorder) != "lineage_active" {
-		t.Fatalf("a successor rotating while its parent is active: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid2), http.MethodPost, post, rotationBody(t, kid2, kid3, []string{managedScopeRead}, false, "rotate-3"), nil); rec.Code != http.StatusConflict || errorCode(t, rec) != "lineage_active" {
+		t.Fatalf("a successor rotating while its parent is active: %d %s", rec.Code, rec.Body)
 	}
-	if recorder := s.do(t, tenantAssertion(t, kid2), http.MethodGet, queryEventsPath, "", nil); recorder.Code != http.StatusOK {
-		t.Fatalf("kid2 authenticates: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid2), http.MethodGet, queryEventsPath, "", nil); rec.Code != http.StatusOK {
+		t.Fatalf("kid2 authenticates: %d %s", rec.Code, rec.Body)
 	}
 
-	if recorder := s.do(t, tenantAssertion(t, kid1), http.MethodDelete, selfServePath(selfServeTenant, kid2.kid), "", revokeProof(t, kid1, "rv-0")); recorder.Code != http.StatusForbidden || errorCode(t, recorder) != "own_key_only" {
-		t.Fatalf("kid1 revoking kid2: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid1), http.MethodDelete, selfServePath(selfServeTenant, kid2.kid), "", revokeProof(t, kid1, "rv-0")); rec.Code != http.StatusForbidden || errorCode(t, rec) != "own_key_only" {
+		t.Fatalf("kid1 revoking kid2: %d %s", rec.Code, rec.Body)
 	}
-	if recorder := s.do(t, tenantAssertion(t, kid1), http.MethodDelete, selfServePath(selfServeTenant, kid1.kid), "", nil); recorder.Code != http.StatusBadRequest {
-		t.Fatalf("self-revoke without proof: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid1), http.MethodDelete, selfServePath(selfServeTenant, kid1.kid), "", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("self-revoke without proof: %d %s", rec.Code, rec.Body)
 	}
-	if recorder := s.do(t, tenantAssertion(t, kid1), http.MethodDelete, selfServePath(selfServeTenant, kid1.kid), "", revokeProof(t, kid1, "rv-1")); recorder.Code != http.StatusOK {
-		t.Fatalf("self-revoke: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid1), http.MethodDelete, selfServePath(selfServeTenant, kid1.kid), "", revokeProof(t, kid1, "rv-1")); rec.Code != http.StatusOK {
+		t.Fatalf("self-revoke: %d %s", rec.Code, rec.Body)
 	}
-	if recorder := s.do(t, tenantAssertion(t, kid2), http.MethodGet, queryEventsPath, "", nil); recorder.Code != http.StatusOK {
-		t.Fatalf("a successor outlives its self-revoked parent: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid2), http.MethodGet, queryEventsPath, "", nil); rec.Code != http.StatusOK {
+		t.Fatalf("a successor outlives its self-revoked parent: %d %s", rec.Code, rec.Body)
 	}
 
 	// Leak path: kid2 rotates to kid3 and revokes itself; the owner cascades
 	// from kid1, which is already revoked.
-	if recorder := s.do(t, tenantAssertion(t, kid2), http.MethodPost, post, rotationBody(t, kid2, kid3, []string{managedScopeRead}, true, "rotate-4"), nil); recorder.Code != http.StatusCreated || decodeBody(t, recorder)["revoked_kid"] != kid2.kid {
-		t.Fatalf("rotate with revoke_self: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, tenantAssertion(t, kid2), http.MethodPost, post, rotationBody(t, kid2, kid3, []string{managedScopeRead}, true, "rotate-4"), nil); rec.Code != http.StatusCreated || decodeBody(t, rec)["revoked_kid"] != kid2.kid {
+		t.Fatalf("rotate with revoke_self: %d %s", rec.Code, rec.Body)
 	}
-	if recorder := s.do(t, owner, http.MethodDelete, selfServePath(selfServeTenant, kid1.kid), "", nil); recorder.Code != http.StatusOK || len(decodeBody(t, recorder)["cascaded"].([]any)) != 0 {
-		t.Fatalf("a revoked kid does not cascade by default: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, owner, http.MethodDelete, selfServePath(selfServeTenant, kid1.kid), "", nil); rec.Code != http.StatusOK || len(bodyList(t, decodeBody(t, rec), "cascaded")) != 0 {
+		t.Fatalf("a revoked kid does not cascade by default: %d %s", rec.Code, rec.Body)
 	}
 	recorder = s.do(t, owner, http.MethodDelete, selfServePath(selfServeTenant, kid1.kid)+"?cascade=true", "", nil)
-	if body := decodeBody(t, recorder); recorder.Code != http.StatusOK || body["already_revoked"] != true || len(body["cascaded"].([]any)) != 1 || body["cascaded"].([]any)[0] != kid3.kid {
+	if body := decodeBody(t, recorder); recorder.Code != http.StatusOK || body["already_revoked"] != true || fmt.Sprint(body["cascaded"]) != fmt.Sprint([]any{kid3.kid}) {
 		t.Fatalf("owner cascade through revoked links: %d %s", recorder.Code, recorder.Body)
 	}
 	if recorder := s.do(t, tenantAssertion(t, kid3), http.MethodGet, queryEventsPath, "", nil); recorder.Code != http.StatusUnauthorized {
@@ -384,9 +387,9 @@ func TestOperatorOwnerInvitationAgainstCore(t *testing.T) {
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("owner invitation: %d %s", recorder.Code, recorder.Body)
 	}
-	withdrawnToken, _ := decodeBody(t, recorder)["token"].(string)
-	if recorder := withdraw(placeholder); recorder.Code != http.StatusOK || decodeBody(t, recorder)["withdrawn"] != float64(1) {
-		t.Fatalf("withdraw: %d %s", recorder.Code, recorder.Body)
+	withdrawnToken := bodyString(t, recorder, "token")
+	if rec := withdraw(placeholder); rec.Code != http.StatusOK || decodeBody(t, rec)["withdrawn"] != float64(1) {
+		t.Fatalf("withdraw: %d %s", rec.Code, rec.Body)
 	}
 	if _, _, err := s.cp.acceptTeamInvitation(t.Context(), withdrawnToken, "oauth:google:wrong", "wrong@example.test", "Wrong"); err == nil {
 		t.Fatal("a withdrawn owner invitation was accepted")
@@ -396,12 +399,12 @@ func TestOperatorOwnerInvitationAgainstCore(t *testing.T) {
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("owner invitation: %d %s", recorder.Code, recorder.Body)
 	}
-	token, _ := decodeBody(t, recorder)["token"].(string)
+	token := bodyString(t, recorder, "token")
 	recorder = invite(operator, placeholder, `{"email":"late@example.test"}`)
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("a second pending owner invitation: %d %s", recorder.Code, recorder.Body)
 	}
-	lateToken, _ := decodeBody(t, recorder)["token"].(string)
+	lateToken := bodyString(t, recorder, "token")
 	if _, _, err := s.cp.acceptTeamInvitation(t.Context(), token, "oauth:google:other", "other@example.test", "Other"); err == nil {
 		t.Fatal("an owner invitation was accepted by another email")
 	}
@@ -415,18 +418,18 @@ func TestOperatorOwnerInvitationAgainstCore(t *testing.T) {
 	if _, _, err := s.cp.acceptTeamInvitation(t.Context(), lateToken, "oauth:google:late", "late@example.test", "Late"); err == nil {
 		t.Fatal("an owner invitation was accepted after the team got an administrator")
 	}
-	if recorder := invite(operator, "email-someone", `{"email":"x@example.test"}`); recorder.Code != http.StatusConflict {
-		t.Fatalf("a registered workspace got an owner invitation: %d %s", recorder.Code, recorder.Body)
+	if rec := invite(operator, "email-someone", `{"email":"x@example.test"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("a registered workspace got an owner invitation: %d %s", rec.Code, rec.Body)
 	}
 	if selected, found, err := s.cp.memberWorkspace(t.Context(), newOwner); err != nil || !found || selected != placeholder {
 		t.Fatalf("the new owner's logins must land on the tenant: %s %v %v", selected, found, err)
 	}
 	f := newClientKeyFixture(t)
-	if recorder := s.do(t, s.session(t, newOwner, placeholder, nil), http.MethodPost, selfServePath(placeholder, ""), publicRegistration(t, f, managedScopeRead), nil); recorder.Code != http.StatusCreated {
-		t.Fatalf("the new owner registers a key: %d %s", recorder.Code, recorder.Body)
+	if rec := s.do(t, s.session(t, newOwner, placeholder, nil), http.MethodPost, selfServePath(placeholder, ""), publicRegistration(t, f, managedScopeRead), nil); rec.Code != http.StatusCreated {
+		t.Fatalf("the new owner registers a key: %d %s", rec.Code, rec.Body)
 	}
-	if recorder := invite(operator, placeholder, `{"email":"second@example.test"}`); recorder.Code != http.StatusConflict || errorCode(t, recorder) != "team_has_admin" {
-		t.Fatalf("second owner invitation: %d %s", recorder.Code, recorder.Body)
+	if rec := invite(operator, placeholder, `{"email":"second@example.test"}`); rec.Code != http.StatusConflict || errorCode(t, rec) != "team_has_admin" {
+		t.Fatalf("second owner invitation: %d %s", rec.Code, rec.Body)
 	}
 
 	// An admin-less team with a member: the owner invitation promotes them.
@@ -439,7 +442,7 @@ func TestOperatorOwnerInvitationAgainstCore(t *testing.T) {
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("owner invitation on a member-only team: %d %s", recorder.Code, recorder.Body)
 	}
-	token, _ = decodeBody(t, recorder)["token"].(string)
+	token = bodyString(t, recorder, "token")
 	if _, _, err := s.cp.acceptTeamInvitation(t.Context(), token, selfServeMember, "member@example.test", "Member"); err != nil {
 		t.Fatal(err)
 	}

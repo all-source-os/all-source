@@ -165,7 +165,7 @@ func TestSDKMintedKeyProofsAreAccepted(t *testing.T) {
 		parentClaims.ParentKid != parent.kid || parentClaims.SuccessorKid != successor.kid || strings.Join(parentClaims.Scopes, " ") != strings.Join(fixture.Rotation.Scopes, " ") {
 		t.Fatalf("rotation claims: %+v", parentClaims)
 	}
-	if _, refusal := verifyClientKeyProof(fixture.Rotation.Request.Body.SuccessorProof, &parent.private.PublicKey, successor.kid, rotate, now); refusal == nil {
+	if _, refusal = verifyClientKeyProof(fixture.Rotation.Request.Body.SuccessorProof, &parent.private.PublicKey, successor.kid, rotate, now); refusal == nil {
 		t.Fatal("a successor proof verified with the parent's key")
 	}
 	revokeClaims, refusal := verifyClientKeyProof(fixture.Revoke.Request.Headers[clientKeyProofHeader], &parent.private.PublicKey, parent.kid, fixture.Audience+revocationProofAudienceSuffix, now)

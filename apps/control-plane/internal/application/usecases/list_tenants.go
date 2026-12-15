@@ -324,7 +324,7 @@ func memberCountFromCore(ctx context.Context, core clients.CoreClient, tenantID 
 
 // membersFromCore reads team:<id>:members in either stored shape (a bare
 // array, or schema_version 2 state). ok is false when Core errors or the
-// state is unrecognised; an unset list is a valid empty one.
+// state is unrecognized; an unset list is a valid empty one.
 func membersFromCore(ctx context.Context, core clients.CoreClient, tenantID string) ([]json.RawMessage, bool) {
 	entry, err := core.GetConfig(ctx, teamMembersConfigKey(tenantID))
 	if err != nil {

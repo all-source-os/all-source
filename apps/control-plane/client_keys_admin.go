@@ -53,7 +53,7 @@ func clientKeyAuthorityFailure(c *gin.Context, err error) {
 // parsePublicClientJWK holds the key checks every writer runs: a public P-256
 // point on the curve, no private member, and the server-computed kid. A JWK
 // naming its own kid must name that thumbprint unless ignoreKid is set.
-func parsePublicClientJWK(raw map[string]json.RawMessage, ignoreKid bool) (ecJWK, *clientKeyRefusal) {
+func parsePublicClientJWK(raw map[string]json.RawMessage, ignoreKid bool) (ecJWK, *clientKeyRefusalError) {
 	if _, private := raw["d"]; private {
 		return ecJWK{}, refuseClientKey(http.StatusBadRequest, "private_key_refused", "send the public JWK only; a JWK with d is refused")
 	}
@@ -79,7 +79,7 @@ func parsePublicClientJWK(raw map[string]json.RawMessage, ignoreKid bool) (ecJWK
 	return jwk, nil
 }
 
-func validClientKeyFields(clientID string, scopes []string) *clientKeyRefusal {
+func validClientKeyFields(clientID string, scopes []string) *clientKeyRefusalError {
 	if !validClientID(clientID) {
 		return refuseClientKey(http.StatusBadRequest, "invalid_client_id", "client_id must be 1-200 characters of letters, digits and . _ @ : / -")
 	}
@@ -92,17 +92,17 @@ func validClientKeyFields(clientID string, scopes []string) *clientKeyRefusal {
 // decideRegistration is the per-kid decision every registering writer shares.
 // It answers the existing state, or nil writes and nil error when the same key
 // is already registered.
-func decideRegistration(ledger *clientKeyLedger, record *clientKeyRecord) ([]clientKeyWrite, *clientKeyRefusal) {
+func decideRegistration(ledger *clientKeyLedger, record *clientKeyRecord) ([]clientKeyWrite, *clientKeyRefusalError) {
 	existing := ledger.states[record.Kid]
 	switch {
 	case existing == nil:
 		return []clientKeyWrite{{eventType: clientKeyRegistered, kid: record.Kid, payload: record}}, nil
 	case existing.revoked:
-		return nil, &clientKeyRefusal{status: http.StatusConflict, code: "kid_revoked", message: "this key was revoked; generate a new keypair", extra: gin.H{"kid": record.Kid}}
+		return nil, &clientKeyRefusalError{status: http.StatusConflict, code: "kid_revoked", message: "this key was revoked; generate a new keypair", extra: gin.H{"kid": record.Kid}}
 	case existing.record != nil && sameClientKey(existing.record, record) && !existing.invalid:
 		return nil, nil
 	default:
-		return nil, &clientKeyRefusal{status: http.StatusConflict, code: "kid_conflict", message: "this key is already registered with a different client or scopes; revoke it and use a new keypair", extra: gin.H{"kid": record.Kid}}
+		return nil, &clientKeyRefusalError{status: http.StatusConflict, code: "kid_conflict", message: "this key is already registered with a different client or scopes; revoke it and use a new keypair", extra: gin.H{"kid": record.Kid}}
 	}
 }
 
@@ -173,7 +173,7 @@ func cascadeParam(c *gin.Context) (*bool, bool) {
 
 // decideRevocation revokes kid for an owner or operator and, when cascading,
 // every active descendant. It defaults to cascading for an active kid only.
-func decideRevocation(ledger *clientKeyLedger, kid string, cascade *bool, source, actor string) ([]clientKeyWrite, *clientKeyRefusal) {
+func decideRevocation(ledger *clientKeyLedger, kid string, cascade *bool, source, actor string) ([]clientKeyWrite, *clientKeyRefusalError) {
 	state := ledger.states[kid]
 	if state == nil || (state.record == nil && !state.revoked) {
 		return nil, refuseClientKey(http.StatusNotFound, "not_found", "no client key with this kid on this tenant")
@@ -233,7 +233,9 @@ func (a *AuthClient) revokeClientKey(c *gin.Context, tenant, kid, source, actor 
 	cascaded := []string{}
 	for _, write := range writes {
 		if write.kid == kid {
-			revokedAt = write.payload.(clientKeyRevocation).RevokedAt
+			if revocation, ok := write.payload.(clientKeyRevocation); ok {
+				revokedAt = revocation.RevokedAt
+			}
 		} else {
 			cascaded = append(cascaded, write.kid)
 		}

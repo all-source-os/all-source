@@ -48,12 +48,12 @@ func newLedgerCore(t *testing.T, events ...map[string]any) *ledgerCore {
 			if expected, ok := event["expected_version"].(float64); ok && int(expected) != len(core.events) {
 				core.conflicts++
 				w.WriteHeader(http.StatusConflict)
-				fmt.Fprintf(w, `{"error":"version_conflict","expected_version":%d,"current_version":%d}`, int(expected), len(core.events))
+				_, _ = fmt.Fprintf(w, `{"error":"version_conflict","expected_version":%d,"current_version":%d}`, int(expected), len(core.events)) //nolint:errcheck // test response
 				return
 			}
 			delete(event, "expected_version")
 			core.push(event)
-			fmt.Fprint(w, `{"event_id":"ack"}`)
+			_, _ = fmt.Fprint(w, `{"event_id":"ack"}`) //nolint:errcheck // test response
 			return
 		}
 		page := clientKeyPage(core.events...)
@@ -82,7 +82,11 @@ func (c *ledgerCore) written(eventType string) []map[string]any {
 	var out []map[string]any
 	for _, event := range c.events {
 		if event["event_type"] == eventType {
-			out = append(out, event["payload"].(map[string]any))
+			payload, ok := event["payload"].(map[string]any)
+			if !ok {
+				panic(fmt.Sprintf("%s payload is %T", eventType, event["payload"]))
+			}
+			out = append(out, payload)
 		}
 	}
 	return out
@@ -140,6 +144,24 @@ func decodeBody(t *testing.T, recorder *httptest.ResponseRecorder) map[string]an
 	return body
 }
 
+func bodyString(t *testing.T, recorder *httptest.ResponseRecorder, field string) string {
+	t.Helper()
+	value, ok := decodeBody(t, recorder)[field].(string)
+	if !ok {
+		t.Fatalf("response has no string %q: %s", field, recorder.Body)
+	}
+	return value
+}
+
+func bodyList(t *testing.T, body map[string]any, field string) []any {
+	t.Helper()
+	list, ok := body[field].([]any)
+	if !ok {
+		t.Fatalf("response has no list %q: %v", field, body)
+	}
+	return list
+}
+
 func TestClientKeyWriteRetriesOnVersionConflict(t *testing.T) {
 	f := newClientKeyFixture(t)
 	core := newLedgerCore(t)
@@ -181,12 +203,13 @@ func TestClientKeyCascadeWalksRevokedLinksAndResumes(t *testing.T) {
 	client := NewAuthClient("synthetic-secret", core.server.URL)
 
 	recorder := clientKeyAdminRequest(t, client, operatorToken(t, client), http.MethodDelete, operatorPath(kid1.kid), "")
-	if body := decodeBody(t, recorder); recorder.Code != http.StatusOK || body["already_revoked"] != true || len(body["cascaded"].([]any)) != 0 {
+	body := decodeBody(t, recorder)
+	if recorder.Code != http.StatusOK || body["already_revoked"] != true || len(bodyList(t, body, "cascaded")) != 0 {
 		t.Fatalf("a revoked kid does not cascade by default: %d %s", recorder.Code, recorder.Body)
 	}
 
 	recorder = clientKeyAdminRequest(t, client, operatorToken(t, client), http.MethodDelete, operatorPath(kid1.kid)+"?cascade=true", "")
-	body := decodeBody(t, recorder)
+	body = decodeBody(t, recorder)
 	if recorder.Code != http.StatusOK || body["already_revoked"] != true || fmt.Sprint(body["cascaded"]) != fmt.Sprint([]any{k3.kid}) {
 		t.Fatalf("cascade through revoked links: %d %s", recorder.Code, recorder.Body)
 	}
@@ -212,7 +235,11 @@ func TestClientKeyCascadeWalksRevokedLinksAndResumes(t *testing.T) {
 	}
 	revokedKids := map[string]int{}
 	for _, revocation := range core.written(clientKeyRevoked) {
-		revokedKids[revocation["kid"].(string)]++
+		kid, ok := revocation["kid"].(string)
+		if !ok {
+			t.Fatalf("revocation without a kid: %v", revocation)
+		}
+		revokedKids[kid]++
 	}
 	if revokedKids[parent.kid] != 1 || revokedKids[child.kid] != 1 {
 		t.Fatalf("each kid must be revoked exactly once after the retry: %v", revokedKids)
@@ -300,14 +327,18 @@ func TestDeployedFoldAcceptsADR022Fields(t *testing.T) {
 	record["source_uri_sha256"] = strings.Repeat("ab", 32)
 	revocation := revokedPayload(parent.kid, clientKeySourceOwner)
 	revocation["cascade_of"] = parent.kid
-	events := []clientKeyEvent{}
+	events := make([]clientKeyEvent, 0, 2)
 	for i, raw := range []map[string]any{ledgerEvent(clientKeyRegistered, record), ledgerEvent(clientKeyRevoked, revocation)} {
 		payload, err := json.Marshal(raw["payload"])
 		if err != nil {
 			t.Fatal(err)
 		}
+		eventType, ok := raw["event_type"].(string)
+		if !ok {
+			t.Fatalf("event without a type: %v", raw)
+		}
 		events = append(events, clientKeyEvent{ID: fmt.Sprint(i), TenantID: assertedTenant, EntityID: clientKeyEntityPrefix + assertedTenant,
-			EventType: raw["event_type"].(string), Timestamp: time.Date(2026, 12, 11, 0, 0, i, 0, time.UTC), Version: uint64(i + 1), Payload: payload})
+			EventType: eventType, Timestamp: time.Date(2026, 12, 11, 0, 0, i, 0, time.UTC), Version: uint64(i + 1), Payload: payload})
 	}
 	states, err := foldClientKeys(assertedTenant, events, 2)
 	if err != nil || !states[child.kid].usable() || !states[parent.kid].revoked {

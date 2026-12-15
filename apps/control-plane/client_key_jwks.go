@@ -42,6 +42,11 @@ const (
 	jwksClaimTTL             = 30 * time.Second
 	jwksManualSyncSpacing    = time.Minute
 	configPreconditionFailed = "Concurrency error: Configuration precondition failed"
+
+	jwksOutcomeInvalidDocument     = "invalid_document"
+	jwksOutcomeFetchFailed         = "fetch_failed"
+	jwksOutcomePrivateKeyPublished = "private_key_published"
+	jwksOutcomeDeferred            = "deferred"
 )
 
 var (
@@ -87,7 +92,7 @@ type jwksSyncStatus struct {
 
 // --- Core config with revisions -------------------------------------------
 
-func (cp *ControlPlane) configRead(ctx context.Context, key string) (json.RawMessage, string, bool, error) {
+func (cp *ControlPlane) configRead(ctx context.Context, key string) (value json.RawMessage, revision string, found bool, err error) {
 	response, err := cp.workspaceRequest(ctx).Get("/api/v1/config/" + key)
 	if err != nil {
 		return nil, "", false, errKeyAuthorityUnavailable
@@ -211,9 +216,10 @@ func validJWKSURI(raw string) error {
 }
 
 var deniedPrefixes = func() []netip.Prefix {
-	var prefixes []netip.Prefix
-	for _, cidr := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4",
-		"64:ff9b::/96", "2002::/16", "100::/64", "2001:db8::/32", "::/96"} {
+	cidrs := []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4",
+		"64:ff9b::/96", "2002::/16", "100::/64", "2001:db8::/32", "::/96"}
+	prefixes := make([]netip.Prefix, 0, len(cidrs))
+	for _, cidr := range cidrs {
 		prefixes = append(prefixes, netip.MustParsePrefix(cidr))
 	}
 	return prefixes
@@ -290,15 +296,15 @@ func (f *jwksFetcher) client() *http.Client {
 
 // fetch answers the body, the etag, whether the server said 304, and an
 // outcome code on failure.
-func (f *jwksFetcher) fetch(ctx context.Context, uri, etag string) ([]byte, string, bool, string) {
+func (f *jwksFetcher) fetch(ctx context.Context, uri, etag string) (body []byte, responseETag string, notModified bool, outcome string) {
 	if validJWKSURI(uri) != nil {
-		return nil, "", false, "invalid_document"
+		return nil, "", false, jwksOutcomeInvalidDocument
 	}
 	ctx, cancel := context.WithTimeout(ctx, jwksFetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
-		return nil, "", false, "fetch_failed"
+		return nil, "", false, jwksOutcomeFetchFailed
 	}
 	req.Header.Set("Accept", "application/json")
 	if etag != "" {
@@ -309,23 +315,23 @@ func (f *jwksFetcher) fetch(ctx context.Context, uri, etag string) ([]byte, stri
 		if errors.Is(err, errAddressRefused) {
 			return nil, "", false, "address_refused"
 		}
-		return nil, "", false, "fetch_failed"
+		return nil, "", false, jwksOutcomeFetchFailed
 	}
 	defer closeResponseBody(response)
 	if response.StatusCode == http.StatusNotModified && etag != "" {
 		return nil, etag, true, ""
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, "", false, "fetch_failed"
+		return nil, "", false, jwksOutcomeFetchFailed
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, jwksMaxBody+1))
+	body, err = io.ReadAll(io.LimitReader(response.Body, jwksMaxBody+1))
 	if err != nil {
-		return nil, "", false, "fetch_failed"
+		return nil, "", false, jwksOutcomeFetchFailed
 	}
 	if len(body) > jwksMaxBody {
 		return nil, "", false, "too_large"
 	}
-	responseETag := response.Header.Get("ETag")
+	responseETag = response.Header.Get("ETag")
 	if len(responseETag) > 256 {
 		responseETag = ""
 	}
@@ -334,23 +340,22 @@ func (f *jwksFetcher) fetch(ctx context.Context, uri, etag string) ([]byte, stri
 
 // admitJWKS applies the document rules. A key carrying d anywhere fails the
 // whole document; other unsuitable keys are skipped and listed.
-func admitJWKS(body []byte) (map[string]ecJWK, []jwksSkip, string) {
+func admitJWKS(body []byte) (keys map[string]ecJWK, skipped []jwksSkip, outcome string) {
 	var document struct {
 		Keys []map[string]json.RawMessage `json:"keys"`
 	}
 	if json.Unmarshal(body, &document) != nil || document.Keys == nil {
-		return nil, nil, "invalid_document"
+		return nil, nil, jwksOutcomeInvalidDocument
 	}
 	if len(document.Keys) > jwksMaxKeys {
-		return nil, nil, "invalid_document"
+		return nil, nil, jwksOutcomeInvalidDocument
 	}
 	for _, key := range document.Keys {
 		if _, private := key["d"]; private {
-			return nil, nil, "private_key_published"
+			return nil, nil, jwksOutcomePrivateKeyPublished
 		}
 	}
 	admitted := map[string]ecJWK{}
-	var skipped []jwksSkip
 	member := func(key map[string]json.RawMessage, name string) (string, bool) {
 		raw, ok := key[name]
 		if !ok {
@@ -507,10 +512,10 @@ func (cp *ControlPlane) syncSource(ctx context.Context, tenant string, source *c
 			}
 		}
 	}
-	var refusal *clientKeyRefusal
+	var refusal *clientKeyRefusalError
 	switch {
 	case err == nil && len(result.Deferred) > 0:
-		result.Outcome = "deferred"
+		result.Outcome = jwksOutcomeDeferred
 	case err == nil:
 		result.Outcome = "ok"
 	case errors.As(err, &refusal) && (refusal.code == "key_history_full" || refusal.code == "key_write_rate" || refusal.code == "authority_conflict"):

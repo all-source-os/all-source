@@ -70,7 +70,7 @@ func (cp *ControlPlane) DesignPartnerStatusHandler(c *gin.Context) {
 		return
 	}
 
-	actor := "admin"
+	actor := "admin" //nolint:goconst // the audit actor name, not a team role
 	if admin, err := httphandlers.GetAdminAuthContext(c); err == nil {
 		switch {
 		case admin.UserID != "":

@@ -106,18 +106,18 @@ type clientKeyWrite struct {
 
 func (w clientKeyWrite) revocation() bool { return w.eventType == clientKeyRevoked }
 
-// clientKeyRefusal is a decision not to write, answered to the caller as is.
-type clientKeyRefusal struct {
+// clientKeyRefusalError is a decision not to write, answered to the caller as is.
+type clientKeyRefusalError struct {
 	status  int
 	code    string
 	message string
 	extra   gin.H
 }
 
-func (r *clientKeyRefusal) Error() string { return r.code + ": " + r.message }
+func (r *clientKeyRefusalError) Error() string { return r.code + ": " + r.message }
 
-func refuseClientKey(status int, code, message string) *clientKeyRefusal {
-	return &clientKeyRefusal{status: status, code: code, message: message}
+func refuseClientKey(status int, code, message string) *clientKeyRefusalError {
+	return &clientKeyRefusalError{status: status, code: code, message: message}
 }
 
 func eventSource(payload json.RawMessage) string {
@@ -151,7 +151,7 @@ func (a *AuthClient) clientKeyLedger(ctx context.Context, tenant string) (*clien
 }
 
 // checkClientKeyBudget applies ADR-022's budget to one decided batch.
-func checkClientKeyBudget(ledger *clientKeyLedger, writer string, writes []clientKeyWrite) *clientKeyRefusal {
+func checkClientKeyBudget(ledger *clientKeyLedger, writer string, writes []clientKeyWrite) *clientKeyRefusalError {
 	if writer == clientKeySourceKey || writer == clientKeySourceJWKS {
 		if ledger.automated+len(writes) > clientKeyAutomatedRate {
 			return refuseClientKey(http.StatusTooManyRequests, "key_write_rate", "at most 8 key and JWKS writes per tenant per 24 hours")
@@ -271,7 +271,7 @@ func (a *AuthClient) appendLifecycleEventAt(ctx context.Context, tenant, entity,
 }
 
 func clientKeyWriteFailure(c *gin.Context, err error) {
-	var refusal *clientKeyRefusal
+	var refusal *clientKeyRefusalError
 	if errors.As(err, &refusal) {
 		body := gin.H{"error": refusal.code, "message": refusal.message}
 		for key, value := range refusal.extra {

@@ -138,7 +138,7 @@ func newJWKSServer(t *testing.T) *jwksServer {
 		}
 		w.WriteHeader(s.status)
 		if s.status == http.StatusOK {
-			_, _ = w.Write(s.body)
+			_, _ = w.Write(s.body) //nolint:errcheck // test response
 		}
 	}))
 	t.Cleanup(s.server.Close)
@@ -197,7 +197,7 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 			t.Fatalf("put source: %d %s", recorder.Code, recorder.Body)
 		}
 	}
-	sync := func() *jwksSyncResult {
+	syncNow := func() *jwksSyncResult {
 		s.cp.jwksManual = manualSyncLimiter{}
 		return syncResult(t, s.do(t, owner, http.MethodPost, sourcePath+"/sync", "", nil))
 	}
@@ -217,14 +217,14 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 	a, b := newClientKeyFixture(t), newClientKeyFixture(t)
 	put(false)
 	server.serve(http.StatusOK, jwksDocument(t, jwksKey(a, map[string]any{"kid": "opaque"})))
-	if result := sync(); result.Outcome != "ok" || len(result.Registered) != 1 || result.Registered[0] != a.kid {
+	if result := syncNow(); result.Outcome != "ok" || len(result.Registered) != 1 || result.Registered[0] != a.kid {
 		t.Fatalf("first sync: %+v", result)
 	}
 	if recorder := s.do(t, tenantAssertion(t, a), http.MethodGet, queryEventsPath, "", nil); recorder.Code != http.StatusOK {
 		t.Fatalf("a JWKS key authenticates: %d %s", recorder.Code, recorder.Body)
 	}
 	hits := server.hits.Load()
-	unchanged := sync()
+	unchanged := syncNow()
 	if unchanged.Outcome != "ok" || len(unchanged.Registered) != 0 || server.hits.Load() != hits+1 {
 		t.Fatalf("an unchanged document: %+v", unchanged)
 	}
@@ -236,7 +236,7 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 	}
 
 	server.serve(http.StatusInternalServerError, nil)
-	if result := sync(); result.Outcome != "fetch_failed" {
+	if result := syncNow(); result.Outcome != "fetch_failed" {
 		t.Fatalf("source down: %+v", result)
 	}
 	if recorder := s.do(t, tenantAssertion(t, a), http.MethodGet, queryEventsPath, "", nil); recorder.Code != http.StatusOK {
@@ -244,16 +244,16 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 	}
 
 	server.serve(http.StatusOK, jwksDocument(t, jwksKey(b, nil)))
-	if result := sync(); result.Outcome != "ok" || len(result.Revoked) != 0 {
+	if result := syncNow(); result.Outcome != "ok" || len(result.Revoked) != 0 {
 		t.Fatalf("without revoke_missing nothing is revoked: %+v", result)
 	}
 	put(true)
-	if result := sync(); result.Outcome != "ok" || len(result.Revoked) != 1 || result.Revoked[0] != a.kid {
+	if result := syncNow(); result.Outcome != "ok" || len(result.Revoked) != 1 || result.Revoked[0] != a.kid {
 		t.Fatalf("revoke_missing after the source changed: %+v", result)
 	}
 
 	server.serve(http.StatusOK, jwksDocument(t, jwksKey(b, nil), jwksKey(a, map[string]any{"d": a.privateJWK().D})))
-	if result := sync(); result.Outcome != "private_key_published" {
+	if result := syncNow(); result.Outcome != "private_key_published" {
 		t.Fatalf("published private key: %+v", result)
 	}
 
@@ -263,18 +263,18 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 		keys = append(keys, jwksKey(newClientKeyFixture(t), nil))
 	}
 	server.serve(http.StatusOK, jwksDocument(t, append(keys, jwksKey(b, nil))...))
-	if result := sync(); result.Outcome != "deferred" || len(result.Registered) != clientKeyAutomatedRate-3 || len(result.Deferred) != 10-(clientKeyAutomatedRate-3) {
+	if result := syncNow(); result.Outcome != "deferred" || len(result.Registered) != clientKeyAutomatedRate-3 || len(result.Deferred) != 10-(clientKeyAutomatedRate-3) {
 		t.Fatalf("registrations past the allowance are deferred: %+v", result)
 	}
 
 	// With the allowance spent, a disappearance is deferred, never dropped, and
 	// the next sync cannot skip it.
 	server.serve(http.StatusOK, jwksDocument(t, keys...))
-	result := sync()
+	result := syncNow()
 	if result.Outcome != "deferred" || !slices.Contains(result.Deferred, b.kid) || len(result.Revoked) != 0 {
 		t.Fatalf("a disappearance past the allowance: %+v", result)
 	}
-	if result := sync(); result.Outcome != "deferred" || !slices.Contains(result.Deferred, b.kid) {
+	if result := syncNow(); result.Outcome != "deferred" || !slices.Contains(result.Deferred, b.kid) {
 		t.Fatalf("a deferred disappearance was skipped: %+v", result)
 	}
 
@@ -298,7 +298,7 @@ func TestJWKSSourceAgainstCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	hits = server.hits.Load()
-	if result := sync(); result.Outcome != "address_refused" || server.hits.Load() != hits {
+	if result := syncNow(); result.Outcome != "address_refused" || server.hits.Load() != hits {
 		t.Fatalf("a host resolving to loopback: %+v", result)
 	}
 

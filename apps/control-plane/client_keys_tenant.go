@@ -28,7 +28,7 @@ var clientKeyRotationMinAge = time.Hour
 
 // registerTenantClientKeyRoutes mounts the tenant routes of ADR-022 on the
 // authenticated /api/v1/tenants group. The handlers are the gate: the policy
-// and egress layers recognise these routes and leave them alone.
+// and egress layers recognize these routes and leave them alone.
 func (cp *ControlPlane) registerTenantClientKeyRoutes(tenants *gin.RouterGroup) {
 	tenants.POST("/:id/client-keys", MaxBodySize(16*1024), cp.tenantClientKeyPost)
 	tenants.GET("/:id/client-keys", cp.tenantClientKeyList)
@@ -37,8 +37,10 @@ func (cp *ControlPlane) registerTenantClientKeyRoutes(tenants *gin.RouterGroup) 
 
 func requestClaims(c *gin.Context) *Claims {
 	value, _ := c.Get("auth_claims")
-	claims, _ := value.(*Claims)
-	return claims
+	if claims, ok := value.(*Claims); ok {
+		return claims
+	}
+	return nil
 }
 
 func ownerRequired(c *gin.Context, message string) {
@@ -156,13 +158,13 @@ func (p *clientKeyProofClaims) same(other *clientKeyProofClaims) bool {
 		p.NotAfter != nil && other.NotAfter != nil && *p.NotAfter == *other.NotAfter
 }
 
-func invalidProof(message string) *clientKeyRefusal {
+func invalidProof(message string) *clientKeyRefusalError {
 	return refuseClientKey(http.StatusBadRequest, "invalid_proof", message)
 }
 
 // verifyClientKeyProof checks a proof's ES256 signature by key, its header
 // kid, its audience and its lifetime; the caller checks the remaining claims.
-func verifyClientKeyProof(token string, key *ecdsa.PublicKey, kid, audience string, now time.Time) (*clientKeyProofClaims, *clientKeyRefusal) {
+func verifyClientKeyProof(token string, key *ecdsa.PublicKey, kid, audience string, now time.Time) (*clientKeyProofClaims, *clientKeyRefusalError) {
 	headerKid, routed := assertedHeader(token)
 	if !routed || headerKid != kid || key == nil {
 		return nil, invalidProof("proof must be an ES256 JWS whose header kid names the signing key")
@@ -205,7 +207,7 @@ func (cp *ControlPlane) claimProofJTI(ctx context.Context, tenant, kid, jti stri
 		var conflict struct {
 			Error string `json:"error"`
 		}
-		if json.Unmarshal(response.Body(), &conflict) == nil && conflict.Error == "Concurrency error: Configuration precondition failed" {
+		if json.Unmarshal(response.Body(), &conflict) == nil && conflict.Error == configPreconditionFailed {
 			return refuseClientKey(http.StatusConflict, "proof_replayed", "this proof was already used; sign a new one")
 		}
 		return errKeyAuthorityUnavailable
@@ -341,7 +343,7 @@ func (cp *ControlPlane) rotateClientKey(c *gin.Context, claims *Claims) {
 }
 
 // rotationAllowed applies ADR-022's lineage rules to a parent.
-func rotationAllowed(ledger *clientKeyLedger, parentKid string, now time.Time) *clientKeyRefusal {
+func rotationAllowed(ledger *clientKeyLedger, parentKid string, now time.Time) *clientKeyRefusalError {
 	parent := ledger.states[parentKid]
 	switch {
 	case !parent.usable():

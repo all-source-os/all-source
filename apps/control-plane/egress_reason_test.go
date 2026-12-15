@@ -48,7 +48,7 @@ func TestRejectEgressCountsTheRefusalByStatusAndReason(t *testing.T) {
 		egressError{status: http.StatusTooManyRequests, reason: "busy"},
 	} {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/events/query", nil)
+		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/events/query", http.NoBody)
 		rejectEgress(c, err)
 	}
 
