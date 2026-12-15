@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "notes-mvp-cloudflare",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "ai": { "binding": "AI", "remote": true },
+  "vectorize": [
+    { "binding": "VECTORS", "index_name": "notes-mvp", "remote": true }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "USER_NOTES", "class_name": "UserNotes" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserNotes"] }]
+}
