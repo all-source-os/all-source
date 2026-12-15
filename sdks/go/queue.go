@@ -532,6 +532,16 @@ func (q *Queue) sameDefinition(stored json.RawMessage) bool {
 	return reflect.DeepEqual(got, want)
 }
 
+// EnsureView checks that the queue's view exists with this SDK's
+// definition, defining it on a 404 unless QueueOptions.NoDefineView is set. It never
+// replaces a stored definition: a different one returns
+// *QueueDefinitionMismatchError, and a missing one that may not be defined
+// returns *ViewNotDefinedError. The first success is cached per client and
+// queue name; Enqueue and Work run the same check.
+func (q *Queue) EnsureView(ctx context.Context) error {
+	return q.ensureView(ctx)
+}
+
 // ensureView checks the queue's view once per client, defining it when it
 // is missing and refusing a stored definition that differs.
 func (q *Queue) ensureView(ctx context.Context) error {

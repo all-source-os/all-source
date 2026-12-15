@@ -27,17 +27,32 @@ type RetryConfig struct {
 	BackoffFactor float64
 	// MaxDelay is the maximum delay between retries (default 10s).
 	MaxDelay time.Duration
+	// UnavailableWindow is how long a call keeps resending while Core is
+	// restarting (IsCoreRestarting), and, for a GET, while a gateway's egress
+	// ledger is unreachable (IsEgressLedgerUnavailable). These resends count
+	// against neither MaxRetries nor the circuit breaker; once the window is
+	// spent the ordinary retries follow. The last resend can finish up to one
+	// request timeout after the window. Zero turns the ride-through off.
+	// DefaultRetryConfig sets 20s, which covers a machine swap behind a
+	// gateway that holds each attempt for 6s.
+	UnavailableWindow time.Duration
 }
 
 // DefaultRetryConfig returns the default retry configuration.
 func DefaultRetryConfig() RetryConfig {
 	return RetryConfig{
-		MaxRetries:    3,
-		BaseDelay:     200 * time.Millisecond,
-		BackoffFactor: 2.0,
-		MaxDelay:      10 * time.Second,
+		MaxRetries:        3,
+		BaseDelay:         200 * time.Millisecond,
+		BackoffFactor:     2.0,
+		MaxDelay:          10 * time.Second,
+		UnavailableWindow: 20 * time.Second,
 	}
 }
+
+const (
+	restartFirstDelay = 250 * time.Millisecond
+	restartMaxDelay   = 2 * time.Second
+)
 
 // Option is a functional option for configuring the Client.
 type Option func(*Client)
@@ -171,6 +186,9 @@ func (c *Client) sendWith(ctx context.Context, method, path string, body any, he
 	if c.cb != nil && !c.cb.Allow() {
 		return &response{}, ErrCircuitOpen
 	}
+	// A half-open probe is one request: no restart ride-through behind it.
+	probe := c.cb != nil && c.cb.State() == CircuitHalfOpen
+	idempotent := method == http.MethodGet
 
 	maxAttempts := 1
 	var retryCfg RetryConfig
@@ -181,9 +199,11 @@ func (c *Client) sendWith(ctx context.Context, method, path string, body any, he
 
 	var lastErr error
 	last := &response{}
+	started := time.Now()
+	restartDelay := restartFirstDelay
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if attempt > 0 {
+		if attempt > 0 && lastErr != nil {
 			delay := time.Duration(float64(retryCfg.BaseDelay) * math.Pow(retryCfg.BackoffFactor, float64(attempt-1)))
 			if delay > retryCfg.MaxDelay {
 				delay = retryCfg.MaxDelay
@@ -211,6 +231,20 @@ func (c *Client) sendWith(ctx context.Context, method, path string, body any, he
 		last = resp
 		status := resp.status
 
+		if !probe && c.retry != nil && ridesThroughRestart(err, idempotent) &&
+			time.Since(started)+restartDelay <= c.retry.UnavailableWindow {
+			select {
+			case <-ctx.Done():
+				return &response{}, ctx.Err()
+			case <-time.After(restartDelay):
+			}
+			restartDelay = min(restartDelay*2, restartMaxDelay)
+			// The resend is not a retry: this attempt is run again.
+			attempt--
+			lastErr = nil
+			continue
+		}
+
 		// Determine if this error is retryable.
 		if !c.shouldRetry(err, status) {
 			if c.cb != nil {
@@ -228,6 +262,19 @@ func (c *Client) sendWith(ctx context.Context, method, path string, body any, he
 	}
 
 	return last, lastErr
+}
+
+func ridesThroughRestart(err error, idempotent bool) bool {
+	return IsCoreRestarting(err) || (idempotent && IsEgressLedgerUnavailable(err))
+}
+
+// CircuitState is the circuit breaker's current state; CircuitClosed when
+// the client was built without WithCircuitBreaker.
+func (c *Client) CircuitState() CircuitState {
+	if c.cb == nil {
+		return CircuitClosed
+	}
+	return c.cb.State()
 }
 
 func (c *Client) shouldRetry(err error, status int) bool {
@@ -443,7 +490,9 @@ type BatchIngestResponse struct {
 	Events   []IngestResponse `json:"events"`
 }
 
-// Ingest sends a single event to the AllSource Event Store.
+// Ingest sends a single event to the AllSource Event Store. The event type is
+// sent through NormalizeEventType, so "UserCreated" is stored as
+// "user.created".
 func (c *Client) Ingest(ctx context.Context, eventType, entityID string, data map[string]any) (*IngestResponse, error) {
 	return c.IngestValidTime(ctx, eventType, entityID, data, ValidTime{})
 }
@@ -459,7 +508,7 @@ func (c *Client) IngestWithOptions(ctx context.Context, eventType, entityID stri
 		return nil, ErrInvalidCaller
 	}
 	body := map[string]any{
-		"event_type": eventType,
+		"event_type": NormalizeEventType(eventType),
 		"entity_id":  entityID,
 		"payload":    data,
 	}
@@ -488,10 +537,26 @@ func (c *Client) IngestWithOptions(ctx context.Context, eventType, entityID stri
 	return &out, nil
 }
 
-// IngestBatch sends multiple events in a single request.
+// IngestBatch sends multiple events in a single request. Each string
+// "event_type" is sent through NormalizeEventType; the caller's maps are not
+// modified.
 func (c *Client) IngestBatch(ctx context.Context, events []map[string]any) (*BatchIngestResponse, error) {
+	sent := make([]map[string]any, len(events))
+	for i, event := range events {
+		eventType, ok := event["event_type"].(string)
+		if !ok {
+			sent[i] = event
+			continue
+		}
+		copied := make(map[string]any, len(event))
+		for k, v := range event {
+			copied[k] = v
+		}
+		copied["event_type"] = NormalizeEventType(eventType)
+		sent[i] = copied
+	}
 	body := map[string]any{
-		"events": events,
+		"events": sent,
 	}
 	respData, _, err := c.do(ctx, http.MethodPost, "/api/v1/events/batch", body)
 	if err != nil {
@@ -505,51 +570,66 @@ func (c *Client) IngestBatch(ctx context.Context, events []map[string]any) (*Bat
 	return &resp, nil
 }
 
+// SortOrder orders events by (timestamp, version), or entities by last-event
+// time. Empty leaves Core's default.
+type SortOrder string
+
+const (
+	SortAsc  SortOrder = "asc"
+	SortDesc SortOrder = "desc"
+)
+
 // QueryOptions specifies filters for querying events.
 type QueryOptions struct {
-	EventType  string
-	EntityID   string
-	Start      string // ISO-8601 timestamp, maps to "since" query param
-	End        string // ISO-8601 timestamp, maps to "until" query param
-	AsOf       string // record-axis instant, maps to "as_of"
-	AsOfValid  string // valid-axis instant, maps to "as_of_valid"
-	SinceValid string // valid-axis lower bound on valid_from, maps to "since_valid"
-	UntilValid string // valid-axis upper bound on valid_from, maps to "until_valid"
-	Limit      int
-	Offset     int
+	EventType string
+	// EventTypePrefix matches every type starting with it ("order." matches
+	// "order.placed"). Do not combine with EventType.
+	EventTypePrefix string
+	EntityID        string
+	Start           string // ISO-8601 timestamp, maps to "since" query param
+	End             string // ISO-8601 timestamp, maps to "until" query param
+	AsOf            string // record-axis instant, maps to "as_of"
+	AsOfValid       string // valid-axis instant, maps to "as_of_valid"
+	SinceValid      string // valid-axis lower bound on valid_from, maps to "since_valid"
+	UntilValid      string // valid-axis upper bound on valid_from, maps to "until_valid"
+	// PayloadFilter matches top-level payload fields exactly; every entry
+	// must match.
+	PayloadFilter map[string]string
+	// Order is SortAsc (Core's default) or SortDesc.
+	Order  SortOrder
+	Limit  int
+	Offset int
 	// IfNoneMatch is an ETag from an earlier EventList; an unchanged result
 	// returns a *NotModifiedError (errors.Is(err, ErrNotModified)).
 	IfNoneMatch string
 	// Caller is sent as X-Allsource-Caller for this request.
 	Caller string
+	// ReadID is sent as X-Allsource-Read-Id. An EventPaginator sets one id
+	// on every page of its walk.
+	ReadID ReadID
 }
 
-// Query retrieves events matching the given filters.
-func (c *Client) Query(ctx context.Context, opts QueryOptions) (*EventList, error) {
+func (opts QueryOptions) params() url.Values {
 	params := url.Values{}
-	if opts.EventType != "" {
-		params.Set("event_type", opts.EventType)
+	set := func(key, value string) {
+		if value != "" {
+			params.Set(key, value)
+		}
 	}
-	if opts.EntityID != "" {
-		params.Set("entity_id", opts.EntityID)
-	}
-	if opts.Start != "" {
-		params.Set("since", opts.Start)
-	}
-	if opts.End != "" {
-		params.Set("until", opts.End)
-	}
-	if opts.AsOf != "" {
-		params.Set("as_of", opts.AsOf)
-	}
-	if opts.AsOfValid != "" {
-		params.Set("as_of_valid", opts.AsOfValid)
-	}
-	if opts.SinceValid != "" {
-		params.Set("since_valid", opts.SinceValid)
-	}
-	if opts.UntilValid != "" {
-		params.Set("until_valid", opts.UntilValid)
+	set("event_type", opts.EventType)
+	set("event_type_prefix", opts.EventTypePrefix)
+	set("entity_id", opts.EntityID)
+	set("since", opts.Start)
+	set("until", opts.End)
+	set("as_of", opts.AsOf)
+	set("as_of_valid", opts.AsOfValid)
+	set("since_valid", opts.SinceValid)
+	set("until_valid", opts.UntilValid)
+	set("order", string(opts.Order))
+	if len(opts.PayloadFilter) > 0 {
+		if b, err := json.Marshal(opts.PayloadFilter); err == nil {
+			params.Set("payload_filter", string(b))
+		}
 	}
 	if opts.Limit > 0 {
 		params.Set("limit", strconv.Itoa(opts.Limit))
@@ -557,21 +637,66 @@ func (c *Client) Query(ctx context.Context, opts QueryOptions) (*EventList, erro
 	if opts.Offset > 0 {
 		params.Set("offset", strconv.Itoa(opts.Offset))
 	}
+	return params
+}
 
+// Query retrieves events matching the given filters. EventList.Meta carries
+// the response headers. With IfNoneMatch set, a 304 returns a
+// *NotModifiedError whose Meta holds the 304's headers.
+func (c *Client) Query(ctx context.Context, opts QueryOptions) (*EventList, error) {
+	el, _, err := c.query(ctx, opts)
+	return el, err
+}
+
+// query also reports whether the body carried has_more, which EventList's
+// bool cannot tell apart from false.
+func (c *Client) query(ctx context.Context, opts QueryOptions) (*EventList, *bool, error) {
 	header := http.Header{}
 	if opts.Caller != "" {
 		header.Set(callerHeader, opts.Caller)
 	}
-	var el EventList
-	etag, err := c.getJSONWith(ctx, withQuery("/api/v1/events/query", params), opts.IfNoneMatch, "event list", &el, header)
-	if err != nil {
-		return nil, err
+	if opts.ReadID != "" {
+		header.Set(readIDHeader, string(opts.ReadID))
 	}
-	el.ETag = etag
-	return &el, nil
+	if opts.IfNoneMatch != "" {
+		header.Set("If-None-Match", opts.IfNoneMatch)
+	}
+	resp, err := c.send(ctx, http.MethodGet, withQuery("/api/v1/events/query", opts.params()), nil, header)
+	if err != nil {
+		return nil, nil, err
+	}
+	meta := responseMetaFrom(resp.header)
+	if resp.status == http.StatusNotModified {
+		return nil, nil, &NotModifiedError{ETag: meta.ETag, Meta: meta}
+	}
+	var el EventList
+	if err := json.Unmarshal(resp.body, &el); err != nil {
+		return nil, nil, fmt.Errorf("decode event list: %w", err)
+	}
+	var more struct {
+		HasMore *bool `json:"has_more"`
+	}
+	_ = json.Unmarshal(resp.body, &more)
+	meta.BodyBytes = int64(len(resp.body))
+	el.ETag = meta.ETag
+	el.Meta = meta
+	return &el, more.HasMore, nil
 }
 
-const callerHeader = "X-Allsource-Caller"
+// GetEntityEvents returns every event of one entity.
+func (c *Client) GetEntityEvents(ctx context.Context, entityID string) (*EventList, error) {
+	return c.Query(ctx, QueryOptions{EntityID: entityID})
+}
+
+// GetEventsByType returns every event of one exact type.
+func (c *Client) GetEventsByType(ctx context.Context, eventType string) (*EventList, error) {
+	return c.Query(ctx, QueryOptions{EventType: eventType})
+}
+
+const (
+	callerHeader = "X-Allsource-Caller"
+	readIDHeader = "X-Allsource-Read-Id"
+)
 
 var callerPattern = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`)
 

@@ -939,7 +939,7 @@ func TestQueueInstructionSetIsClosed(t *testing.T) {
 		slices.Sort(names)
 		return names
 	}
-	if got, want := methods(&Queue{}), []string{"Dismiss", "Enqueue", "List", "MigrateView", "Sweep", "Work"}; !reflect.DeepEqual(got, want) {
+	if got, want := methods(&Queue{}), []string{"Dismiss", "Enqueue", "EnsureView", "List", "MigrateView", "Sweep", "Work"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Queue methods %v, want %v", got, want)
 	}
 	if got, want := methods(&Job{}), []string{"Complete", "Data", "Extend", "Fail", "Held", "Progress", "Release", "Version"}; !reflect.DeepEqual(got, want) {
@@ -1026,5 +1026,37 @@ func TestLiteralBackslashU2028IsLeftEscaped(t *testing.T) {
 		if err := json.Unmarshal(got, &back); err != nil || back != in {
 			t.Errorf("encodeJSON(%q) does not decode back: %q, %v", in, back, err)
 		}
+	}
+}
+
+func TestQueueEnsureViewDefinesAMissingViewOnceAndCachesIt(t *testing.T) {
+	u := newUnitStub(t, func(u *unitStub, r unitReq) (*fixtureResponse, error) {
+		switch r.Method {
+		case http.MethodGet:
+			return jsonStatus(http.StatusNotFound, map[string]any{"error": "view_not_found"}, nil), nil
+		case http.MethodPut:
+			return jsonOK(map[string]any{"name": "queue_triage", "generation": 1, "definition": r.Body}), nil
+		}
+		return nil, errors.New("unexpected " + r.Method)
+	})
+	q := u.queue()
+	for range 2 {
+		if err := q.EnsureView(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reqs := u.requests(nil)
+	if len(reqs) != 2 || reqs[0].Method != http.MethodGet || reqs[1].Method != http.MethodPut || reqs[1].Path != "/api/v1/views/queue_triage" {
+		t.Fatalf("requests %+v", reqs)
+	}
+}
+
+func TestQueueEnsureViewWithoutDefineReportsTheMissingView(t *testing.T) {
+	u := newUnitStub(t, func(u *unitStub, r unitReq) (*fixtureResponse, error) {
+		return jsonStatus(http.StatusNotFound, map[string]any{"error": "view_not_found"}, nil), nil
+	})
+	var missing *ViewNotDefinedError
+	if err := u.queue(func(o *QueueOptions) { o.NoDefineView = true }).EnsureView(context.Background()); !errors.As(err, &missing) {
+		t.Fatalf("err %v", err)
 	}
 }

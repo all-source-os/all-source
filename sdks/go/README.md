@@ -5,7 +5,7 @@ Go client for the [AllSource Event Store](https://all-source.xyz) API.
 ## Installation
 
 ```bash
-go get github.com/all-source-os/allsource-go
+go get github.com/all-source-os/all-source/sdks/go
 ```
 
 ## Authentication
@@ -114,7 +114,7 @@ import (
 	"fmt"
 	"log"
 
-	allsource "github.com/all-source-os/allsource-go"
+	allsource "github.com/all-source-os/all-source/sdks/go"
 )
 
 func main() {
@@ -221,6 +221,70 @@ err := client.Sync(ctx, "ops_status", allsource.SyncOptions{Checkpoint: stored, 
 `.Commit` read and write a read model; a stale `ExpectedRevision` returns a
 `*VersionConflictError`.
 
+## Projection workers
+
+`NewProjectionWorker` keeps a long-lived read model warm: it registers a
+durable consumer, opens Core's event stream over a WebSocket (standard library,
+no dependency), runs your reducer once per event and checkpoints the WAL
+position, so a restart replays only what it missed.
+
+```go
+type Balances map[string]float64
+
+w, err := allsource.NewProjectionWorker(client, allsource.ProjectionWorkerConfig[Balances]{
+	Name:       "balances",
+	EventTypes: []string{"account."},
+	Reducer: func(s *Balances, ev *allsource.Event) error {
+		if *s == nil {
+			*s = Balances{}
+		}
+		amount, _ := ev.Payload["amount"].(float64)
+		(*s)[ev.EntityID] += amount
+		return nil
+	},
+	// Optional: upsert rows into the read model "balances" for other processes.
+	StateFlush: func(s *Balances) []allsource.StateEntry {
+		out := make([]allsource.StateEntry, 0, len(*s))
+		for id, v := range *s {
+			out = append(out, allsource.StateEntry{EntityID: id, State: map[string]any{"balance": v}})
+		}
+		return out
+	},
+})
+h, err := w.Start(ctx)
+defer h.Stop(context.Background())
+```
+
+The lower-level pieces are public too: `EventStreamClient().Connect`,
+`RegisterConsumer`, `PollConsumerEvents`, `AckConsumer`, `SaveCheckpoint` and
+`LoadCheckpoint`.
+
+## Listing and paging
+
+`QueryPaged` and `ListEntitiesPaged` drive limit/offset paging and stop when
+the server reports no more. Every page of one `QueryPaged` walk carries the
+same `X-Allsource-Read-Id`. A server that ignores `offset` is refused with a
+`*ProtocolError` instead of looping.
+
+```go
+events, err := client.QueryPaged(allsource.QueryOptions{EventTypePrefix: "order.", Limit: 200}).CollectAll(ctx)
+```
+
+`EventList.Meta` carries `ETag`, `RateLimit`, `RateLimit-Policy` and the body
+size. `ListStreams`, `TenantStats`, `DetectDuplicates`, `ListProjections` and
+the projection replay calls (`AnalyzeProjectionReplay`,
+`StartProjectionReplay`, `ListProjectionReplays`, `GetProjectionReplay`,
+`CancelProjectionReplay`) cover the rest of the read surface.
+
+## Core restarts
+
+With `WithRetry(allsource.DefaultRetryConfig())` a call resends for up to
+`UnavailableWindow` (20s) while Core is restarting: a refused connection, or a
+`503` `not_ready` / `core_unavailable`. A GET also waits out a gateway's
+unreachable egress ledger. These resends spend neither `MaxRetries` nor the
+circuit breaker. `allsource.IsCoreRestarting(err)` and
+`IsEgressLedgerUnavailable(err)` classify the final error.
+
 ## Error Handling
 
 API errors are returned as `*allsource.APIError` with helper methods.
@@ -256,14 +320,22 @@ if err != nil {
 
 ```go
 result, err := client.Query(ctx, allsource.QueryOptions{
-	EventType: "order.placed",     // Filter by event type
+	EventType: "order.placed",     // Filter by exact event type (or EventTypePrefix)
 	EntityID:  "order-456",        // Filter by entity ID
 	Start:     "2026-01-01T00:00:00Z", // Start of time range (ISO-8601)
 	End:       "2026-02-01T00:00:00Z", // End of time range (ISO-8601)
 	Limit:     50,                 // Max results
 	Offset:    10,                 // Skip first N results
+	Order:     allsource.SortDesc, // Newest first
 })
 ```
+
+Event types are sent through `NormalizeEventType` on ingest, so
+`"OrderPlaced"` is stored as `"order.placed"`.
+
+`NewCoreClient` and `NewQueryClient` return a client typed for Core (port
+3900) or the Query Service (port 3902); both validate their arguments and
+expose every `Client` method. `New` keeps working unchanged.
 
 ## Custom HTTP Client
 

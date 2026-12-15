@@ -1,10 +1,83 @@
 # Changelog
 
-All notable changes to the `allsource-go` SDK (`github.com/all-source-os/allsource-go`).
+All notable changes to the `allsource-go` SDK (`github.com/all-source-os/all-source/sdks/go`).
 
-Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org). Releases are tagged `sdk-go-v<VERSION>`.
+Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org). Releases are tagged `sdks/go/v<VERSION>`, the form the Go module proxy resolves for a module in a subdirectory.
 
 ## [Unreleased]
+
+## [0.31.1] - 2026-12-15
+
+Parity with the Rust SDK 0.31.1.
+
+### Changed
+
+- The module path is now `github.com/all-source-os/all-source/sdks/go`.
+  `github.com/all-source-os/allsource-go` never existed, so nothing could
+  `go get` it. Install with `go get github.com/all-source-os/all-source/sdks/go`;
+  the package name stays `allsource`.
+- `Ingest`, `IngestWithOptions` and `IngestBatch` send the event type through
+  `NormalizeEventType`, so `"UserCreated"` is stored as `"user.created"`. A
+  type that already contains a dot is only lowercased.
+
+### Added
+
+- `ListEntities` (`EntitySummary`, `ListEntitiesOptions` with `Order`) and
+  `DetectDuplicates`.
+- `QueryPaged` / `EventPaginator` and `ListEntitiesPaged` / `EntityPaginator`:
+  `NextPage`, `CollectAll`, `PageSize`, `Offset`, `Exhausted`. A walk stops on
+  `has_more: false` or a short page, and a page that starts with the previous
+  page's first item fails with `*ProtocolError` instead of looping.
+  `DefaultPageSize` is 100.
+- `ReadID`, `NewReadID`, `ParseReadID` and `QueryOptions.ReadID`, sent as
+  `X-Allsource-Read-Id`; every page of one `QueryPaged` walk carries the same id.
+- `QueryOptions.EventTypePrefix`, `PayloadFilter` and `Order` (`SortAsc`,
+  `SortDesc`).
+- `ResponseMeta` (`ETag`, `RateLimit`, `RateLimitPolicy`, `BodyBytes`) on
+  `EventList.Meta` and `NotModifiedError.Meta`.
+- `GetEntityEvents` and `GetEventsByType`.
+- `ListProjections`, and projection replay: `AnalyzeProjectionReplay`,
+  `StartProjectionReplay`, `ListProjectionReplays`, `GetProjectionReplay`,
+  `CancelProjectionReplay`.
+- Durable consumers: `RegisterConsumer`, `GetConsumer`, `PollConsumerEvents`,
+  `AckConsumer`, `SaveCheckpoint`, `LoadCheckpoint`.
+- `ListStreams` with `StreamsOptions` (`WithBytes`, `Sort`, `Limit`,
+  `Offset`). `Complete` is false and `Incomplete` names why
+  (`bytes_unavailable`, `completeness_unknown`, `scan_interrupted`, or Core's
+  own reason) when the listing may skip or repeat events.
+- `TenantStats`; a reply without `event_types` is an error, never an empty
+  census.
+- `EventStreamClient` and `Client.EventStreamClient()`: `Connect` subscribes
+  to `/api/v1/events/stream?consumer_id=` and yields replay events, a
+  `replay_complete` marker, live events and `lagged` notices. RFC 6455 over the
+  standard library; the module still has no dependencies.
+- `NewProjectionWorker` / `ProjectionWorker` / `ProjectionHandle`: replay and
+  live delivery through the event stream, per-entity version dedup, a
+  checkpoint every `CheckpointInterval` replay events and at `replay_complete`,
+  optional `StateFlush` into the read model named after the worker, and
+  reconnects with backoff from 100ms to 30s. `Stop` flushes and saves a final
+  checkpoint; a reducer error stops the worker and is reported by `Err`.
+- `RetryConfig.UnavailableWindow` (20s in `DefaultRetryConfig`): while Core is
+  restarting (connection refused, or `503` `not_ready` / `core_unavailable`) a
+  call resends from 250ms doubling to 2s without spending `MaxRetries` or the
+  circuit breaker; a GET also waits out `503 egress_budget_unavailable` with
+  reason `ledger_unavailable`. A half-open probe never rides through.
+- `IsCoreRestarting(err)`, `IsEgressLedgerUnavailable(err)` and the matching
+  `APIError` methods.
+- `NormalizeEventType`.
+- `Queue.EnsureView`.
+- `Client.CircuitState()`.
+- `CoreClient` / `NewCoreClient` and `QueryClient` / `NewQueryClient`, which
+  validate their arguments and trim a trailing slash; `New` is unchanged.
+- Gzip: the standard transport already sends `Accept-Encoding: gzip` and
+  decodes the answer; a test now pins it.
+
+### Unchanged
+
+- A `RetryConfig` built as a literal leaves `UnavailableWindow` zero and keeps
+  the old behaviour. A client without `WithRetry` makes one attempt.
+- A `429` is still retried under `WithRetry` after its `Retry-After`; the Rust
+  SDK's fail-fast rate-limit cache is not ported.
 
 ## [0.25.0] - 2026-12-09
 

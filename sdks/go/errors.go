@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"syscall"
 )
 
 // ErrNotModified matches a *NotModifiedError with errors.Is.
@@ -13,6 +14,8 @@ var ErrNotModified = errors.New("allsource: not modified")
 // the server answered 304. The cached value the caller holds is current.
 type NotModifiedError struct {
 	ETag string
+	// Meta is the 304's headers; set by Query.
+	Meta ResponseMeta
 }
 
 func (e *NotModifiedError) Error() string {
@@ -116,3 +119,30 @@ func versionConflictFields(apiErr *APIError) (expected, current int64) {
 func isThrottled(apiErr *APIError) bool {
 	return apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode == http.StatusServiceUnavailable
 }
+
+// IsCoreRestarting reports that Core is restarting and no handler can have
+// run: the connection was refused, or Core or a gateway answered 503 with
+// not_ready or core_unavailable. Resending is safe for any method.
+func IsCoreRestarting(err error) bool {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.IsCoreRestarting()
+}
+
+// IsEgressLedgerUnavailable reports a gateway whose egress ledger was
+// unreachable. See APIError.IsEgressLedgerUnavailable.
+func IsEgressLedgerUnavailable(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.IsEgressLedgerUnavailable()
+}
+
+// ProtocolError is a well-formed answer that breaks the API contract, such as
+// a server that ignored a pagination parameter so the client cannot make
+// progress.
+type ProtocolError struct {
+	Message string
+}
+
+func (e *ProtocolError) Error() string { return "allsource: server contract violation: " + e.Message }

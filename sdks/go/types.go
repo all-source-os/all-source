@@ -30,6 +30,8 @@ type EventList struct {
 	// only when the query filters by entity_id.
 	EntityVersion *int64 `json:"entity_version,omitempty"`
 	ETag          string `json:"-"`
+	// Meta is the response headers and body size, filled in by Query.
+	Meta ResponseMeta `json:"-"`
 }
 
 // APIError represents an error returned by the AllSource API.
@@ -84,6 +86,20 @@ func (e *APIError) IsRateLimited() bool { return e.StatusCode == 429 }
 
 // IsServerError returns true if the error is a 5xx server error.
 func (e *APIError) IsServerError() bool { return e.StatusCode >= 500 }
+
+// IsCoreRestarting reports a 503 whose code is not_ready or
+// core_unavailable: Core is restarting and no handler ran, so resending is
+// safe for any method.
+func (e *APIError) IsCoreRestarting() bool {
+	return e.StatusCode == 503 && (e.Code == "not_ready" || e.Code == "core_unavailable")
+}
+
+// IsEgressLedgerUnavailable reports a gateway 503 egress_budget_unavailable
+// with reason ledger_unavailable. The gateway can say this after Core ran the
+// request, so only reads are resent.
+func (e *APIError) IsEgressLedgerUnavailable() bool {
+	return e.StatusCode == 503 && e.Code == "egress_budget_unavailable" && e.Reason == "ledger_unavailable"
+}
 
 // IsRetryable returns true if the error has a status code that is safe to retry.
 func (e *APIError) IsRetryable() bool {
