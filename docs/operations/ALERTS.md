@@ -23,6 +23,7 @@ privately configured email recipient. The financial audit is excluded.
 | `scrape-health.yml` | CoreMetricsMissing, ControlPlaneMetricsMissing, QueryServiceMetricsMissing |
 | `monitor-health.yml` | BandwidthSourceScrapeFailed, BandwidthEmailDeliveryFailed |
 | `client-keys.yml` | ClientKeyHistoryNearCap (a tenant's client-key history at 600 of the 1,000 events the gateway reads; [runbook](../runbooks/CLIENT_KEY_ROTATION.md#history-budget)) |
+| `search.yml` | SearchCrossTenantDrop (page: an index entry resolved to another tenant's event), SearchIndexNearCap (search index above 90 % of `ALLSOURCE_SEARCH_MAX_BYTES`); [runbook](../runbooks/HOSTED_SEARCH.md) |
 | `bandwidth.rules.yml` | daily and sustained control-plane egress |
 
 A rule can only see a series listed in the federation `match[]` of

@@ -1,0 +1,54 @@
+rule_files:
+  - ../rules/search.yml
+evaluation_interval: 1m
+tests:
+  - name: no cross-tenant drop stays quiet
+    interval: 1m
+    input_series:
+      - series: 'allsource_search_cross_tenant_drops_total{app="allsource-core", instance="m1"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SearchCrossTenantDrop
+        exp_alerts: []
+  - name: one cross-tenant drop pages
+    interval: 1m
+    input_series:
+      - series: 'allsource_search_cross_tenant_drops_total{app="allsource-core", instance="m1"}'
+        values: '0x20 1x10'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SearchCrossTenantDrop
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service: allsource-core
+              app: allsource-core
+              instance: m1
+            exp_annotations:
+              summary: Event search held an index entry that resolves to another tenant's event
+              action: The hit was dropped before rendering, but the index is wrong. Read docs/runbooks/HOSTED_SEARCH.md (Cross-tenant drops) and unenroll the affected tenants until the cause is found.
+  - name: index under 90 percent stays quiet
+    interval: 1m
+    input_series:
+      - series: 'allsource_search_bytes{app="allsource-core", instance="m1"}'
+        values: '900000000x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SearchIndexNearCap
+        exp_alerts: []
+  - name: index over 90 percent for 15 minutes warns
+    interval: 1m
+    input_series:
+      - series: 'allsource_search_bytes{app="allsource-core", instance="m1"}'
+        values: '1000000000x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SearchIndexNearCap
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: allsource-core
+            exp_annotations:
+              summary: Event search index memory passed 90 % of its 1 GiB cap
+              action: New enrollments soon answer search_capacity. Raise ALLSOURCE_SEARCH_MAX_BYTES within Core's memory headroom or unenroll idle tenants (docs/runbooks/HOSTED_SEARCH.md, Capacity).

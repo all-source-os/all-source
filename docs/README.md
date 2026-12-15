@@ -167,6 +167,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Cold tier](operations/COLD_TIER.md): archiving events past retention to S3 or R2, with the environment variables and IAM policy.
 - [Business dashboards](runbooks/BUSINESS_DASHBOARD.md): the five dashboards in Fly's managed Grafana.
 - [Bandwidth alerts](runbooks/BANDWIDTH_ALERTS.md): control-plane edge-output thresholds and private email delivery.
+- [Hosted search](runbooks/HOSTED_SEARCH.md): the search request path through the gateway, Core and `allsource-embed`, tenant enrollment states, caps, unenrolling, and the two search alerts (ADR-023).
 - [Read cost](runbooks/READ_COST.md): finding the costliest callers and streams with `read_costs`, `stream_sizes` and `cap_check`.
 - [SLO and SLA](runbooks/SLO_SLA.md): a stub; targets and alerting are still to be written.
 - [PostHog analytics](runbooks/POSTHOG_ANALYTICS.md): web acquisition and product-UX analytics on PostHog Cloud EU.

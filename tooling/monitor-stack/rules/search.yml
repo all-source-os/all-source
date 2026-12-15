@@ -1,0 +1,22 @@
+groups:
+  - name: search
+    rules:
+      - alert: SearchCrossTenantDrop
+        expr: increase(allsource_search_cross_tenant_drops_total{app="allsource-core"}[10m]) > 0
+        labels:
+          severity: page
+          service: allsource-core
+        annotations:
+          summary: Event search held an index entry that resolves to another tenant's event
+          action: The hit was dropped before rendering, but the index is wrong. Read docs/runbooks/HOSTED_SEARCH.md (Cross-tenant drops) and unenroll the affected tenants until the cause is found.
+      # 966367641 bytes is 90 % of the default ALLSOURCE_SEARCH_MAX_BYTES (1 GiB)
+      # in apps/core/fly.toml; change both together.
+      - alert: SearchIndexNearCap
+        expr: max(allsource_search_bytes{app="allsource-core"}) > 966367641
+        for: 15m
+        labels:
+          severity: warning
+          service: allsource-core
+        annotations:
+          summary: Event search index memory passed 90 % of its 1 GiB cap
+          action: New enrollments soon answer search_capacity. Raise ALLSOURCE_SEARCH_MAX_BYTES within Core's memory headroom or unenroll idle tenants (docs/runbooks/HOSTED_SEARCH.md, Capacity).
