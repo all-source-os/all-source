@@ -1,7 +1,7 @@
 use allsource_core::{
     QueryEventsRequest,
     domain::entities::Event,
-    infrastructure::persistence::ArchiveReadLimits,
+    infrastructure::persistence::{ArchiveReadLimits, ParquetStorage},
     store::{EventStore, EventStoreConfig, ReadScope},
 };
 use serde_json::json;
@@ -61,6 +61,41 @@ fn cold_entity_read_does_not_hydrate_unrelated_payloads() {
         store
             .ingest_with_expected_version(&event(TENANT, ENTITY, json!({})), Some(1))
             .is_err()
+    );
+}
+
+#[test]
+fn history_archived_before_version_stamping_counts_every_event() {
+    let directory = TempDir::new().unwrap();
+    let legacy: Vec<_> = (0..8)
+        .map(|index| {
+            let mut event = event(TENANT, ENTITY, json!({"index": index}));
+            event.timestamp += chrono::TimeDelta::seconds(index);
+            // Writers before stamping archived the version the client sent.
+            event.version = 1;
+            event
+        })
+        .collect();
+    ParquetStorage::new(directory.path())
+        .unwrap()
+        .write_atomic_parquet(TENANT, "events-legacy", &legacy)
+        .unwrap();
+    let store = EventStore::with_config(EventStoreConfig::with_persistence(directory.path()));
+    let (_, total) = store
+        .query_retained_entity(TENANT, ENTITY, 1001, &ReadScope::unrestricted())
+        .unwrap();
+    assert_eq!(total, 8);
+    assert_eq!(store.get_entity_version(TENANT, ENTITY), 8);
+    assert!(
+        store
+            .ingest_with_expected_version(&event(TENANT, ENTITY, json!({})), Some(1))
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .ingest_with_expected_version(&event(TENANT, ENTITY, json!({})), Some(8))
+            .unwrap(),
+        9
     );
 }
 

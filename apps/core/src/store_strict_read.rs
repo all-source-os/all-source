@@ -140,7 +140,11 @@ impl EventStore {
             })
             .collect();
         budget.check()?;
-        self.raise_entity_version(tenant_id, entity_id, version);
+        // History archived before ingest stamped versions carries the client's
+        // number (often 1 on every event); the stream is at least as long as it
+        // reads, or the next conditional write is refused forever.
+        let retained = u64::try_from(total).unwrap_or(u64::MAX);
+        self.raise_entity_version(tenant_id, entity_id, version.max(retained));
         self.mark_entity_version_resolved(tenant_id, entity_id);
         Ok((result, total))
     }
