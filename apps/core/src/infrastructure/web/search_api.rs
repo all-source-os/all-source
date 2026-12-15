@@ -37,6 +37,7 @@ pub const SEMANTIC_PATH: &str = "/api/v1/search/semantic";
 pub const HYBRID_PATH: &str = "/api/v1/search/hybrid";
 pub const ADMIN_TENANT_PATH: &str = "/api/v1/admin/search/tenants/{tenant_id}";
 pub const MODE_HEADER: &str = "x-allsource-search-mode";
+pub const PARTIAL_HEADER: &str = "x-allsource-search-partial";
 const INDEX_BUILDING_RETRY_AFTER: &str = "2";
 
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(2);
@@ -222,11 +223,13 @@ async fn semantic(
         min_similarity: query.min_similarity,
     };
     let result = off_worker(move || {
-        search.admit(&tenant)?;
-        search.semantic(&tenant, &params)
+        let partial = search.admit(&tenant)?;
+        search
+            .semantic(&tenant, &params)
+            .map(|hits| (hits, false, partial))
     })
     .await;
-    respond(result.map(|hits| (hits, false)), |h| {
+    respond(result, |h| {
         json!({
             "event_id": h.event_id,
             "score": h.score,
@@ -261,11 +264,13 @@ async fn hybrid(
         keyword_weight: body.keyword_weight,
     };
     let result = off_worker(move || {
-        search.admit(&tenant)?;
-        search.hybrid(&tenant, params)
+        let partial = search.admit(&tenant)?;
+        search
+            .hybrid(&tenant, params)
+            .map(|r| (r.hits, r.keyword_only, partial))
     })
     .await;
-    respond(result.map(|r| (r.hits, r.keyword_only)), |h| {
+    respond(result, |h| {
         json!({
             "event_id": h.event_id,
             "score": h.score,
@@ -328,13 +333,14 @@ fn admit(
     Ok((search, tenant.to_string()))
 }
 
-/// `keyword_only` adds `X-Allsource-Search-Mode: keyword`.
+/// `keyword_only` adds `X-Allsource-Search-Mode: keyword`; `partial` (a capped
+/// tenant) adds `X-Allsource-Search-Partial: true`.
 fn respond(
-    result: Result<(Vec<EventSearchHit>, bool), EventSearchError>,
+    result: Result<(Vec<EventSearchHit>, bool, bool), EventSearchError>,
     render: impl Fn(&EventSearchHit) -> Value,
 ) -> Response {
     match result {
-        Ok((hits, keyword_only)) => {
+        Ok((hits, keyword_only, partial)) => {
             let results: Vec<Value> = hits.iter().map(render).collect();
             let count = results.len();
             let mut response = Json(json!({ "results": results, "count": count })).into_response();
@@ -342,6 +348,11 @@ fn respond(
                 response
                     .headers_mut()
                     .insert(MODE_HEADER, HeaderValue::from_static("keyword"));
+            }
+            if partial {
+                response
+                    .headers_mut()
+                    .insert(PARTIAL_HEADER, HeaderValue::from_static("true"));
             }
             response
         }

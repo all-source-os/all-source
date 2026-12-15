@@ -9,7 +9,10 @@
 use crate::error::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 use super::{
@@ -764,6 +767,17 @@ impl HybridSearchEngine {
     /// Clear the metadata cache
     pub fn clear_metadata_cache(&self) {
         self.metadata_cache.write().clear();
+    }
+
+    /// Drops `tenant_id`'s entries from both engines, and `event_ids` (its
+    /// events) from the metadata cache, which is not keyed by tenant.
+    pub fn delete_tenant(&self, tenant_id: &str, event_ids: &HashSet<Uuid>) -> Result<usize> {
+        let removed = self.vector_engine.delete_by_tenant(tenant_id)?;
+        self.keyword_engine.delete_by_tenant(tenant_id)?;
+        self.metadata_cache
+            .write()
+            .retain(|id, _| !event_ids.contains(id));
+        Ok(removed)
     }
 }
 

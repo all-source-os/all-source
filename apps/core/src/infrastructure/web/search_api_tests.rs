@@ -1034,3 +1034,41 @@ async fn enrollment_admin_route_requires_admin_and_unenrolls() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"], "not_enrolled");
 }
+
+#[tokio::test]
+async fn a_capped_tenant_answers_200_with_the_partial_header() {
+    let h = ready_harness();
+    let first = ingest(
+        &h.store,
+        "tenant-a",
+        "doc.saved",
+        "d-1",
+        "quarterly invoice",
+    );
+    h.search.catch_up().await.unwrap();
+    // Room for nothing more of tenant-a.
+    h.search
+        .set_caps(h.search.total_bytes() + 1, u64::MAX)
+        .await;
+    ingest(
+        &h.store,
+        "tenant-a",
+        "doc.saved",
+        "d-2",
+        "quarterly forecast",
+    );
+    h.search.catch_up().await.unwrap();
+
+    let (status, headers, body) = send_with_headers(
+        &h.app,
+        &h.key_a,
+        "POST",
+        "/api/v1/search/hybrid",
+        Some(json!({ "query": "quarterly" })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers["x-allsource-search-partial"], "true");
+    assert_eq!(ids(&body), vec![first.to_string()]);
+}

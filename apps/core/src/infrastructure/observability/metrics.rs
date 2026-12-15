@@ -82,6 +82,38 @@ impl LedgerMetrics {
     }
 }
 
+/// Event search series (ADR-023). Registered on first use, because only a
+/// Core that serves search records them.
+pub struct SearchMetrics {
+    pub bytes: IntGauge,
+    pub tenant_capped: IntGaugeVec,
+}
+
+impl SearchMetrics {
+    fn register(registry: &Registry) -> Self {
+        let metrics = Self {
+            bytes: IntGauge::with_opts(Opts::new(
+                "allsource_search_bytes",
+                "Bytes the event search index charges for all enrolled tenants",
+            ))
+            .unwrap(),
+            tenant_capped: IntGaugeVec::new(
+                Opts::new(
+                    "allsource_search_tenant_capped",
+                    "1 while a tenant's event search index is capped at its memory share",
+                ),
+                &["tenant_id"],
+            )
+            .unwrap(),
+        };
+        registry.register(Box::new(metrics.bytes.clone())).unwrap();
+        registry
+            .register(Box::new(metrics.tenant_capped.clone()))
+            .unwrap();
+        metrics
+    }
+}
+
 /// Read-cost series. Labels are stream classes, never callers; a class can
 /// equal another tenant's all-letter id, never the requesting tenant's.
 /// Registered on first use, because every store builds a registry and only a
@@ -437,6 +469,7 @@ pub struct MetricsRegistry {
 
     ledger: OnceLock<LedgerMetrics>,
     read_cost: OnceLock<ReadCostMetrics>,
+    search: OnceLock<SearchMetrics>,
     read_model_trim: OnceLock<ReadModelTrimMetrics>,
     read_model_restore: OnceLock<ReadModelRestoreMetrics>,
     views: OnceLock<ViewMetrics>,
@@ -1219,6 +1252,7 @@ impl MetricsRegistry {
             wal_replay_events_total,
             ledger: OnceLock::new(),
             read_cost: OnceLock::new(),
+            search: OnceLock::new(),
             read_model_trim: OnceLock::new(),
             read_model_restore: OnceLock::new(),
             views: OnceLock::new(),
@@ -1310,6 +1344,12 @@ impl MetricsRegistry {
     pub fn read_cost(&self) -> &ReadCostMetrics {
         self.read_cost
             .get_or_init(|| ReadCostMetrics::register(&self.registry))
+    }
+
+    /// The event search series, registered with this registry on the first call.
+    pub fn search(&self) -> &SearchMetrics {
+        self.search
+            .get_or_init(|| SearchMetrics::register(&self.registry))
     }
 
     pub fn read_model_restore(&self) -> &ReadModelRestoreMetrics {

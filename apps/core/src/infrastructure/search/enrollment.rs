@@ -150,13 +150,30 @@ impl Enrollment {
         enrollment
     }
 
-    /// Admits a search from `tenant_id`, enrolling it on its first search and
-    /// moving a `cold` tenant to `backfilling`. Records the search at most
-    /// once a day. Returns the tenant's state after admission.
-    pub fn admit(&self, tenant_id: &str, now: DateTime<Utc>) -> Result<TenantSearchState> {
+    #[cfg(test)]
+    pub(crate) fn admit(&self, tenant_id: &str, now: DateTime<Utc>) -> Result<TenantSearchState> {
+        Ok(self
+            .admit_within(tenant_id, now, || true)?
+            .expect("room is always granted"))
+    }
+
+    /// Admits a search from `tenant_id`, enrolling it on its first search when
+    /// `room` allows and moving a `cold` tenant to `backfilling`. Records the
+    /// search at most once a day. Returns the tenant's state after admission,
+    /// or `None` when it is not enrolled and there is no room: nothing is
+    /// written then.
+    pub fn admit_within(
+        &self,
+        tenant_id: &str,
+        now: DateTime<Utc>,
+        room: impl FnOnce() -> bool,
+    ) -> Result<Option<TenantSearchState>> {
         let mut tenants = self.tenants.lock();
         let today = now.date_naive();
         let Some(tenant) = tenants.get_mut(tenant_id) else {
+            if !room() {
+                return Ok(None);
+            }
             self.write(search_events::TENANT_ENROLLED, tenant_id, now)?;
             tracing::info!("event search enrolled tenant {tenant_id}");
             tenants.insert(
@@ -167,7 +184,7 @@ impl Enrollment {
                     recorded_day: today,
                 },
             );
-            return Ok(TenantSearchState::Backfilling);
+            return Ok(Some(TenantSearchState::Backfilling));
         };
         tenant.last_activity = now;
         if tenant.recorded_day < today {
@@ -182,7 +199,18 @@ impl Enrollment {
         if tenant.state == TenantSearchState::Cold {
             tenant.state = TenantSearchState::Backfilling;
         }
-        Ok(tenant.state)
+        Ok(Some(tenant.state))
+    }
+
+    /// Marks an enrolled tenant `capped`; returns whether it changed.
+    pub fn cap(&self, tenant_id: &str) -> bool {
+        match self.tenants.lock().get_mut(tenant_id) {
+            Some(tenant) if tenant.state != TenantSearchState::Capped => {
+                tenant.state = TenantSearchState::Capped;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Returns whether the tenant was enrolled.

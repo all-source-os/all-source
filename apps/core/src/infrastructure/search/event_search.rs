@@ -36,7 +36,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -174,7 +174,47 @@ struct IndexerState {
     /// Ready tenants to page again after the broadcast lagged; they keep
     /// answering from their existing entries meanwhile.
     rebackfill: VecDeque<String>,
+    /// Each enrolled tenant's indexed ids and the bytes charged for them.
+    tenants: HashMap<String, TenantIndex>,
 }
+
+#[derive(Default)]
+struct TenantIndex {
+    ids: Vec<Uuid>,
+    bytes: u64,
+}
+
+pub const MAX_TENANT_BYTES_ENV: &str = "ALLSOURCE_SEARCH_MAX_TENANT_BYTES";
+pub const MAX_BYTES_ENV: &str = "ALLSOURCE_SEARCH_MAX_BYTES";
+pub const DEFAULT_MAX_TENANT_BYTES: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+
+fn bytes_from_env(var: &str, default: u64) -> u64 {
+    std::env::var(var)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|b| *b > 0)
+        .unwrap_or(default)
+}
+
+/// What one indexed event costs: the event the hybrid index keeps a payload
+/// copy of, both copies of its embedding (vector repository and hybrid
+/// engine), the extracted source text, and its id in the indexed sets.
+/// Scaled by [`CHARGE_OVERHEAD`] for what the sum misses: keyword token
+/// data, map slots and allocator slack.
+fn charge_for(event: &Event, embedding: Option<&Vec<f32>>) -> u64 {
+    let embedded = embedding.map_or(0, |values| {
+        let text = VectorSearchEngine::extract_text_from_payload(event.payload());
+        2 * (values.len() * size_of::<f32>()) as u64 + text.len() as u64
+    });
+    let counted = event.resident_bytes() + embedded + 2 * size_of::<Uuid>() as u64;
+    counted * CHARGE_OVERHEAD.0 / CHARGE_OVERHEAD.1
+}
+
+/// RSS growth over the counted bytes, measured by
+/// `caps_measure_bytes_per_thousand_notes`: 6.13 MiB of RSS for 4.15 MB
+/// counted per 1,000 note events (2026-12-15).
+const CHARGE_OVERHEAD: (u64, u64) = (3, 2);
 
 pub struct EventSearch {
     store: Arc<EventStore>,
@@ -192,6 +232,11 @@ pub struct EventSearch {
     /// Indexed ids, the event payloads the keyword and hybrid indexes keep, and
     /// the embeddings: charged to `search` as they are added.
     charged: Tally,
+    /// Bytes charged for all tenants; changed only under the indexer lock.
+    total_bytes: AtomicU64,
+    max_tenant_bytes: AtomicU64,
+    max_bytes: AtomicU64,
+    metrics: Arc<crate::infrastructure::observability::metrics::MetricsRegistry>,
 }
 
 impl EventSearch {
@@ -237,6 +282,7 @@ impl EventSearch {
             Arc::new(KeywordSearchEngine::new()?),
         );
         let events = store.subscribe_events();
+        let metrics = store.metrics();
         Ok(Arc::new(Self {
             store,
             source,
@@ -254,10 +300,18 @@ impl EventSearch {
                 backfill: None,
                 finishing: HashSet::new(),
                 rebackfill: VecDeque::new(),
+                tenants: HashMap::new(),
             }),
             ready: AtomicBool::new(false),
             enrollment,
             charged: Tally::new(Owner::Search),
+            total_bytes: AtomicU64::new(0),
+            max_tenant_bytes: AtomicU64::new(bytes_from_env(
+                MAX_TENANT_BYTES_ENV,
+                DEFAULT_MAX_TENANT_BYTES,
+            )),
+            max_bytes: AtomicU64::new(bytes_from_env(MAX_BYTES_ENV, DEFAULT_MAX_BYTES)),
+            metrics,
         }))
     }
 
@@ -290,12 +344,35 @@ impl EventSearch {
     /// Admits a search by `tenant_id`, enrolling it on its first search. A
     /// tenant whose index is not built answers `index_building`. Writes to the
     /// system WAL: call it off the async workers.
-    pub fn admit(&self, tenant_id: &str) -> std::result::Result<(), EventSearchError> {
-        let state = self.enrollment.admit(tenant_id, Utc::now()).map_err(|e| {
-            EventSearchError::Unavailable(format!("event search could not enroll the tenant: {e}"))
-        })?;
+    /// Returns whether answers are partial: the tenant is capped.
+    pub fn admit(&self, tenant_id: &str) -> std::result::Result<bool, EventSearchError> {
+        // VERIFY(search_capacity): a new tenant enrolls only while its whole
+        // share still fits under the total cap.
+        let room = || {
+            self.total_bytes.load(Ordering::Acquire) + self.max_tenant_bytes.load(Ordering::Acquire)
+                <= self.max_bytes.load(Ordering::Acquire)
+        };
+        let state = self
+            .enrollment
+            .admit_within(tenant_id, Utc::now(), room)
+            .map_err(|e| {
+                EventSearchError::Unavailable(format!(
+                    "event search could not enroll the tenant: {e}"
+                ))
+            })?;
+        let Some(state) = state else {
+            tracing::warn!(
+                "event search refused to enroll {tenant_id}: {} of {} bytes in use",
+                self.total_bytes.load(Ordering::Acquire),
+                self.max_bytes.load(Ordering::Acquire)
+            );
+            return Err(EventSearchError::Capacity(
+                "event search has no room to index another tenant".to_string(),
+            ));
+        };
         match state {
-            TenantSearchState::Ready | TenantSearchState::Capped => Ok(()),
+            TenantSearchState::Ready => Ok(false),
+            TenantSearchState::Capped => Ok(true),
             TenantSearchState::Cold | TenantSearchState::Backfilling => {
                 Err(EventSearchError::IndexBuilding(
                     "event search is indexing this tenant's events; retry shortly".to_string(),
@@ -320,9 +397,107 @@ impl EventSearch {
     /// Returns whether the tenant was enrolled. Writes to the system WAL: call
     /// it off the async workers.
     pub fn unenroll(&self, tenant_id: &str) -> std::result::Result<bool, EventSearchError> {
-        self.enrollment
+        let enrolled = self
+            .enrollment
             .unenroll(tenant_id, Utc::now())
-            .map_err(|e| EventSearchError::Unavailable(format!("could not unenroll: {e}")))
+            .map_err(|e| EventSearchError::Unavailable(format!("could not unenroll: {e}")))?;
+        // `futures`' executor, not Tokio's: this runs on a blocking thread.
+        futures::executor::block_on(self.purge(tenant_id))?;
+        Ok(enrolled)
+    }
+
+    /// Drops the tenant's entries from every index and frees its bytes, then
+    /// lets capped tenants that fit again resume.
+    async fn purge(&self, tenant_id: &str) -> std::result::Result<(), EventSearchError> {
+        let mut state = self.indexer.lock().await;
+        if let Some(index) = state.tenants.remove(tenant_id) {
+            for id in &index.ids {
+                state.indexed.remove(id);
+            }
+            let ids: HashSet<Uuid> = index.ids.into_iter().collect();
+            self.hybrid.delete_tenant(tenant_id, &ids)?;
+            self.vector_service
+                .delete_tenant_embeddings(tenant_id)
+                .await?;
+            self.total_bytes.fetch_sub(index.bytes, Ordering::AcqRel);
+            self.charged.sub(index.bytes);
+        }
+        state.retry.remove(tenant_id);
+        state.strikes.forget_tenant(tenant_id);
+        state.finishing.remove(tenant_id);
+        if state.backfill.as_ref().is_some_and(|(t, _)| t == tenant_id) {
+            state.backfill = None;
+        }
+        let _ = self
+            .metrics
+            .search()
+            .tenant_capped
+            .remove_label_values(&[tenant_id]);
+        self.reevaluate_capped(&state);
+        Ok(())
+    }
+
+    /// Changes the caps and lets capped tenants that fit again resume.
+    pub async fn set_caps(&self, max_tenant_bytes: u64, max_bytes: u64) {
+        let state = self.indexer.lock().await;
+        self.max_tenant_bytes
+            .store(max_tenant_bytes, Ordering::Release);
+        self.max_bytes.store(max_bytes, Ordering::Release);
+        self.reevaluate_capped(&state);
+    }
+
+    /// Bytes charged for `tenant_id`'s indexed events.
+    pub async fn tenant_bytes(&self, tenant_id: &str) -> u64 {
+        self.indexer
+            .lock()
+            .await
+            .tenants
+            .get(tenant_id)
+            .map_or(0, |t| t.bytes)
+    }
+
+    pub fn total_bytes(&self) -> u64 {
+        self.total_bytes.load(Ordering::Acquire)
+    }
+
+    /// Called under the indexer lock.
+    fn reevaluate_capped(&self, state: &IndexerState) {
+        let total = self.total_bytes.load(Ordering::Acquire);
+        self.metrics.search().bytes.set(total as i64);
+        for tenant in self.enrollment.in_state(TenantSearchState::Capped) {
+            let bytes = state.tenants.get(&tenant).map_or(0, |t| t.bytes);
+            if bytes < self.max_tenant_bytes.load(Ordering::Acquire)
+                && total < self.max_bytes.load(Ordering::Acquire)
+            {
+                self.enrollment.promote(
+                    std::slice::from_ref(&tenant),
+                    TenantSearchState::Capped,
+                    TenantSearchState::Backfilling,
+                );
+                self.metrics
+                    .search()
+                    .tenant_capped
+                    .with_label_values(&[&tenant])
+                    .set(0);
+                tracing::info!("event search tenant {tenant} fits again; backfilling");
+            }
+        }
+    }
+
+    /// Stops indexing `tenant_id`: its searches answer from what is indexed.
+    fn cap(&self, tenant_id: &str, tenant_bytes: u64, total: u64) {
+        if self.enrollment.cap(tenant_id) {
+            tracing::warn!(
+                "event search capped tenant {tenant_id} at {tenant_bytes} bytes \
+                 ({total} of {} in the index)",
+                self.max_bytes.load(Ordering::Acquire)
+            );
+            self.metrics
+                .search()
+                .tenant_capped
+                .with_label_values(&[tenant_id])
+                .set(1);
+        }
     }
 
     /// Indexes the live ingest of enrolled tenants, retries what an outage or
@@ -728,16 +903,41 @@ impl EventSearch {
                 }
             }
         }
-        if embedded.is_empty() {
+        // VERIFY(search_capacity): an insert that would take the tenant over
+        // its share, or the index over the total, is refused and caps the
+        // tenant, so the total never exceeds the cap.
+        let max_tenant = self.max_tenant_bytes.load(Ordering::Acquire);
+        let max_total = self.max_bytes.load(Ordering::Acquire);
+        let mut total = self.total_bytes.load(Ordering::Acquire);
+        let mut accepted = Vec::with_capacity(embedded.len());
+        for (event, embedding) in embedded {
+            let tenant = event.tenant_id_str();
+            if !self.enrollment.indexes(tenant) {
+                continue;
+            }
+            let cost = charge_for(&event, embedding.as_ref());
+            let tenant_bytes = state.tenants.get(tenant).map_or(0, |t| t.bytes);
+            if tenant_bytes + cost > max_tenant || total + cost > max_total {
+                self.cap(tenant, tenant_bytes, total);
+                continue;
+            }
+            total += cost;
+            let index = state.tenants.entry(tenant.to_string()).or_default();
+            index.bytes += cost;
+            index.ids.push(event.id());
+            accepted.push((event, embedding, cost));
+        }
+        self.total_bytes.store(total, Ordering::Release);
+        self.metrics.search().bytes.set(total as i64);
+        if accepted.is_empty() {
             return Ok(0);
         }
 
-        let mut documents = Vec::with_capacity(embedded.len());
+        let mut documents = Vec::with_capacity(accepted.len());
         let mut charge = 0u64;
-        for (event, embedding) in &embedded {
-            charge += event.resident_bytes();
+        for (event, embedding, cost) in &accepted {
+            charge += cost;
             if let Some(values) = embedding {
-                charge += (values.len() * size_of::<f32>()) as u64;
                 let source_text = VectorSearchEngine::extract_text_from_payload(event.payload());
                 self.vector_service
                     .index_event(IndexEventRequest {
@@ -761,11 +961,10 @@ impl EventSearch {
         self.hybrid.index_embedded(documents)?;
 
         self.charged.add(charge);
-        let slots_before = state.indexed.capacity();
-        state.indexed.extend(embedded.iter().map(|(e, _)| e.id()));
-        self.charged
-            .grow(slots_before, state.indexed.capacity(), size_of::<Uuid>());
-        Ok(embedded.len())
+        state
+            .indexed
+            .extend(accepted.iter().map(|(e, _, _)| e.id()));
+        Ok(accepted.len())
     }
 
     /// One outcome per event: `None` for an event with no text, the
@@ -990,3 +1189,7 @@ impl EventRepository for StoreEventRepository {
 #[cfg(test)]
 #[path = "event_search_backfill_tests.rs"]
 mod event_search_backfill_tests;
+
+#[cfg(test)]
+#[path = "event_search_caps_tests.rs"]
+mod event_search_caps_tests;
