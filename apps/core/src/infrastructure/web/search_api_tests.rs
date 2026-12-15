@@ -413,8 +413,9 @@ async fn a_tenant_id_naming_another_tenant_is_refused_and_the_own_tenant_is_acce
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "tenant_mismatch");
     assert!(
-        body["error"]
+        body["message"]
             .as_str()
             .unwrap()
             .contains("authenticated tenant")
@@ -480,8 +481,9 @@ async fn without_an_embedding_model_hybrid_answers_keyword_only_and_semantic_503
     .await;
 
     assert_eq!(semantic_status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(semantic["error"], "search_unavailable");
     assert!(
-        semantic["error"]
+        semantic["message"]
             .as_str()
             .unwrap()
             .contains("embedding model")
@@ -509,12 +511,7 @@ async fn without_an_embedding_model_hybrid_answers_503_until_the_index_is_built(
     .await;
 
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(
-        body["error"]
-            .as_str()
-            .unwrap()
-            .contains("still being built")
-    );
+    assert_eq!(body["error"], "index_building");
 }
 
 #[tokio::test]
@@ -532,12 +529,7 @@ async fn both_routes_answer_503_until_the_index_is_built() {
     .await;
 
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(
-        body["error"]
-            .as_str()
-            .unwrap()
-            .contains("still being built")
-    );
+    assert_eq!(body["error"], "index_building");
 }
 
 #[tokio::test]
@@ -616,5 +608,336 @@ async fn malformed_search_requests_answer_400_with_an_error_body() {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}: {body}");
         assert!(body["error"].is_string());
+    }
+}
+
+async fn send_with_headers(
+    app: &Router,
+    key: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, axum::http::HeaderMap, Value) {
+    let builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {key}"));
+    let req = match body {
+        Some(b) => builder
+            .header("content-type", "application/json")
+            .body(Body::from(b.to_string()))
+            .unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    };
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (
+        status,
+        headers,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// Every search error is `{"error": <code>, "message": <text>}` and nothing
+/// else: a `scope` field would read as a rate limit in the Rust and Python SDKs.
+fn assert_coded(body: &Value, code: &str) {
+    assert_eq!(body["error"], code, "{body}");
+    assert!(
+        body["message"].as_str().is_some_and(|m| !m.is_empty()),
+        "{body}"
+    );
+    assert!(body.get("scope").is_none(), "{body}");
+    assert_eq!(body.as_object().unwrap().len(), 2, "{body}");
+}
+
+fn semantic_uri(query: &str) -> String {
+    format!("/api/v1/search/semantic?query={query}")
+}
+
+#[tokio::test]
+async fn index_building_is_coded_with_retry_after_on_both_routes() {
+    let h = ready_harness();
+    ingest(&h.store, "tenant-a", "doc.saved", "d-1", "anything");
+
+    let (status, headers, body) =
+        send_with_headers(&h.app, &h.key_a, "GET", &semantic_uri("anything"), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "2");
+    assert_coded(&body, "index_building");
+
+    let (status, headers, body) = send_with_headers(
+        &h.app,
+        &h.key_a,
+        "POST",
+        "/api/v1/search/hybrid",
+        Some(json!({ "query": "anything" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "2");
+    assert_coded(&body, "index_building");
+}
+
+#[tokio::test]
+async fn an_expected_embedder_not_yet_installed_answers_index_building_not_keyword_only() {
+    let h = harness(|s| SearchApiState::new(Some(s)));
+    h.search.expect_embedder();
+    ingest(
+        &h.store,
+        "tenant-a",
+        "doc.saved",
+        "d-1",
+        "quarterly invoice",
+    );
+    h.search.catch_up().await.unwrap();
+
+    let (status, headers, body) =
+        send_with_headers(&h.app, &h.key_a, "GET", &semantic_uri("invoice"), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "2");
+    assert_coded(&body, "index_building");
+
+    let (status, headers, body) = send_with_headers(
+        &h.app,
+        &h.key_a,
+        "POST",
+        "/api/v1/search/hybrid",
+        Some(json!({ "query": "invoice" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "2");
+    assert_coded(&body, "index_building");
+}
+
+#[tokio::test]
+async fn without_an_endpoint_semantic_is_unavailable_and_hybrid_says_keyword_mode() {
+    let h = harness(|s| SearchApiState::new(Some(s)));
+    ingest(
+        &h.store,
+        "tenant-a",
+        "doc.saved",
+        "d-1",
+        "quarterly invoice",
+    );
+    h.search.catch_up().await.unwrap();
+
+    let (status, headers, body) =
+        send_with_headers(&h.app, &h.key_a, "GET", &semantic_uri("invoice"), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(headers.get("retry-after").is_none());
+    assert_coded(&body, "search_unavailable");
+
+    let (status, headers, _) = send_with_headers(
+        &h.app,
+        &h.key_a,
+        "POST",
+        "/api/v1/search/hybrid",
+        Some(json!({ "query": "invoice" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-allsource-search-mode"], "keyword");
+}
+
+#[tokio::test]
+async fn hybrid_with_an_embedder_carries_no_keyword_mode_header() {
+    let h = ready_harness();
+    ingest(
+        &h.store,
+        "tenant-a",
+        "doc.saved",
+        "d-1",
+        "quarterly invoice",
+    );
+    h.search.catch_up().await.unwrap();
+
+    let (status, headers, _) = send_with_headers(
+        &h.app,
+        &h.key_a,
+        "POST",
+        "/api/v1/search/hybrid",
+        Some(json!({ "query": "invoice" })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("x-allsource-search-mode").is_none());
+}
+
+#[tokio::test]
+async fn absent_engine_mismatch_and_bad_input_are_coded() {
+    let absent = harness(|_| SearchApiState::new(None));
+    let (status, _, body) =
+        send_with_headers(&absent.app, &absent.key_a, "GET", &semantic_uri("x"), None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_coded(&body, "search_unavailable");
+
+    let h = ready_harness();
+    h.search.catch_up().await.unwrap();
+    let (status, _, body) = send_with_headers(
+        &h.app,
+        &h.key_a,
+        "GET",
+        "/api/v1/search/semantic?query=x&tenant_id=tenant-b",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_coded(&body, "tenant_mismatch");
+
+    let (status, _, body) = send_with_headers(
+        &h.app,
+        &h.key_a,
+        "POST",
+        "/api/v1/search/hybrid",
+        Some(json!({ "query": "x", "tenant_id": "tenant-b" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_coded(&body, "tenant_mismatch");
+
+    for uri in [
+        "/api/v1/search/semantic?query=x&limit=0",
+        "/api/v1/search/semantic",
+    ] {
+        let (status, _, body) = send_with_headers(&h.app, &h.key_a, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+        assert_coded(&body, "invalid_input");
+    }
+    let (status, _, body) = send_with_headers(
+        &h.app,
+        &h.key_a,
+        "POST",
+        "/api/v1/search/hybrid",
+        Some(json!({ "limit": 3 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_coded(&body, "invalid_input");
+}
+
+struct FailingEmbedder {
+    calls: std::sync::atomic::AtomicUsize,
+    fail: bool,
+}
+
+impl QueryEmbedder for FailingEmbedder {
+    fn embed(&self, text: &str) -> CoreResult<Vec<f32>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.fail {
+            Err(crate::error::AllSourceError::InternalError(
+                "embedding service down".into(),
+            ))
+        } else {
+            HashingEmbedder.embed(text)
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_query_embedding_answers_search_unavailable_never_keyword_only() {
+    let h = harness(|s| SearchApiState::new(Some(s)));
+    ingest(
+        &h.store,
+        "tenant-a",
+        "doc.saved",
+        "d-1",
+        "quarterly invoice",
+    );
+    h.search.catch_up().await.unwrap();
+    h.search.set_embedder(Arc::new(FailingEmbedder {
+        calls: Default::default(),
+        fail: true,
+    }));
+
+    for (method, uri, body) in [
+        ("GET", semantic_uri("invoice"), None),
+        (
+            "POST",
+            "/api/v1/search/hybrid".to_string(),
+            Some(json!({ "query": "invoice" })),
+        ),
+    ] {
+        let (status, headers, body) = send_with_headers(&h.app, &h.key_a, method, &uri, body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+        assert!(headers.get("retry-after").is_none());
+        assert_coded(&body, "search_unavailable");
+    }
+}
+
+#[tokio::test]
+async fn a_tenant_whose_index_is_building_is_answered_before_the_query_is_embedded() {
+    let h = harness(|s| SearchApiState::new(Some(s)));
+    let embedder = Arc::new(FailingEmbedder {
+        calls: Default::default(),
+        fail: false,
+    });
+    h.search
+        .set_embedder(Arc::clone(&embedder) as Arc<dyn QueryEmbedder>);
+
+    for (method, uri, body) in [
+        ("GET", semantic_uri("invoice"), None),
+        (
+            "POST",
+            "/api/v1/search/hybrid".to_string(),
+            Some(json!({ "query": "invoice" })),
+        ),
+    ] {
+        let (status, _, body) = send_with_headers(&h.app, &h.key_a, method, &uri, body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_coded(&body, "index_building");
+    }
+    assert_eq!(embedder.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// Blocks its thread the way a remote embedder waiting on the network does.
+struct SlowEmbedder;
+
+impl QueryEmbedder for SlowEmbedder {
+    fn embed(&self, text: &str) -> CoreResult<Vec<f32>> {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        HashingEmbedder.embed(text)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn query_embedding_never_blocks_the_async_worker() {
+    let h = harness(|s| SearchApiState::new(Some(s)));
+    ingest(
+        &h.store,
+        "tenant-a",
+        "doc.saved",
+        "d-1",
+        "quarterly invoice",
+    );
+    h.search.set_embedder(Arc::new(SlowEmbedder));
+    h.search.catch_up().await.unwrap();
+
+    for (method, uri, body) in [
+        ("GET", semantic_uri("invoice"), None),
+        (
+            "POST",
+            "/api/v1/search/hybrid".to_string(),
+            Some(json!({ "query": "invoice" })),
+        ),
+    ] {
+        let app = h.app.clone();
+        let key = h.key_a.clone();
+        let request =
+            tokio::spawn(async move { send_with_headers(&app, &key, method, &uri, body).await });
+        // With one worker, this timer only fires on time if the search runs
+        // on a blocking thread.
+        let started = std::time::Instant::now();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(300),
+            "worker blocked for {:?}",
+            started.elapsed()
+        );
+        let (status, _, body) = request.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 }

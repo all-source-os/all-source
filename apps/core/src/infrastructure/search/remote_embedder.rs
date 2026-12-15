@@ -386,7 +386,9 @@ mod client {
                     probe.len()
                 ),
                 Err(e) => {
-                    tracing::warn!("event search embedder probe failed: {e}; retrying in {retry:?}")
+                    tracing::warn!(
+                        "event search embedder probe failed: {e}; retrying in {retry:?}"
+                    );
                 }
             }
             tokio::time::sleep(retry).await;

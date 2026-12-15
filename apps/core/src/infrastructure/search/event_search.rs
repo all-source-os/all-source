@@ -3,7 +3,7 @@
 //! both fed from the store's ingest broadcast.
 //!
 //! Reads never index. [`EventSearch::catch_up`] does, and refuses until an
-//! embedder is installed; searches answer [`EventSearchError::Unavailable`]
+//! embedder is installed; searches answer [`EventSearchError::IndexBuilding`]
 //! until the first catch-up has completed.
 
 use super::{
@@ -62,16 +62,41 @@ impl QueryEmbedder for crate::prime::vectors::TextEmbedder {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EventSearchError {
-    /// No embedder, index not built yet, or the embedder failed on the query.
+    /// The index is not ready for this tenant, or the expected embedder is not
+    /// installed yet: retry shortly.
+    IndexBuilding(String),
+    /// The index has no room to enroll the tenant.
+    Capacity(String),
+    /// No embedder, no search engine, or the embedder failed on the query.
     Unavailable(String),
     InvalidInput(String),
+    TenantMismatch(String),
     Internal(String),
+}
+
+impl EventSearchError {
+    /// The wire code SDKs branch on (ADR-023 section 4).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::IndexBuilding(_) => "index_building",
+            Self::Capacity(_) => "search_capacity",
+            Self::Unavailable(_) => "search_unavailable",
+            Self::InvalidInput(_) => "invalid_input",
+            Self::TenantMismatch(_) => "tenant_mismatch",
+            Self::Internal(_) => "internal",
+        }
+    }
 }
 
 impl std::fmt::Display for EventSearchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable(m) | Self::InvalidInput(m) | Self::Internal(m) => f.write_str(m),
+            Self::IndexBuilding(m)
+            | Self::Capacity(m)
+            | Self::Unavailable(m)
+            | Self::InvalidInput(m)
+            | Self::TenantMismatch(m)
+            | Self::Internal(m) => f.write_str(m),
         }
     }
 }
@@ -116,6 +141,13 @@ pub struct EventSearchHit {
     pub timestamp: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct HybridResults {
+    pub hits: Vec<EventSearchHit>,
+    /// No embedder is configured, so only keyword scores ranked the hits.
+    pub keyword_only: bool,
+}
+
 struct IndexerState {
     events: broadcast::Receiver<Arc<Event>>,
     indexed: HashSet<Uuid>,
@@ -127,6 +159,9 @@ struct IndexerState {
 pub struct EventSearch {
     store: Arc<EventStore>,
     embedder: OnceLock<Arc<dyn QueryEmbedder>>,
+    /// An endpoint is configured, so search waits for its embedder instead of
+    /// answering keyword-only.
+    embedder_expected: AtomicBool,
     vector_service: Arc<VectorSearchService>,
     semantic: SemanticSearchUseCase,
     hybrid: HybridSearchEngine,
@@ -162,6 +197,7 @@ impl EventSearch {
         Ok(Arc::new(Self {
             store,
             embedder: OnceLock::new(),
+            embedder_expected: AtomicBool::new(false),
             vector_service,
             semantic,
             hybrid,
@@ -181,6 +217,12 @@ impl EventSearch {
         if self.embedder.set(embedder).is_err() {
             tracing::warn!("event search embedder installed twice; keeping the first");
         }
+    }
+
+    /// Until the embedder is installed, searches answer `index_building`
+    /// rather than `search_unavailable` or keyword-only.
+    pub fn expect_embedder(&self) {
+        self.embedder_expected.store(true, Ordering::Release);
     }
 
     pub fn is_ready(&self) -> bool {
@@ -237,10 +279,13 @@ impl EventSearch {
         Ok(indexed)
     }
 
-    pub async fn semantic(
+    /// Blocks on the query embedding: run it on a blocking thread. The vector
+    /// lookup is driven by `futures`' executor, not Tokio's, so an embedder
+    /// that bridges to Tokio with `Handle::block_on` stays legal inside it.
+    pub fn semantic(
         &self,
         tenant_id: &str,
-        params: SemanticSearchParams,
+        params: &SemanticSearchParams,
     ) -> std::result::Result<Vec<EventSearchHit>, EventSearchError> {
         let limit = validate_limit(params.limit)?;
         let query = validate_query(&params.query)?;
@@ -258,17 +303,15 @@ impl EventSearch {
             limit
         };
 
-        let response = self
-            .semantic
-            .execute(SemanticSearchUseCaseRequest {
+        let response =
+            futures::executor::block_on(self.semantic.execute(SemanticSearchUseCaseRequest {
                 query_embedding: Some(embedding),
                 k: Some(fetch),
                 tenant_id: Some(tenant_id.to_string()),
                 event_type: params.event_type.clone(),
                 min_similarity: params.min_similarity,
                 ..SemanticSearchUseCaseRequest::default()
-            })
-            .await?;
+            }))?;
 
         let mut hits = Vec::with_capacity(limit);
         for result in response.results {
@@ -290,11 +333,12 @@ impl EventSearch {
         Ok(hits)
     }
 
+    /// Blocks on the query embedding: run it on a blocking thread.
     pub fn hybrid(
         &self,
         tenant_id: &str,
         params: HybridSearchParams,
-    ) -> std::result::Result<Vec<EventSearchHit>, EventSearchError> {
+    ) -> std::result::Result<HybridResults, EventSearchError> {
         let limit = validate_limit(params.limit)?;
         let query = validate_query(&params.query)?;
         for (name, weight) in [
@@ -313,11 +357,13 @@ impl EventSearch {
             .with_limit(limit)
             .with_tenant(tenant_id)
             .with_weights(params.semantic_weight, params.keyword_weight);
-        if self.embedder.get().is_some() {
-            search = search.with_query_embedding(self.embed_query(query)?);
-        } else {
+        let keyword_only =
+            self.embedder.get().is_none() && !self.embedder_expected.load(Ordering::Acquire);
+        if keyword_only {
             self.require_ready()?;
             search = search.with_mode(SearchMode::KeywordOnly);
+        } else {
+            search = search.with_query_embedding(self.embed_query(query)?);
         }
         if let Some(event_type) = params.event_type {
             search = search.with_event_type(event_type);
@@ -337,28 +383,34 @@ impl EventSearch {
                 ));
             }
         }
-        Ok(hits)
+        Ok(HybridResults { hits, keyword_only })
     }
 
     fn embedder(&self) -> std::result::Result<Arc<dyn QueryEmbedder>, EventSearchError> {
-        self.embedder.get().cloned().ok_or_else(|| {
-            EventSearchError::Unavailable(
-                "event search is unavailable: no embedding model is loaded in this Core"
-                    .to_string(),
-            )
-        })
+        if let Some(embedder) = self.embedder.get() {
+            return Ok(Arc::clone(embedder));
+        }
+        if self.embedder_expected.load(Ordering::Acquire) {
+            return Err(EventSearchError::IndexBuilding(
+                "event search is waiting for its embedding service; retry shortly".to_string(),
+            ));
+        }
+        Err(EventSearchError::Unavailable(
+            "event search is unavailable: no embedding model is loaded in this Core".to_string(),
+        ))
     }
 
     fn require_ready(&self) -> std::result::Result<(), EventSearchError> {
         if self.is_ready() {
             Ok(())
         } else {
-            Err(EventSearchError::Unavailable(
+            Err(EventSearchError::IndexBuilding(
                 "event search index is still being built; retry shortly".to_string(),
             ))
         }
     }
 
+    /// Every refusal is decided before the query text is sent to the embedder.
     fn embed_query(&self, query: &str) -> std::result::Result<Vec<f32>, EventSearchError> {
         let embedder = self.embedder()?;
         self.require_ready()?;

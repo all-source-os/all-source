@@ -19,7 +19,7 @@ use axum::{
         Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -30,6 +30,8 @@ use tokio::sync::Notify;
 
 pub const SEMANTIC_PATH: &str = "/api/v1/search/semantic";
 pub const HYBRID_PATH: &str = "/api/v1/search/hybrid";
+pub const MODE_HEADER: &str = "x-allsource-search-mode";
+const INDEX_BUILDING_RETRY_AFTER: &str = "2";
 
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -80,6 +82,10 @@ pub fn start(store: Arc<crate::store::EventStore>) -> SearchApiState {
     #[cfg(feature = "search-remote-embed")]
     let remote_configured = match remote_embedder::RemoteEmbedConfig::from_env() {
         Some(Ok(config)) => {
+            // A refused host never installs; search then stays keyword-only.
+            if config.host_is_private() {
+                search.expect_embedder();
+            }
             let installing = Arc::clone(&search);
             tokio::spawn(remote_embedder::install(
                 config,
@@ -157,11 +163,13 @@ async fn semantic(
 ) -> Response {
     let Query(query) = match query {
         Ok(q) => q,
-        Err(rejection) => return error(StatusCode::BAD_REQUEST, &rejection.body_text()),
+        Err(rejection) => {
+            return error(&EventSearchError::InvalidInput(rejection.body_text()));
+        }
     };
     let (search, tenant) = match admit(&state, &auth, query.tenant_id.as_deref()) {
         Ok(admitted) => admitted,
-        Err((status, message)) => return error(status, message),
+        Err(refused) => return refused,
     };
     let params = SemanticSearchParams {
         query: query.query,
@@ -169,7 +177,8 @@ async fn semantic(
         event_type: query.event_type,
         min_similarity: query.min_similarity,
     };
-    respond(search.semantic(&tenant, params).await, |h| {
+    let result = off_worker(move || search.semantic(&tenant, &params)).await;
+    respond(result.map(|hits| (hits, false)), |h| {
         json!({
             "event_id": h.event_id,
             "score": h.score,
@@ -187,11 +196,13 @@ async fn hybrid(
 ) -> Response {
     let Json(body) = match body {
         Ok(b) => b,
-        Err(rejection) => return error(StatusCode::BAD_REQUEST, &rejection.body_text()),
+        Err(rejection) => {
+            return error(&EventSearchError::InvalidInput(rejection.body_text()));
+        }
     };
     let (search, tenant) = match admit(&state, &auth, body.tenant_id.as_deref()) {
         Ok(admitted) => admitted,
-        Err((status, message)) => return error(status, message),
+        Err(refused) => return refused,
     };
     let params = HybridSearchParams {
         query: body.query,
@@ -201,7 +212,8 @@ async fn hybrid(
         semantic_weight: body.semantic_weight,
         keyword_weight: body.keyword_weight,
     };
-    respond(search.hybrid(&tenant, params), |h| {
+    let result = off_worker(move || search.hybrid(&tenant, params)).await;
+    respond(result.map(|r| (r.hits, r.keyword_only)), |h| {
         json!({
             "event_id": h.event_id,
             "score": h.score,
@@ -214,59 +226,104 @@ async fn hybrid(
     })
 }
 
+/// Searches embed the query, which can wait on the network for seconds:
+/// never on an async worker.
+async fn off_worker<T: Send + 'static>(
+    search: impl FnOnce() -> Result<T, EventSearchError> + Send + 'static,
+) -> Result<T, EventSearchError> {
+    tokio::task::spawn_blocking(search)
+        .await
+        .unwrap_or_else(|e| {
+            Err(EventSearchError::Internal(format!(
+                "search task failed: {e}"
+            )))
+        })
+}
+
+#[allow(clippy::result_large_err)]
 fn admit(
     state: &SearchApiState,
     auth: &Authenticated,
     claimed_tenant: Option<&str>,
-) -> Result<(Arc<EventSearch>, String), (StatusCode, &'static str)> {
+) -> Result<(Arc<EventSearch>, String), Response> {
     let ctx = &auth.0;
     if ctx.require_permission(Permission::Read).is_err() {
-        return Err((
+        return Err(coded(
             StatusCode::FORBIDDEN,
+            "forbidden",
             "the credential lacks read permission",
         ));
     }
     let tenant = ctx.tenant_id();
     if tenant.trim().is_empty() {
-        return Err((StatusCode::UNAUTHORIZED, "the credential carries no tenant"));
+        return Err(coded(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "the credential carries no tenant",
+        ));
     }
     if claimed_tenant.is_some_and(|claimed| claimed != tenant) {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "tenant_id does not match the authenticated tenant",
-        ));
+        return Err(error(&EventSearchError::TenantMismatch(
+            "tenant_id does not match the authenticated tenant".to_string(),
+        )));
     }
     state.demand.notify_one();
     let Some(search) = state.search.clone() else {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "event search failed to start in this Core",
-        ));
+        return Err(error(&EventSearchError::Unavailable(
+            "event search failed to start in this Core".to_string(),
+        )));
     };
     Ok((search, tenant.to_string()))
 }
 
+/// `keyword_only` adds `X-Allsource-Search-Mode: keyword`.
 fn respond(
-    result: Result<Vec<EventSearchHit>, EventSearchError>,
+    result: Result<(Vec<EventSearchHit>, bool), EventSearchError>,
     render: impl Fn(&EventSearchHit) -> Value,
 ) -> Response {
     match result {
-        Ok(hits) => {
+        Ok((hits, keyword_only)) => {
             let results: Vec<Value> = hits.iter().map(render).collect();
             let count = results.len();
-            Json(json!({ "results": results, "count": count })).into_response()
+            let mut response = Json(json!({ "results": results, "count": count })).into_response();
+            if keyword_only {
+                response
+                    .headers_mut()
+                    .insert(MODE_HEADER, HeaderValue::from_static("keyword"));
+            }
+            response
         }
-        Err(EventSearchError::Unavailable(m)) => error(StatusCode::SERVICE_UNAVAILABLE, &m),
-        Err(EventSearchError::InvalidInput(m)) => error(StatusCode::BAD_REQUEST, &m),
-        Err(EventSearchError::Internal(m)) => {
-            tracing::error!("event search failed: {m}");
-            error(StatusCode::INTERNAL_SERVER_ERROR, &m)
-        }
+        Err(e) => error(&e),
     }
 }
 
-fn error(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({ "error": message }))).into_response()
+/// `{"error": <code>, "message": <text>}`. Never a `scope` field: the Rust and
+/// Python SDKs read that as a rate-limit refusal.
+fn error(err: &EventSearchError) -> Response {
+    let status = match err {
+        EventSearchError::IndexBuilding(_)
+        | EventSearchError::Capacity(_)
+        | EventSearchError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        EventSearchError::InvalidInput(_) | EventSearchError::TenantMismatch(_) => {
+            StatusCode::BAD_REQUEST
+        }
+        EventSearchError::Internal(m) => {
+            tracing::error!("event search failed: {m}");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    };
+    let mut response = coded(status, err.code(), &err.to_string());
+    if matches!(err, EventSearchError::IndexBuilding(_)) {
+        response.headers_mut().insert(
+            RETRY_AFTER,
+            HeaderValue::from_static(INDEX_BUILDING_RETRY_AFTER),
+        );
+    }
+    response
+}
+
+fn coded(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(json!({ "error": code, "message": message }))).into_response()
 }
 
 #[cfg(test)]
