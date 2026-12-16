@@ -492,7 +492,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Twitter thread, v0.10.6](social/twitter-v0.10.6.md): published release thread on SDK distribution.
 - [Neotoma vs AllSource (2026-05-23)](articles/neotoma-comparison.md): two designs for agent memory.
 - [Oracle 26ai vs AllSource (2026-05)](articles/oracle-26ai-comparison.md): a converged database compared with a purpose-built event spine.
-- [AllSource vs. Cloudflare Vectorize + Durable Objects (2026-12)](articles/cloudflare-vectorize-durable-objects-comparison.md): one event engine against three composed primitives, with the same notes MVP built on each ([examples](articles/examples/)).
+- [AllSource vs. Cloudflare Vectorize + Durable Objects (2026-12)](articles/cloudflare-vectorize-durable-objects-comparison.md): one event engine against three composed primitives, with the same notes MVP built on each ([examples](articles/examples/)), and Core run on Cloudflare Containers ([example](articles/examples/allsource-on-cloudflare-containers/)).
 - [Blog drafts](drafts/blog/README.md): unpublished `.mdx` drafts, not in the web app's content directory. Drafts: [graphify-vs-allsource-prime.mdx](drafts/blog/graphify-vs-allsource-prime.mdx), [one-graph-for-code-and-agent-memory.mdx](drafts/blog/one-graph-for-code-and-agent-memory.mdx) and [prime-hound-living-knowledge-graph.mdx](drafts/blog/prime-hound-living-knowledge-graph.mdx).
 
 ---

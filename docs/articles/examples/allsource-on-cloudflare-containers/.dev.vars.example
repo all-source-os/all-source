@@ -1,0 +1,3 @@
+# Copy to .dev.vars (git-ignored). Any string works locally: Core bootstraps
+# it as the tenant's API key, and the Worker requires it as the bearer token.
+ALLSOURCE_KEY=replace-with-a-long-random-string

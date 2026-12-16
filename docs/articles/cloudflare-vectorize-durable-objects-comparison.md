@@ -23,7 +23,9 @@ there in opposite ways.
   (WAL + Parquet), folds per-entity state from the log, answers "what was true
   at time T", and embeds event payloads for hybrid semantic and keyword
   search. You call it through the hosted API at `api.all-source.xyz` or run it
-  yourself, and your application is a thin stateless layer on top.
+  yourself, Cloudflare Containers included
+  ([tried below](#allsource-on-cloudflare)), and your application is a thin
+  stateless layer on top.
 
 To make the comparison concrete, this article builds the same MVP on both: a
 per-user notes service with semantic search, per-user stats, and an `as_of`
@@ -330,11 +332,11 @@ stays queryable without a second table, because the log is the table.
 
 ### What you own on AllSource
 
-- **A region, not an edge.** Hosted AllSource runs in one Fly.io region
-  (`iad`). Self-hosting means you run Core (Docker images exist) and plan
-  replication, which is leader-follower WAL shipping
-  ([design](../proposals/CORE_REPLICATION_DESIGN.md)). There is no global edge
-  placement.
+- **A region, unless you place it yourself.** Hosted AllSource runs in one
+  Fly.io region (`iad`). Self-hosted Core runs wherever a Linux container
+  runs, Cloudflare Containers included ([below](#allsource-on-cloudflare)),
+  and you plan its durability: Core replicates by leader-follower WAL shipping
+  ([design](../proposals/archived/CORE_REPLICATION_DESIGN.md)).
 - **Search lags writes, too.** A tenant is indexed from its first search, and
   after that new events are indexed as they arrive. The smoke test polls for
   this reason on both platforms. Hosted: 5 s from a fresh tenant's first
@@ -355,6 +357,44 @@ stays queryable without a second table, because the log is the table.
 
 ---
 
+## AllSource on Cloudflare
+
+The two versions above are not exclusive. Core's community image is a Linux
+container, and Cloudflare runs Linux containers. Two routes were tried on
+2026-12-16, both locally; neither was deployed to Cloudflare.
+
+**Route A: Core in a Cloudflare Container.** One container per tenant behind
+a Durable Object, with a Worker in front that checks the key and sets the
+tenant, the gateway's job
+([example](examples/allsource-on-cloudflare-containers/)). Under
+`wrangler dev`, the unchanged notes MVP passed the write, list, stats and
+`as_of` checks. Two things failed:
+
+- **Semantic ranking.** The image has no embedder configured, so search fell
+  back to keywords and ranked the wrong note first. Core can call any
+  OpenAI-compatible endpoint, Workers AI included, but that wiring was not
+  made to work in this run.
+- **Restart.** Cloudflare documents that "All disk is ephemeral by default".
+  After 3 notes at version 3, destroying the container and reading again
+  returned a 404 and 0 notes: the WAL went with the disk. Running Core here
+  for real needs its WAL replicated to a follower on persistent storage, or
+  shipped to R2 and replayed on start.
+
+First request to a healthy Core took 9 s (amd64 image, emulated); later cold
+starts took 1–3 s, in line with Cloudflare's documented 1–3 s.
+
+**Route B: Core embedded in a Durable Object as WebAssembly.** Core has an
+embedded build (`--no-default-features`) that runs in-process. Compiled for
+`wasm32-unknown-unknown`, it fails in the `libmimalloc-sys` build script, and
+past the allocator it relies on `tokio::task::spawn_blocking` and `std::fs`,
+which Workers do not provide. That is a port, not a setting.
+
+So today the answer to "can AllSource run on Cloudflare" is: as a container,
+yes, with keyword search and data that lasts only as long as the container,
+until the WAL leaves the container.
+
+---
+
 ## Side by side
 
 | Concern | Cloudflare (DO + Vectorize + Workers AI) | AllSource Core |
@@ -369,8 +409,8 @@ stays queryable without a second table, because the log is the table.
 | Vector scale | 20 M vectors / index, documented | not benchmarked at that scale |
 | Filtering | namespaces + metadata operators | tenant, entity, event type |
 | Search modes | vector | hybrid vector + keyword |
-| Operations | serverless, global | hosted API in one region, or a process you run |
-| Lock-in | Cloudflare-only storage and index | Apache-2.0 core, self-hostable |
+| Operations | serverless, global | hosted API in one region, or a container you run, on Cloudflare Containers too (ephemeral disk: WAL must be replicated off it) |
+| Lock-in | Cloudflare-only storage and index | Apache-2.0 core, self-hostable, same image on any container host |
 | Price model | per request, GB-s, rows, dimensions | hosted plan (a search counts as one query), or your infrastructure |
 
 ---
@@ -399,7 +439,10 @@ Pick **AllSource** when:
 
 They also compose. A Durable Object can hold a live session while every
 decision it makes is appended to AllSource as an event, so the session stays
-on the edge and the record stays in a log you can query and replay.
+on the edge and the record stays in a log you can query and replay. If the
+whole stack has to live in one Cloudflare account, Core can run there as a
+container; budget for the WAL replication and the embedder wiring that run
+did not have.
 
 ---
 
@@ -414,6 +457,11 @@ on the edge and the record stays in a log you can query and replay.
   tenants: the smoke script passed twice, and the cross-tenant checks above
   passed. Earlier, against a self-hosted debug build with `--features
   prime-full`, it passed 5 of 5 runs and the restart check passed once.
+- **AllSource on Cloudflare was run once, locally** with `wrangler dev`
+  4.175.0 and Docker on Apple Silicon (amd64 emulated), Core 0.31.2. It was
+  not deployed to Cloudflare, so edge cold starts, container limits under load
+  and pricing were not measured. The WebAssembly route stopped at the first
+  compile error; later blockers are read from the code, not compiled.
 - **Indexing-lag numbers are a handful of samples**: one fresh Vectorize
   index, and on AllSource two tenants with ten events each. They show the
   order of magnitude, not a steady-state latency; Cloudflare documents "a few
