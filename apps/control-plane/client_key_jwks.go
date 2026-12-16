@@ -206,7 +206,7 @@ func validJWKSURI(raw string) error {
 		return errors.New("jwks_uri must be 1-2048 bytes")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+	if err != nil || u.Scheme != schemeHTTPS || u.Host == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
 		return errors.New("jwks_uri must be an absolute https URL with a host name, no userinfo and no fragment")
 	}
 	if _, err := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); err == nil {

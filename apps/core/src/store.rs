@@ -313,7 +313,7 @@ pub struct WebhookDeliveryTask {
 #[derive(Debug, Clone)]
 pub enum TenantHit {
     /// Resident and the tenant's own.
-    Resident(Event),
+    Resident(Box<Event>),
     /// Resident under another tenant: never returned to this one.
     OtherTenant,
     /// Not resident.
@@ -2730,7 +2730,7 @@ impl EventStore {
                     .filter(|event| event.id == *id)
                 {
                     Some(event) if event.tenant_id_str() == tenant => {
-                        TenantHit::Resident(event.clone())
+                        TenantHit::Resident(Box::new(event.clone()))
                     }
                     Some(_) => TenantHit::OtherTenant,
                     None => TenantHit::Absent,

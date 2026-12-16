@@ -160,7 +160,7 @@ func cascadeParam(c *gin.Context) (*bool, bool) {
 	switch c.Query("cascade") {
 	case "":
 		return nil, true
-	case "true":
+	case envValueTrue:
 		on := true
 		return &on, true
 	case "false":

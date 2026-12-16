@@ -25,9 +25,9 @@ type searchCore struct {
 
 // newSearchCore answers every search with status and headers, and counts
 // durable query-usage increments separately from searches.
-func newSearchCore(t *testing.T, status int, headers map[string]string) (*searchCore, string) {
+func newSearchCore(t *testing.T, status int, headers map[string]string) (core *searchCore, baseURL string) {
 	t.Helper()
-	core := &searchCore{backend: &fakeBackend{}}
+	core = &searchCore{backend: &fakeBackend{}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/usage/increment") {
 			core.increments.Add(1)

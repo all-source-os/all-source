@@ -24,6 +24,8 @@ import (
 // after trimming.
 const envValueTrue = "true"
 
+const schemeHTTPS = "https"
+
 // demoEnabled reports whether demo-account provisioning is turned on. It gates
 // DemoStartHandler, which CREATES A TENANT on every call. Default OFF: with
 // DEMO_ENABLED unset/false the endpoint mints nothing and returns 403, so a
@@ -300,7 +302,7 @@ func (cp *ControlPlane) DemoStartHandler(c *gin.Context) {
 
 // getPublicBaseURL returns the base URL for curl examples.
 func (cp *ControlPlane) getPublicBaseURL(c *gin.Context) string {
-	scheme := "https"
+	scheme := schemeHTTPS
 	if c.Request.TLS == nil {
 		scheme = "http"
 	}

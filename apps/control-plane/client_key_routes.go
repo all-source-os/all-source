@@ -19,7 +19,7 @@ func clientKeyRoute(path string) (kind string, ok bool) {
 	if !strings.HasPrefix(path, "/api/v1/") {
 		return "", false
 	}
-	if len(segments) > 0 && segments[0] == "admin" {
+	if len(segments) > 0 && segments[0] == roleAdmin {
 		segments = segments[1:]
 	}
 	if len(segments) < 3 || segments[0] != "tenants" || segments[1] == "" {

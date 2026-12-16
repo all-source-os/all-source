@@ -243,7 +243,7 @@ func PrimarySubscriptionFor(subs map[string]SubscriptionRef, defaultProvider str
 			primary.Status = p.Status
 		}
 	} else {
-		primary.Status = "canceled" // no active subscriptions remain
+		primary.Status = "canceled" //nolint:goconst // a subscription status, not OperationCanceled; no active subscriptions remain
 		// Provider routing (e.g. prepaid egress checkout) must follow where the
 		// tenant was last billed, not fall back to the default provider.
 		if p := lastInactiveProvider(subs); p != "" {

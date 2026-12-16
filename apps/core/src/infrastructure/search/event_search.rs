@@ -285,7 +285,12 @@ impl EventSearch {
             Arc::new(KeywordSearchEngine::new()?),
         );
         let events = store.subscribe_events();
+        // The store owns the registry Core exports only in server builds;
+        // embedded builds count into a private one.
+        #[cfg(feature = "server")]
         let metrics = store.metrics();
+        #[cfg(not(feature = "server"))]
+        let metrics = crate::infrastructure::observability::metrics::MetricsRegistry::new();
         Ok(Arc::new(Self {
             store,
             source,
@@ -868,7 +873,7 @@ impl EventSearch {
             .iter()
             .zip(found)
             .map(|(id, found)| match found {
-                TenantHit::Resident(event) => Some(event),
+                TenantHit::Resident(event) => Some(*event),
                 TenantHit::OtherTenant => {
                     metrics.cross_tenant_drops_total.inc();
                     tracing::error!(

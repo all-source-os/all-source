@@ -138,6 +138,19 @@ fn duplicate(error: &Error) -> Error {
         Error::InvalidView { detail } => Error::InvalidView {
             detail: detail.clone(),
         },
+        Error::SearchIndexBuilding {
+            message,
+            retry_after,
+        } => Error::SearchIndexBuilding {
+            message: message.clone(),
+            retry_after: *retry_after,
+        },
+        Error::SearchCapacity { message } => Error::SearchCapacity {
+            message: message.clone(),
+        },
+        Error::SearchUnavailable { message } => Error::SearchUnavailable {
+            message: message.clone(),
+        },
         Error::FeedEpochChanged { expected, current } => Error::FeedEpochChanged {
             expected: *expected,
             current: *current,
