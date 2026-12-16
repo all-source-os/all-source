@@ -364,6 +364,49 @@ components:
         type: string
 
   responses:
+    SearchResults:
+      description: |
+        Ranked hits. `X-Allsource-Search-Partial: true` marks a tenant over its
+        index cap; `X-Allsource-Search-Mode: keyword` marks a Core without an
+        embedder.
+      headers:
+        X-Allsource-Search-Partial: { schema: { type: string, enum: ["true"] } }
+        X-Allsource-Search-Mode: { schema: { type: string } }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [results]
+            properties:
+              results:
+                type: array
+                items:
+                  type: object
+                  required: [event_id, score, event_type, entity_id, timestamp, payload]
+                  properties:
+                    event_id: { type: string, format: uuid }
+                    score: { type: number }
+                    semantic_score: { type: number, nullable: true }
+                    keyword_score: { type: number, nullable: true }
+                    event_type: { type: string }
+                    entity_id: { type: string }
+                    timestamp: { type: string, format: date-time }
+                    payload: { type: object, additionalProperties: true }
+    SearchUnavailable:
+      description: |
+        `index_building` (with `Retry-After`) while the tenant is being
+        indexed; `search_capacity` when the index is full;
+        `search_unavailable` when embedding fails.
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, message]
+            properties:
+              error: { type: string, enum: [index_building, search_capacity, search_unavailable] }
+              message: { type: string }
     NotModified:
       description: Body unchanged; no body, metered as zero bytes
       headers:
@@ -398,6 +441,10 @@ tags:
     description: User management (admin only)
   - name: Cluster
     description: Cluster status and health
+  - name: Search
+    description: |
+      Hybrid and semantic search over the tenant's own events (ADR-023),
+      forwarded to Core with the tenant forced from the credential.
   - name: Latest state
     description: |
       Entity state, event feed, read models and views, forwarded to the
@@ -1124,6 +1171,58 @@ paths:
           description: The view changes lane is full for this tenant or overall; honour Retry-After
 
   # --- Audit ---
+
+  /api/v1/search/hybrid:
+    post:
+      tags: [Search]
+      summary: Hybrid semantic and keyword search over the tenant's events (events:read)
+      description: |
+        The tenant comes from the credential; a `tenant_id` in the body is
+        replaced. A tenant's first search enrolls it for indexing and answers
+        503 index_building until its events are indexed. Body at most 16 KiB.
+        Counts as one query when it succeeds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, minLength: 1 }
+                limit: { type: integer, minimum: 1, maximum: 100, default: 10 }
+                event_type: { type: string }
+                entity_id: { type: string }
+                semantic_weight: { type: number, minimum: 0 }
+                keyword_weight: { type: number, minimum: 0 }
+      responses:
+        "200":
+          $ref: "#/components/responses/SearchResults"
+        "400":
+          description: invalid_input or tenant_mismatch
+        "413":
+          description: Body over 16 KiB
+        "503":
+          $ref: "#/components/responses/SearchUnavailable"
+
+  /api/v1/search/semantic:
+    get:
+      tags: [Search]
+      summary: Semantic search over the tenant's events (events:read)
+      description: |
+        Same tenant scoping, enrollment and metering as hybrid search.
+      parameters:
+        - { name: query, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+        - { name: event_type, in: query, schema: { type: string } }
+        - { name: min_similarity, in: query, schema: { type: number, minimum: -1, maximum: 1 } }
+      responses:
+        "200":
+          $ref: "#/components/responses/SearchResults"
+        "400":
+          description: invalid_input or tenant_mismatch
+        "503":
+          $ref: "#/components/responses/SearchUnavailable"
 
   /api/v1/audit:
     get:
