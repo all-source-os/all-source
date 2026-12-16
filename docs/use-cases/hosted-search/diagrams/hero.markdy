@@ -1,0 +1,14 @@
+scene type=sequence theme=midnight
+participant App "Your app (SDK)"
+participant Gate "api.all-source.xyz"
+participant Core "AllSource Core"
+beat first "First search":
+  App -> Gate "searchHybrid"
+  Gate -> Core "tenant from the key"
+  App <- Gate "503 index_building"
+beat ready "5 s later":
+  App -> Gate "same search, retried"
+  App <- Gate "200: hits with payload"
+beat live "Then live":
+  App -> Gate "ingestEvent"
+  App <- Gate "searchable in 0.4 s"

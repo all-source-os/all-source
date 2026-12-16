@@ -47,6 +47,10 @@ npx -y @markdy/cli@1.6.3 lint diagrams/<name>.markdy --strict
 npx -y @markdy/cli@1.6.3 render diagrams/<name>.markdy --out diagrams/<name>.svg
 ```
 
-Then copy the SVG to `apps/web/public/assets/blog/hosted-search-<name>.svg` and
+`hero.markdy` is the post's card: render it at 630 px high and centre it on a
+1200x630 canvas of its own background colour, saved as
+`apps/web/public/assets/blog/hosted-event-search-case-study-dark.webp`.
+
+For the other diagrams, copy the SVG to `apps/web/public/assets/blog/hosted-search-<name>.svg` and
 paste the script into the matching fence in
 `apps/web/content/hosted-event-search-case-study.mdx`.

@@ -3,6 +3,7 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import Author from "@/components/blog-author";
+import { DiagramZoom } from "@/components/diagram-zoom";
 import { MarkdyDiagrams } from "@/components/markdy-diagrams";
 import CtaSection from "@/components/sections/cta";
 import { BLOG_CATEGORIES, getPost } from "@/lib/blog";
@@ -94,6 +95,7 @@ export default async function Blog({ params }: { params: Promise<{ slug: string 
                 height={1080}
                 src={post.metadata.image}
                 alt={post.metadata.title}
+                data-zoom-image
                 className="w-full h-auto rounded-lg border shadow-md"
               />
             </div>
@@ -124,6 +126,7 @@ export default async function Blog({ params }: { params: Promise<{ slug: string 
           dangerouslySetInnerHTML={{ __html: post.source }}
         />
         <MarkdyDiagrams />
+        <DiagramZoom />
       </div>
       <CtaSection />
     </section>
