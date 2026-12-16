@@ -167,6 +167,11 @@ pub struct VectorSearchEngine {
     embedding_model: Option<Arc<parking_lot::Mutex<TextEmbedding>>>,
     #[cfg(feature = "vector-search")]
     hnsw_index: Arc<RwLock<Option<HnswMap<VectorPoint, Uuid>>>>,
+
+    /// Set by every write; the next similarity search rebuilds the index once.
+    /// A backfill of many batches then pays one build instead of one per batch.
+    #[cfg(feature = "vector-search")]
+    hnsw_stale: Arc<std::sync::atomic::AtomicBool>,
     /// Metadata storage: event_id -> IndexedVector
     vectors: Arc<RwLock<HashMap<Uuid, IndexedVector>>>,
     /// Tenant index: tenant_id -> list of event_ids
@@ -215,6 +220,7 @@ impl VectorSearchEngine {
             config,
             embedding_model: None,
             hnsw_index: Arc::new(RwLock::new(None)),
+            hnsw_stale: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             vectors: Arc::new(RwLock::new(HashMap::new())),
             tenant_index: Arc::new(RwLock::new(HashMap::new())),
             index_sender: None,
@@ -387,7 +393,7 @@ impl VectorSearchEngine {
 
         // Rebuild HNSW index (in production, this would be batched)
         #[cfg(feature = "vector-search")]
-        self.rebuild_hnsw_index()?;
+        self.mark_hnsw_stale();
 
         {
             let mut stats = self.stats.write();
@@ -416,10 +422,16 @@ impl VectorSearchEngine {
         }
 
         #[cfg(feature = "vector-search")]
-        self.rebuild_hnsw_index()?;
+        self.mark_hnsw_stale();
 
         self.stats.write().total_indexed += added;
         Ok(())
+    }
+
+    #[cfg(feature = "vector-search")]
+    fn mark_hnsw_stale(&self) {
+        self.hnsw_stale
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Rebuild the HNSW index from current vectors
@@ -457,6 +469,13 @@ impl VectorSearchEngine {
         {
             let mut stats = self.stats.write();
             stats.total_searches += 1;
+        }
+
+        if self
+            .hnsw_stale
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.rebuild_hnsw_index()?;
         }
 
         let index_guard = self.hnsw_index.read();
@@ -581,6 +600,8 @@ impl VectorSearchEngine {
             embedding_model: self.embedding_model.clone(),
             #[cfg(feature = "vector-search")]
             hnsw_index: self.hnsw_index.clone(),
+            #[cfg(feature = "vector-search")]
+            hnsw_stale: self.hnsw_stale.clone(),
             vectors: self.vectors.clone(),
             tenant_index: self.tenant_index.clone(),
             index_sender: None,
@@ -654,9 +675,7 @@ impl VectorSearchEngine {
 
         // Rebuild HNSW index after batch
         #[cfg(feature = "vector-search")]
-        if let Err(e) = self.rebuild_hnsw_index() {
-            tracing::error!("Failed to rebuild HNSW index: {}", e);
-        }
+        self.mark_hnsw_stale();
     }
 
     /// Get the number of indexed vectors
@@ -695,7 +714,7 @@ impl VectorSearchEngine {
             }
 
             #[cfg(feature = "vector-search")]
-            self.rebuild_hnsw_index()?;
+            self.mark_hnsw_stale();
 
             Ok(true)
         } else {
@@ -720,7 +739,7 @@ impl VectorSearchEngine {
 
         if deleted > 0 {
             #[cfg(feature = "vector-search")]
-            self.rebuild_hnsw_index()?;
+            self.mark_hnsw_stale();
         }
 
         Ok(deleted)

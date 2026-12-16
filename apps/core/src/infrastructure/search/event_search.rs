@@ -424,6 +424,7 @@ impl EventSearch {
             }
             let ids: HashSet<Uuid> = index.ids.into_keys().collect();
             self.hybrid.delete_tenant(tenant_id, &ids)?;
+            self.hybrid.commit()?;
             self.vector_service
                 .delete_tenant_embeddings(tenant_id)
                 .await?;
@@ -921,6 +922,9 @@ impl EventSearch {
             self.hybrid.delete_event(*id)?;
             self.vector_service.delete_embedding(*id).await?;
         }
+        // The tantivy keyword index runs without auto-commit: deletes stay
+        // visible to searches until committed.
+        self.hybrid.commit()?;
         self.total_bytes.fetch_sub(freed, Ordering::AcqRel);
         self.charged.sub(freed);
         self.metrics
