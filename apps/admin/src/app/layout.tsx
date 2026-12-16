@@ -1,11 +1,13 @@
+import { cn } from "@allsource/ui/utils";
 import type { Metadata, Viewport } from "next";
 import { ThemeProvider } from "@/components/theme-provider";
-import { cn } from "@allsource/ui/utils";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "AllSource Admin",
   description: "AllSource platform administration dashboard",
+  // No robots.txt Disallow: a crawler that may not fetch the page never sees this.
+  robots: { index: false, follow: false },
 };
 
 export const viewport: Viewport = {
