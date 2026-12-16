@@ -546,10 +546,12 @@ impl EventSearch {
                 Ok(_) => {}
                 Err(broadcast::error::TryRecvError::Lagged(missed)) => {
                     tracing::warn!(
-                        "event search missed {missed} ingest notifications; re-backfilling ready tenants"
+                        "event search missed {missed} ingest notifications; paging indexed tenants again"
                     );
-                    for tenant in self.enrollment.in_state(TenantSearchState::Ready) {
-                        queue_rebackfill(&mut state, tenant);
+                    let mut tenants = self.enrollment.in_state(TenantSearchState::Ready);
+                    tenants.extend(self.enrollment.in_state(TenantSearchState::Backfilling));
+                    for tenant in tenants {
+                        self.repage(&mut state, tenant);
                     }
                 }
                 Err(_) => break,
@@ -564,12 +566,7 @@ impl EventSearch {
         for tenant in overflowing {
             state.retry.remove(&tenant);
             tracing::warn!("event search retry set of {tenant} overflowed; paging it again");
-            // A finishing tenant has already paged its feed: without a fresh
-            // pass, promote_finished would mark it ready without these events.
-            let finishing = state.finishing.remove(&tenant);
-            if finishing || self.enrollment.state(&tenant) == Some(TenantSearchState::Ready) {
-                queue_rebackfill(&mut state, tenant);
-            }
+            self.repage(&mut state, tenant);
         }
         if state.strikes.is_paused(Instant::now()) {
             return Ok(0);
@@ -663,6 +660,21 @@ impl EventSearch {
             } else {
                 state.backfill = Some((tenant, Some(page.cursor)));
             }
+        }
+    }
+
+    /// Holds the invariant every drop of queued events must keep: a tenant
+    /// becomes ready only after each event handed to the indexer for it is
+    /// indexed, counted as skipped, or paged again. Paging restarts from the
+    /// start of the tenant's feed; ids already indexed are not embedded twice.
+    fn repage(&self, state: &mut IndexerState, tenant: String) {
+        // A finishing tenant is Backfilling and not finishing again, so
+        // next_backfill pages it from the start.
+        state.finishing.remove(&tenant);
+        if state.backfill.as_ref().is_some_and(|(t, _)| *t == tenant) {
+            state.backfill = Some((tenant, None));
+        } else if self.enrollment.state(&tenant) == Some(TenantSearchState::Ready) {
+            queue_rebackfill(state, tenant);
         }
     }
 

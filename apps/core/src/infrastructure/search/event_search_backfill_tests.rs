@@ -363,3 +363,76 @@ async fn a_retry_overflow_while_finishing_pages_the_tenant_again() {
     assert_eq!(search.indexed_len().await, 1 + live);
     assert_eq!(search.skipped("t1").await, 0);
 }
+
+#[tokio::test]
+async fn a_retry_overflow_mid_paging_pages_the_tenant_from_the_start() {
+    let store = Arc::new(EventStore::new());
+    // Two feed pages: the first one fails to embed and its cursor moves on.
+    let history = 600;
+    for i in 0..history {
+        ingest(&store, "t1", &format!("history {i}"));
+    }
+    let search = EventSearch::new(Arc::clone(&store)).unwrap();
+    let embedder = Arc::new(Recording::default());
+    search.set_embedder(Arc::clone(&embedder) as Arc<dyn QueryEmbedder>);
+    // A pause longer than the whole burst: paging stays behind its first
+    // page while the retry set overflows.
+    search.set_outage_pause(Duration::from_secs(3)).await;
+    let _ = search.admit("t1");
+
+    embedder.down.store(true, Ordering::SeqCst);
+    search.catch_up().await.unwrap();
+    assert_eq!(search.indexed_len().await, 0);
+
+    let live = MAX_RETRY_PER_TENANT + 50;
+    for chunk in 0..live.div_ceil(900) {
+        for i in 0..900.min(live - chunk * 900) {
+            ingest(&store, "t1", &format!("live {chunk} {i}"));
+        }
+        search.catch_up().await.unwrap();
+    }
+
+    embedder.down.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    for _ in 0..10 {
+        search.catch_up().await.unwrap();
+    }
+
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    assert_eq!(search.indexed_len().await, history + live);
+    assert_eq!(search.skipped("t1").await, 0);
+}
+
+#[tokio::test]
+async fn a_broadcast_lag_while_finishing_pages_the_tenant_again() {
+    let store = Arc::new(EventStore::new());
+    ingest(&store, "t1", "before enrollment");
+    let search = EventSearch::new(Arc::clone(&store)).unwrap();
+    let embedder = Arc::new(Recording::default());
+    search.set_embedder(Arc::clone(&embedder) as Arc<dyn QueryEmbedder>);
+    search.set_outage_pause(Duration::from_millis(1)).await;
+    let _ = search.admit("t1");
+
+    embedder.down.store(true, Ordering::SeqCst);
+    search.catch_up().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    search.catch_up().await.unwrap();
+    assert_eq!(
+        state_of(&search, "t1"),
+        Some(TenantSearchState::Backfilling)
+    );
+
+    // More than the store's broadcast ring holds, with no drain in between.
+    for i in 0..1100 {
+        ingest(&store, "t1", &format!("burst {i}"));
+    }
+
+    embedder.down.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    for _ in 0..10 {
+        search.catch_up().await.unwrap();
+    }
+
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    assert_eq!(search.indexed_len().await, 1 + 1100);
+}
