@@ -18,8 +18,8 @@ there in opposite ways.
 - **AllSource** is one engine. Core stores every change as an immutable event
   (WAL + Parquet), folds per-entity state from the log, answers "what was true
   at time T", and embeds event payloads for hybrid semantic and keyword
-  search in-process. You run it yourself (the hosted gateway serves events and state, not yet search), and your
-  application is a thin stateless layer on top.
+  search. You call it through the hosted API at `api.all-source.xyz` or run it
+  yourself, and your application is a thin stateless layer on top.
 
 To make the comparison concrete, this article builds the same MVP on both: a
 per-user notes service with semantic search, per-user stats, and an `as_of`
@@ -29,11 +29,11 @@ script checks either of them.
 | | Cloudflare | AllSource |
 |---|---|---|
 | Source | [`examples/notes-mvp-cloudflare/`](examples/notes-mvp-cloudflare/) | [`examples/notes-mvp-allsource/`](examples/notes-mvp-allsource/) |
-| Application code | 161 lines (`src/index.ts`) + 14 lines `wrangler.jsonc` | 155 lines (`src/server.ts`) |
+| Application code | 161 lines (`src/index.ts`) + 14 lines `wrangler.jsonc` | 131 lines (`src/server.ts`) |
 | Stores you wire together | Durable Object SQLite, Vectorize, Workers AI | Core |
-| Embedding model you call | yes (`@cf/baai/bge-base-en-v1.5`) | no, Core embeds `payload.text` |
+| Embedding model you call | yes (`@cf/baai/bge-base-en-v1.5`) | no, AllSource embeds `payload.text` |
 | End-to-end check | [`examples/smoke.ts`](examples/smoke.ts) | same script |
-| Verified here | smoke PASS, 1 run (`wrangler dev`, remote AI + Vectorize) | smoke PASS, 5 of 5 runs, plus a Core restart |
+| Verified here | smoke PASS, 1 run (`wrangler dev`, remote AI + Vectorize) | smoke PASS against `api.all-source.xyz` (2 runs, `@allsourcedev/client` 0.32.0 from npm); 5 of 5 runs and a restart on a self-hosted Core |
 
 Cloudflare facts below come from Cloudflare's developer docs as read on
 2026-12-15 (pages linked inline). AllSource facts come from this repository at
@@ -197,63 +197,44 @@ hand.
 
 ---
 
-## Version 2: AllSource Core
+## Version 2: AllSource
 
 ### Shape
 
 ```mermaid
 flowchart LR
   C[Client] --> S[Bun server, stateless]
-  S -- ingestEvent / queryEvents / entityState --> Core[(AllSource Core\nWAL + Parquet + in-memory index)]
-  S -- POST /api/v1/search/hybrid --> Core
-  Core -. catch-up loop, 2 s .-> IDX[search index\nMiniLM-L6-v2 384d + keyword]
+  S -- "@allsourcedev/client, API key" --> G[api.all-source.xyz gateway]
+  G -- "events, state, search" --> Core[(AllSource Core\nWAL + Parquet + in-memory index)]
+  Core -. "event and query text, private network" .-> E[allsource-embed\nMiniLM-L6-v2, 384 d]
 ```
 
-A user is an entity, `user:<id>`. Each note is a `note.added` event. Core keeps
-the log, folds the entity's state, and indexes `payload.text` for search. The
-server holds nothing and calls no model.
+A user is an entity, `user:<id>`. Each note is a `note.added` event. AllSource
+keeps the log, folds the entity's state, and indexes `payload.text` for search.
+The server holds nothing and calls no model. The gateway authenticates the key
+and scopes every call to its tenant, so the client never names a tenant.
 
 ### Setup
 
 ```bash
-# 1. Core with search built in (see "Limits" for why this is a self-hosted build)
-cargo build --release -p allsource-core --features prime-full
-ALLSOURCE_AUTH_DISABLED=1 ./target/release/allsource-core      # dev only; listens on :3900
-
-# 2. The MVP, on @allsourcedev/client from npm
+# An API key from all-source.xyz, then:
 cd docs/articles/examples/notes-mvp-allsource
 bun install
-ALLSOURCE_URL=http://localhost:3900 bun run start              # :8787
+ALLSOURCE_API_KEY=ask_... bun run start      # :8787, talks to https://api.all-source.xyz
 bun ../smoke.ts http://localhost:8787
 ```
 
-With auth on, set `ALLSOURCE_API_KEY` and `ALLSOURCE_TENANT` to the key's
-tenant. With `ALLSOURCE_AUTH_DISABLED=1`, Core treats every caller as
-`dev-tenant`, which is the example's default.
+`ALLSOURCE_URL` points the server at a self-hosted deployment instead; the
+gateway (`apps/control-plane`) is what scopes requests to a tenant, so a
+self-hosted setup runs it in front of Core as the hosted one does.
 
 ### The parts that matter
 
-Core sits behind a gateway in the hosted deployment. Its data-plane routes
-(`/api/v1/events`, `/api/v1/entities`) take the tenant from a `tenant_id` the
-gateway injects after authenticating; the search routes take it from the
-credential. Talking to a self-hosted Core directly, the server passes the SDK a
-`fetch` that injects the tenant itself:
+The client is the SDK and a key:
 
 ```ts
-const withTenant: typeof fetch = (input, init) => {
-  const url = new URL(String(input));
-  if (init?.method === "POST" && url.pathname === "/api/v1/events") {
-    init = { ...init, body: JSON.stringify({ ...JSON.parse(init.body), tenant_id: TENANT }) };
-  } else {
-    url.searchParams.set("tenant_id", TENANT);
-  }
-  return fetch(url, init);
-};
-const core = new AllSourceClient({ baseUrl: CORE_URL, apiKey: API_KEY, fetch: withTenant });
+const core = new AllSourceClient({ baseUrl: "https://api.all-source.xyz", apiKey: API_KEY });
 ```
-
-Without it, ingest lands in the `default` tenant and an unscoped query returns
-nothing, which looks like data loss and is not.
 
 Writing a note is one append:
 
@@ -285,23 +266,25 @@ const state = await core.entityState(`user:${user}`, { asOf });
 // state.event_count, state.version, state.last_updated
 ```
 
-Search goes through Core's hybrid route, scoped to the user's entity. The
-TypeScript SDK has no search method yet, so the example calls the route with
-`fetch`:
+Search is one SDK call, scoped to the user's entity. Each hit carries the
+event's payload, so the server renders results without a second read:
 
 ```ts
-await fetch(`${CORE_URL}/api/v1/search/hybrid`, {
-  method: "POST",
-  headers: { "content-type": "application/json", authorization: `Bearer ${API_KEY}` },
-  body: JSON.stringify({
-    query, limit,
-    event_type: "note.added",
-    entity_id: `user:${user}`,
-    semantic_weight: 0.7,
-    keyword_weight: 0.3,
-  }),
+const { hits } = await core.searchHybrid({
+  query, limit,
+  eventType: "note.added",
+  entityId: `user:${user}`,
+  semanticWeight: 0.7,
+  keywordWeight: 0.3,
 });
+// hits[i].payload.text, hits[i].score, hits[i].semantic_score
 ```
+
+A tenant's first search enrolls it for indexing. Until its notes are indexed,
+search answers `503 index_building` with `Retry-After: 2`, and the SDK waits
+that out for up to 30 s. On a fresh tenant here, the first search got the 503
+and results arrived 5 s later; once enrolled, new notes were searchable 0.4 s
+and 0.5 s after the write.
 
 Hybrid search fuses the semantic and keyword rankings by rank. At the default
 equal weights, `when is the code freeze` tied the invoice note (which shares
@@ -318,35 +301,44 @@ stays queryable without a second table, because the log is the table.
 - **One write path.** An event is acknowledged once it is in the WAL (CRC32
   per record, fsync every 100 ms by default) and is later flushed to Parquet.
   The search index and the folded state are rebuilt from that log, so a lost
-  index is a re-index, not lost data. Killing and restarting Core on the same
-  data directory, the smoke user still had 3 notes at version 3, and search
-  ranked the right note first about 9 s after the first request, model load
-  and re-index included.
+  index is a re-index, not lost data. Killing and restarting a self-hosted Core
+  on the same data directory, the smoke user still had 3 notes at version 3,
+  and search ranked the right note first about 9 s after the first request,
+  model load and re-index included.
 - **History by construction.** `as_of` (record time) and `as_of_valid`
   (valid time) work on every query and on `entityState`, for any event ever
   written, with no retention window.
-- **Hybrid search without an embedding service.** Core embeds payload text
-  in-process with all-MiniLM-L6-v2 (384 dimensions, via `fastembed`) and
-  combines it with keyword scoring. `semantic_weight` and `keyword_weight` are
-  per-query knobs.
-- **Tenant isolation in the engine.** The search routes take the tenant from
-  the credential and reject a body `tenant_id` that names another tenant
-  (`apps/core/src/infrastructure/web/search_api.rs`).
+- **Hybrid search without running an embedding service.** Hosted AllSource
+  embeds payload text with all-MiniLM-L6-v2 (384 dimensions) on an internal
+  service no tenant text leaves; a self-hosted Core embeds in-process via
+  `fastembed` or calls any OpenAI-compatible endpoint. Results combine semantic
+  and keyword scoring, with `semanticWeight` and `keywordWeight` per query.
+  The hosted run scored the deploy-freeze note at 0.523 semantic, the same as
+  the self-hosted run.
+- **Tenant isolation in the engine.** The gateway sets the tenant from the key,
+  overwriting any `tenant_id` a caller sends, and Core re-checks every hit
+  against the credential's tenant
+  ([ADR-023](../adr/023-hosted-event-search.md)). Against the hosted API, a
+  second tenant searching for the first tenant's notes got 0 hits, also when it
+  sent the first tenant's id in the body.
 - **Portable.** Core's community edition is Apache-2.0 and runs anywhere a
   Linux binary or container runs.
 
 ### What you own on AllSource
 
-- **A server.** Core is a process with a disk. Self-hosting means you run it
-  (the project deploys on Fly.io; Docker images exist for other hosts) and you
-  plan replication, which is leader-follower WAL shipping
+- **A region, not an edge.** Hosted AllSource runs in one Fly.io region
+  (`iad`). Self-hosting means you run Core (Docker images exist) and plan
+  replication, which is leader-follower WAL shipping
   ([design](../proposals/CORE_REPLICATION_DESIGN.md)). There is no global edge
   placement.
-- **Search lags writes, too.** The index catches up with ingest on a
-  two-second loop that starts on the first search request; the first search
-  also loads the embedding model. The smoke test polls for this reason on
-  both platforms. All three notes were searchable 2.0 s and 4.1 s after the
-  writes in two runs.
+- **Search lags writes, too.** A tenant is indexed from its first search, and
+  after that new events are indexed as they arrive. The smoke test polls for
+  this reason on both platforms. Hosted: 5 s from a fresh tenant's first
+  search to results, then 0.4 s and 0.5 s from write to searchable. Self-hosted
+  debug build: 2.0 s and 4.1 s.
+- **Index memory is capped.** Hosted search indexes at most 256 MiB per tenant
+  (about 43,000 events of this size) and 1 GiB in total; a tenant over its cap
+  gets partial results, flagged on each response.
 - **One fixed embedding model by default.** 384-dimension MiniLM is small and
   fast but weaker than larger models on long or domain-specific text. The
   `prime-remote-embed` build feature routes embedding to an OpenAI- or
@@ -366,16 +358,16 @@ stays queryable without a second table, because the log is the table.
 | Unit of state | one Durable Object per entity, SQLite inside | one entity id, events in a shared log |
 | Write | SQL row + vector upsert, two systems | one event append |
 | Consistency of state | strong, single-threaded per object | append acknowledged after WAL write |
-| Search visibility after write | asynchronous, batched; 167 s on a fresh index here | asynchronous, 2 s catch-up loop; 2.0 s and 4.1 s here |
+| Search visibility after write | asynchronous, batched; 167 s on a fresh index here | asynchronous; hosted 5 s for a fresh tenant, then 0.4–0.5 s |
 | History | current rows; 30-day whole-object restore | every event, queryable `as_of` forever |
 | Rebuild index from source | no source of vectors; re-embed from rows | re-index from the log |
-| Embedding | you call a model (any up to 1,536 d) | in-process MiniLM 384 d, or a remote endpoint |
+| Embedding | you call a model (any up to 1,536 d) | AllSource embeds with MiniLM 384 d |
 | Vector scale | 20 M vectors / index, documented | not benchmarked at that scale |
 | Filtering | namespaces + metadata operators | tenant, entity, event type |
 | Search modes | vector | hybrid vector + keyword |
-| Operations | serverless, global | a process you run; hosted gateway without search |
+| Operations | serverless, global | hosted API in one region, or a process you run |
 | Lock-in | Cloudflare-only storage and index | Apache-2.0 core, self-hostable |
-| Price model | per request, GB-s, rows, dimensions | your infrastructure |
+| Price model | per request, GB-s, rows, dimensions | hosted plan (a search counts as one query), or your infrastructure |
 
 ---
 
@@ -413,19 +405,18 @@ on the edge and the record stays in a log you can query and replay.
   (Wrangler 4.173.1): the Durable Object ran locally, Workers AI and a newly
   created Vectorize index ran remote in a real account. The smoke script
   passed; the index was deleted afterwards. It was not deployed to the edge.
-- **The AllSource example was run end to end** against a local Core built
-  with `--features prime-full` (debug build, auth disabled, macOS arm64): the
-  smoke script passed 5 of 5 runs, and the restart check above passed once.
-- **Indexing-lag numbers are a handful of samples**, one fresh Vectorize
-  index and one local Core. They show the order of magnitude on day one, not a
-  steady-state latency; Cloudflare documents "a few seconds" as typical.
-- **Hosted AllSource does not serve search today.** The production Core image
-  is built with `community` or `enterprise` plus `analytics`, without
-  `prime-vectors` (`apps/core/Dockerfile`), and the Query Service gateway the
-  SDK talks to has no route for `/api/v1/search/*`
-  (`apps/query-service/lib/query_service_ex_web/router.ex`). The AllSource
-  example therefore targets a self-hosted Core built with
-  `--features prime-full`.
+- **The AllSource example was run end to end against `api.all-source.xyz`**
+  on 2026-12-16 with `@allsourcedev/client` 0.32.0 from npm and two trial
+  tenants: the smoke script passed twice, and the cross-tenant checks above
+  passed. Earlier, against a self-hosted debug build with `--features
+  prime-full`, it passed 5 of 5 runs and the restart check passed once.
+- **Indexing-lag numbers are a handful of samples**: one fresh Vectorize
+  index, and on AllSource two tenants with ten events each. They show the
+  order of magnitude, not a steady-state latency; Cloudflare documents "a few
+  seconds" as typical. A tenant with many events takes longer to index on its
+  first search.
+- **Archived events are not searched.** AllSource indexes the events Core
+  holds resident; events moved to the cold archive are not in the index.
 - **No request latency or throughput numbers.** Neither MVP was
   load-tested; the table compares documented limits and behaviour.
 - **Pricing is Cloudflare's list price on 2026-12-15** and will change. The

@@ -1,36 +1,19 @@
-// Notes-with-memory MVP on AllSource Core.
+// Notes-with-memory MVP on AllSource.
 //
 // One user = one entity (`user:<id>`). Every note is an immutable `note.added`
-// event. Core keeps the log durable (WAL + Parquet), folds the entity state,
-// and embeds each payload's `text` field for search, so this server holds no
-// state and calls no embedding model of its own.
+// event. AllSource keeps the log durable (WAL + Parquet), folds the entity
+// state, and embeds each payload's `text` field for search, so this server
+// holds no state and calls no embedding model of its own.
 
 import { AllSourceClient, type Event } from "@allsourcedev/client";
 
-const CORE_URL = process.env.ALLSOURCE_URL ?? "http://localhost:3900";
-const API_KEY = process.env.ALLSOURCE_API_KEY ?? "dev";
+// The hosted gateway authenticates the key and scopes every call to its tenant.
+const BASE_URL = process.env.ALLSOURCE_URL ?? "https://api.all-source.xyz";
+const API_KEY = process.env.ALLSOURCE_API_KEY;
+if (!API_KEY) throw new Error("set ALLSOURCE_API_KEY to an AllSource API key");
 const PORT = Number(process.env.PORT ?? 8787);
-// The tenant of API_KEY. With ALLSOURCE_AUTH_DISABLED=1 Core treats every
-// caller as `dev-tenant`.
-const TENANT = process.env.ALLSOURCE_TENANT ?? "dev-tenant";
 
-// Core's data-plane routes take the tenant from `tenant_id` (query string or
-// ingest body), which the hosted gateway injects after authenticating. Talking
-// to a self-hosted Core directly, this wrapper does the gateway's job.
-const withTenant: typeof fetch = Object.assign(
-  (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    if (init?.method === "POST" && url.pathname === "/api/v1/events" && typeof init.body === "string") {
-      init = { ...init, body: JSON.stringify({ ...JSON.parse(init.body), tenant_id: TENANT }) };
-    } else {
-      url.searchParams.set("tenant_id", TENANT);
-    }
-    return fetch(url, init);
-  },
-  { preconnect: fetch.preconnect },
-);
-
-const core = new AllSourceClient({ baseUrl: CORE_URL, apiKey: API_KEY, fetch: withTenant });
+const core = new AllSourceClient({ baseUrl: BASE_URL, apiKey: API_KEY });
 
 const NOTE_ADDED = "note.added";
 const entityOf = (user: string) => `user:${user}`;
@@ -70,36 +53,29 @@ async function listNotes(user: string, asOf?: string): Promise<Note[]> {
   return res.events.map(toNote);
 }
 
-// The TypeScript SDK has no search method yet, so this calls Core's hybrid
-// search route directly. The tenant comes from the key, never the body.
+// The first search enrolls the tenant and its notes are indexed in the
+// background; the SDK waits out `index_building` for up to 30 s.
 async function searchNotes(user: string, query: string, limit = 5) {
-  const res = await fetch(`${CORE_URL}/api/v1/search/hybrid`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${API_KEY}`,
-    },
-    body: JSON.stringify({
-      query,
-      limit,
-      event_type: NOTE_ADDED,
-      entity_id: entityOf(user),
-      // Hybrid fuses the two rankings by rank. At equal weights a note that
-      // shares only a stopword with the query can tie with the semantic match.
-      semantic_weight: 0.7,
-      keyword_weight: 0.3,
-    }),
+  const { hits } = await core.searchHybrid({
+    query,
+    limit,
+    eventType: NOTE_ADDED,
+    entityId: entityOf(user),
+    // Hybrid fuses the two rankings by rank. At equal weights a note that
+    // shares only a stopword with the query can tie with the semantic match.
+    semanticWeight: 0.7,
+    keywordWeight: 0.3,
   });
-  if (!res.ok) {
-    throw new Error(`search failed: ${res.status} ${await res.text()}`);
-  }
-  const body = (await res.json()) as {
-    results: { event_id: string; score: number; semantic_score?: number }[];
-  };
-  const byId = new Map((await listNotes(user)).map((n) => [n.id, n]));
-  return body.results.flatMap((hit) => {
-    const note = byId.get(hit.event_id);
-    return note ? [{ ...note, score: hit.score, semantic_score: hit.semantic_score }] : [];
+  return hits.map((hit) => {
+    const payload = hit.payload as { text?: unknown; tags?: unknown };
+    return {
+      id: hit.event_id,
+      text: String(payload.text ?? ""),
+      tags: Array.isArray(payload.tags) ? (payload.tags as string[]) : [],
+      created_at: hit.timestamp,
+      score: hit.score,
+      semantic_score: hit.semantic_score,
+    };
   });
 }
 
@@ -152,4 +128,4 @@ Bun.serve({
   },
 });
 
-console.log(`notes MVP on AllSource listening on http://localhost:${PORT} (Core: ${CORE_URL})`);
+console.log(`notes MVP on AllSource listening on http://localhost:${PORT} (AllSource: ${BASE_URL})`);

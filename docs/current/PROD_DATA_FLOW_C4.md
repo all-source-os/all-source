@@ -18,7 +18,7 @@ Prime design: [ADR-020](../adr/020-prime-stateless-over-core.md), [proposal](../
 
 This traces what the **production** system actually does — which binaries ship with which features, where data physically lives, and which service answers each request — rather than the intended design. Every claim is grounded in code (`path:line`). Where the code does not settle a question, the question is listed under Decisions for the owner.
 
-The headline: six deployables. Public traffic enters through the Control Plane. Hosted Prime holds no store of its own; its data is `prime.*` events in Core. Two Prime paths can still fail: the Query Service Prime routes (Core returns 404 for them in the shipped image) and the allsource-prime fallback to its `/data` embedded store when `PRIME_API_KEY` is unset.
+The headline: seven deployables. Public traffic enters through the Control Plane; `allsource-embed` has no public address and serves only Core's event search. Hosted Prime holds no store of its own; its data is `prime.*` events in Core. Two Prime paths can still fail: the Query Service Prime routes (Core returns 404 for them in the shipped image) and the allsource-prime fallback to its `/data` embedded store when `PRIME_API_KEY` is unset.
 
 ---
 
@@ -66,6 +66,7 @@ C4Container
   Container(core, "Core", "Rust / Fly :3900", "Event store (WAL+Parquet+DashMap). Source of truth for events AND users/tenants/keys (event-sourced). The prime feature is NOT compiled into the shipped image.")
   Container(primeapp, "allsource-prime", "Rust / Fly :3905", "Stateless hosted Prime engine (HTTP). Holds no store in hosted mode; reads and writes Core over HTTP.")
   Container(auth, "auth", "Rust / Fly :3903", "better-auth service. Fly app allsource-auth; the Control Plane reaches it through AUTH_SERVICE_URL.")
+  Container(embed, "allsource-embed", "text-embeddings-inference / Fly :8080, private", "all-MiniLM-L6-v2 (384 d) for event search (ADR-023). No public IP.")
   ContainerDb(coredata, "allsource_data", "Fly volume", "Core WAL/Parquet incl. system store (tenants, keys) and prime.* events")
   ContainerDb(primedata, "prime_data", "Fly volume", "Mounted at /data on allsource-prime; unused while hosted mode runs (CORE_URL and PRIME_API_KEY set)")
 
@@ -79,6 +80,7 @@ C4Container
   Rel(qs, core, "events, tenant, prime projections (404 in shipped Core)", "CORE_API_KEY")
   Rel(primeapp, core, "prime.* events, tenant-scoped", "CORE_URL, CORE_API_KEY")
   Rel(core, coredata, "")
+  Rel(core, embed, "event and query text for search", "HTTP over 6PN")
   Rel(primeapp, primedata, "unused in hosted mode")
 ```
 
@@ -87,9 +89,10 @@ C4Container
 | **web** | Next.js, `apps/web/Dockerfile` | — | `apps/web/fly.toml` | Dashboard, marketing, route-handler proxy | `apps/web/fly.toml:13-34` |
 | **control-plane** | Go, distroless `nonroot` | 3901 (`main.go:39`) | `allsource-control-plane` (`apps/control-plane/fly.toml:4`) | Public ingress, auth/OAuth, JWT and key minting, billing, delegation | `main.go:614,667` |
 | **query-service** | Elixir release, `ALLSOURCE_EDITION=enterprise` in `fly.toml` | 3902 (`config/runtime.exs:67`) | `allsource-query` (`apps/query-service/fly.toml:5`) | Gateway for events, tenant, api-keys; Prime routes | `fly.toml:16,24`; `router.ex:520-527` |
-| **core** | `--features enterprise,analytics` (no `prime`) | 3900 (`Dockerfile:229`) | `allsource-core` (`apps/core/fly.toml:7`) | Event store; source of truth for events and system metadata | `apps/core/Dockerfile:191,197` |
+| **core** | `--features enterprise,analytics,search-remote-embed` (no `prime`) | 3900 (`Dockerfile:229`) | `allsource-core` (`apps/core/fly.toml:7`) | Event store; source of truth for events and system metadata; hybrid and semantic event search for enrolled tenants | `apps/core/Dockerfile`; `ALLSOURCE_EMBED_ENDPOINT` in `apps/core/fly.toml` |
 | **allsource-prime** | `allsource-core` with `prime-recall`, `prime-vectors`; default `prime-bundled-model` | 3905 (`fly.toml:26`) | `allsource-prime` (`apps/prime-mcp/fly.toml:18`) | Hosted Prime engine, stateless in hosted mode | `apps/prime-mcp/Cargo.toml:27,44`; `fly.toml:24-29` |
 | **auth** | Rust, `apps/auth/Dockerfile` | 3903 (`Dockerfile:78`) | `allsource-auth` (`apps/auth/fly.toml:10`) | better-auth service | `apps/control-plane/fly.toml:17` (`AUTH_SERVICE_URL`) |
+| **allsource-embed** | text-embeddings-inference `cpu-1.10.1`, pinned by digest | 8080, private only | `allsource-embed` (`apps/embed/fly.toml`) | Embeddings for Core's event search | [ADR-023](../adr/023-hosted-event-search.md); [runbook](../runbooks/HOSTED_SEARCH.md) |
 
 
 ---
