@@ -376,8 +376,9 @@ components:
         application/json:
           schema:
             type: object
-            required: [results]
+            required: [results, count]
             properties:
+              count: { type: integer, minimum: 0 }
               results:
                 type: array
                 items:
