@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 736 1024" width="736" height="1024">
+  <defs>
+    <!-- Embedded Typography & Anti-Aliasing -->
+    <style>
+      text {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+        text-rendering: geometricPrecision;
+        -webkit-font-smoothing: antialiased;
+      }
+      .markdy-svg-text {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+        text-rendering: geometricPrecision;
+        -webkit-font-smoothing: antialiased;
+      }
+      .markdy-svg-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        text-rendering: geometricPrecision;
+        -webkit-font-smoothing: antialiased;
+      }
+    </style>
+
+    <!-- Drop Shadow Filter -->
+    <filter id="markdy-node-shadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#020617" flood-opacity="0.12"/>
+      <feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="#020617" flood-opacity="0.08"/>
+    </filter>
+
+    <!-- Grid Patterns -->
+    <pattern id="markdy-grid-minor" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(15, 23, 42, 0.06)" stroke-width="1" stroke-opacity="0.5"/>
+    </pattern>
+    <pattern id="markdy-grid-major" width="160" height="160" patternUnits="userSpaceOnUse">
+      <path d="M 160 0 L 0 0 0 160" fill="none" stroke="rgba(15, 23, 42, 0.10)" stroke-width="1.2" stroke-opacity="0.6"/>
+    </pattern>
+
+    <!-- Arrowhead Markers -->
+    <marker id="arrow-request" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1.5 1.6 L 9 5 L 1.5 8.4 L 3.4 5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrow-response" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 1.5 1.6 L 9 5 L 1.5 8.4" fill="none" stroke="#a78bfa" stroke-width="1.4"/>
+    </marker>
+    <marker id="arrow-event" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <circle cx="5" cy="5" r="3" fill="#f59e0b"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  
+  <rect width="100%" height="100%" fill="#f6f8fc"/>
+  <rect width="100%" height="100%" fill="url(#markdy-grid-minor)"/>
+  <rect width="100%" height="100%" fill="url(#markdy-grid-major)"/>
+  
+  <!-- Main Scene Content -->
+  <g class="markdy-camera-layer">
+  <!-- Edge Connections -->
+  <g class="markdy-edges-layer">
+    <g id="edge-flow_1" class="markdy-edge" >
+      <path d="M 368 152 L 368 252" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"   marker-end="url(#arrow-request)"/>
+      <!-- Edge Label -->
+      <rect x="341.5" y="193" width="53" height="18" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="368" y="202" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">embed</text>
+    </g>
+    <g id="edge-flow_2" class="markdy-edge" >
+      <path d="M 368 372 L 368 383 Q 368 394 357 394 L 224 394 Q 210 394 210 408 L 210 432" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"   marker-end="url(#arrow-request)"/>
+      <!-- Edge Label -->
+      <rect x="265" y="385" width="48" height="18" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="289" y="394" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">yes</text>
+    </g>
+    <g id="edge-flow_3" class="markdy-edge" >
+      <path d="M 210 508 L 210 514 Q 210 520 204 520 L 86 520 Q 72 520 72 534 L 72 758 Q 72 772 86 772 L 224 772 Q 230 772 230 778 L 230 784" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"   marker-end="url(#arrow-request)"/>
+      <!-- Edge Label -->
+      <rect x="84.9" y="744" width="132.2" height="18" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="151" y="753" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">all accounted for</text>
+    </g>
+    <g id="edge-flow_4" class="markdy-edge" >
+      <path d="M 368 372 L 368 396 Q 368 410 382 410 L 517 410 Q 528 410 528 421 L 528 432" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"   marker-end="url(#arrow-request)"/>
+      <!-- Edge Label -->
+      <rect x="424" y="401" width="48" height="18" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="448" y="410" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">no</text>
+    </g>
+    <g id="edge-flow_5" class="markdy-edge" >
+      <path d="M 528 552 L 528 562 Q 528 572 518 572 L 294 572 Q 280 572 280 586 L 280 608" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"   marker-end="url(#arrow-request)"/>
+      <!-- Edge Label -->
+      <rect x="380" y="563" width="48" height="18" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="404" y="572" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">yes</text>
+    </g>
+    <g id="edge-flow_6" class="markdy-edge" >
+      <path d="M 280 684 L 280 731 Q 280 742 269 742 L 269 742 Q 258 742 258 753 L 258 784" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"   marker-end="url(#arrow-request)"/>
+      <!-- Edge Label -->
+      <rect x="232.6" y="726" width="72.8" height="32" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="269" y="735.5" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">counted,</text>
+      <text x="269" y="748.5" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">not lost</text>
+    </g>
+    <g id="edge-flow_7" class="markdy-edge" >
+      <path d="M 528 552 L 528 574 Q 528 588 542 588 L 550 588 Q 560 588 560 598 L 560 608" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"   marker-end="url(#arrow-request)"/>
+      <!-- Edge Label -->
+      <rect x="526.9" y="566" width="66.19999999999999" height="32" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="560" y="575.5" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">outage</text>
+      <text x="560" y="588.5" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">or loss</text>
+    </g>
+    <g id="edge-flow_8" class="markdy-edge" >
+      <path d="M 560 696 L 560 728 Q 560 732 556 732 L 556 732 Q 552 732 552 736 L 552 784" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"   marker-end="url(#arrow-request)"/>
+      <!-- Edge Label -->
+      <rect x="519.6" y="716" width="72.8" height="32" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="556" y="725.5" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">one</text>
+      <text x="556" y="738.5" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">function</text>
+    </g>
+    <g id="edge-flow_9" class="markdy-edge" >
+      <path d="M 688 822 L 706 822 Q 720 822 720 808 L 720 128 Q 720 114 706 114 L 516 114" fill="none" stroke="#a78bfa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4"  marker-end="url(#arrow-response)"/>
+      <!-- Edge Label -->
+      <rect x="591.5" y="105" width="53" height="18" rx="4" fill="#f6f8fc" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="618" y="114" class="markdy-svg-mono" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#0f172a" stroke="#f6f8fc" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke fill" text-anchor="middle" dominant-baseline="central">again</text>
+    </g>
+  </g>
+  <!-- Node Cards -->
+  <g class="markdy-nodes-layer">
+    <g id="node-Handed" transform="translate(220, 76)" >
+      <rect width="296" height="76" rx="38" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">Event handed to the indexer</text>
+    </g>
+    <g id="node-Embedded" transform="translate(228, 252)" >
+      <polygon points="140,1.5 278.5,60 140,118.5 1.5,60" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" stroke-linejoin="round" filter="url(#markdy-node-shadow)"/>
+      <polygon points="140,3.5 276.5,60 140,116.5 3.5,60" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="1" stroke-linejoin="round"/>
+      <g transform="translate(131, 42) scale(0.75)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3 21 12 12 21 3 12 12 3Z" />
+        <path d="M12 8v4" />
+        <path d="M12 16h.01" />
+      </g>
+      <text x="140" y="67" class="markdy-svg-text" font-size="12" font-weight="600" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">Embedded and stored?</text>
+    </g>
+    <g id="node-Indexed" transform="translate(120, 432)" >
+      <rect width="180" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="179" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">Indexed</text>
+    </g>
+    <g id="node-Refused" transform="translate(388, 432)" >
+      <polygon points="140,1.5 278.5,60 140,118.5 1.5,60" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" stroke-linejoin="round" filter="url(#markdy-node-shadow)"/>
+      <polygon points="140,3.5 276.5,60 140,116.5 3.5,60" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="1" stroke-linejoin="round"/>
+      <g transform="translate(131, 42) scale(0.75)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3 21 12 12 21 3 12 12 3Z" />
+        <path d="M12 8v4" />
+        <path d="M12 16h.01" />
+      </g>
+      <text x="140" y="67" class="markdy-svg-text" font-size="12" font-weight="600" fill="#0f1c2e" text-anchor="middle" dominant-baseline="central">Refused 3 times?</text>
+    </g>
+    <g id="node-Skipped" transform="translate(164, 608)" >
+      <rect width="232" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="231" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">Counted as skipped</text>
+    </g>
+    <g id="node-Dropped" transform="translate(432, 608)" >
+      <rect width="256" height="88" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="255" height="87" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 31) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="36" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">Dropped by lag, overflow,</text>
+      <text x="54" y="52" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">cap or purge</text>
+    </g>
+    <g id="node-Ready" transform="translate(116, 784)" >
+      <rect width="256" height="76" rx="38" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="38" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">Tenant may turn ready</text>
+    </g>
+    <g id="node-Repage" transform="translate(416, 784)" >
+      <rect width="272" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#markdy-node-shadow)"/>
+      <rect x="0.5" y="0.5" width="271" height="75" rx="11.5" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+      <!-- Frameless Icon Glyph -->
+      <g transform="translate(16, 25) scale(1.0833333333333333)" fill="none" stroke="#e879f9" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14" />
+        <path d="m13 6 6 6-6 6" />
+      </g>
+      <!-- Label -->
+      <text x="54" y="30" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">repage: page the tenant again</text>
+      <text x="54" y="46" class="markdy-svg-text" font-size="13.5" font-weight="600" letter-spacing="-0.01em" fill="#0f1c2e" dominant-baseline="central">from the start</text>
+    </g>
+  </g>
+  </g>
+
+  <!-- Watermark -->
+  <g class="markdy-watermark" transform="translate(616, 1006)">
+    <text class="markdy-svg-text" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="10" font-weight="500" fill="#475569" opacity="0.7" dominant-baseline="central">Powered by Markdy</text>
+  </g>
+</svg>

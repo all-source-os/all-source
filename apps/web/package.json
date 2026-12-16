@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@allsource/ui": "workspace:*",
+    "@markdy/renderer-dom": "1.6.3",
     "@marsidev/react-turnstile": "^1.5.0",
     "@radix-ui/react-accordion": "^1.2.11",
     "@radix-ui/react-dialog": "^1.1.14",

@@ -1,0 +1,24 @@
+scene type=flowchart
+layout TB
+start Handed "Event handed to the indexer"
+decision Embedded "Embedded and stored?"
+step Indexed "Indexed"
+decision Refused "Refused 3 times?"
+step Skipped "Counted as skipped"
+step Dropped "Dropped by lag, overflow, cap or purge"
+step Repage "repage: page the tenant again from the start"
+end Ready "Tenant may turn ready"
+beat rule "The rule every path keeps":
+  show $nodes stagger=60ms
+beat happy "Most events":
+  Handed -> Embedded "embed"
+  Embedded -> Indexed "yes"
+  Indexed -> Ready "all accounted for"
+beat refused "Bad input":
+  Embedded -> Refused "no"
+  Refused -> Skipped "yes"
+  Skipped -> Ready "counted, not lost"
+beat dropped "Everything else":
+  Refused -> Dropped "outage or loss"
+  Dropped -> Repage "one function"
+  Handed <- Repage "again"

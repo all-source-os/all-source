@@ -132,6 +132,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [AI agents syncing tasks to a team tenant](use-cases/AGENT_TEAM_AUTH.md): agent authentication for a team tenant.
 - [One memory, four AI vendors](use-cases/portable-memory/README.md): Claude, ChatGPT, Gemini and Grok read and write one Prime memory through their consumer connector screens; tested live with videos and a 12-check verifier.
 - [Agent skills on AllSource](use-cases/agent-skills/README.md): find a skill through a hub router, plan and ship with `ritual` on chronis, remember with Prime; the skills download from [all-source.xyz/docs/agent-skills](https://www.all-source.xyz/docs/agent-skills).
+- [Hosted event search](use-cases/hosted-search/README.md): a notes app writes notes as events and searches them by meaning on hosted AllSource with one API key and the TypeScript SDK; production results and animated Markdy diagrams.
 
 ---
 

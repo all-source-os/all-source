@@ -1,0 +1,162 @@
+---
+title: "Hosted event search: a notes app on AllSource with one API key"
+publishedAt: "2026-12-16"
+summary: "A notes app writes each note as one event and searches it by meaning through the plain TypeScript SDK against hosted AllSource. How the first search enrolls a tenant, why a write is searchable in half a second, what a 56-second embedding outage cost (nothing), and the one rule seven review rounds converged on."
+author: "Decebal Dobrica"
+category: "use-cases"
+image: "/assets/blog/hosted-event-search-case-study.webp"
+---
+
+A notes app stores each note as one event and finds it again by meaning. It talks to hosted AllSource at `api.all-source.xyz` with one API key and `@allsourcedev/client` 0.32.0. It does not run a vector database or an embedding model, and it never sends a tenant id.
+
+Until this release that app could not exist. Hosted search returned 404, because the production Core image was built without vector search. The four SDKs had no search methods. The example worked only against a local Core, with the tenant id typed into every request by hand. This post covers what changed, what we measured in production on 16 December 2026, and what the review found before it shipped.
+
+The app is the AllSource half of our [Cloudflare Vectorize and Durable Objects comparison](https://github.com/all-source-os/all-source/blob/main/docs/articles/cloudflare-vectorize-durable-objects-comparison.md): 131 lines of TypeScript, [source on GitHub](https://github.com/all-source-os/all-source/tree/main/docs/articles/examples/notes-mvp-allsource).
+
+## The request path
+
+Each diagram below plays its steps in order. Use the controls to pause or step through them.
+
+```markdy height=820 fallback=/assets/blog/hosted-search-overview.svg alt="The app calls api.all-source.xyz; the gateway sets the tenant from the key; Core appends to its event log, indexes enrolled tenants' events through allsource-embed on the private network, and answers searches with each hit's payload"
+scene type=architecture
+layout TB
+client App "Your app + @allsourcedev/client"
+gateway Gate "api.all-source.xyz"
+service Core "AllSource Core: event log, WAL + Parquet"
+search Index "Search index, per tenant"
+service Embed "allsource-embed: MiniLM, 384 d, no public IP"
+beat reveal "One API key, four services":
+  show $nodes stagger=60ms
+beat write "Write a note: one event":
+  App -> Gate "ingestEvent, searchHybrid"
+  Gate -> Core "tenant set from the key"
+beat index "Index enrolled tenants":
+  Core ~> Index "new events"
+  Index -> Embed "text, private network"
+  Index <- Embed "384 values"
+beat search "Search: hits carry the payload":
+  App <- Gate "hits with payload"
+```
+
+- **The gateway owns the tenant.** It authenticates the key, overwrites any `tenant_id` in the request with the key's tenant, and counts one query per successful search. Core checks every hit against that tenant again before returning it.
+- **Embedding runs as its own service.** `allsource-embed` runs Hugging Face text-embeddings-inference with all-MiniLM-L6-v2 (384 dimensions). It has no public IP; Core reaches it on Fly's private network. The Core image ships without ONNX Runtime, so a model change never means a Core rebuild.
+- **The log is the source, the index is derived.** A note is acknowledged once it is in the write-ahead log. The index can be dropped and rebuilt from that log, so losing the index means re-indexing, not losing data.
+
+The app's whole search path is one call. Each hit carries the event's payload, so there is no second read:
+
+```ts
+const { hits } = await core.searchHybrid({
+  query,
+  limit,
+  eventType: "note.added",
+  entityId: `user:${user}`,
+  semanticWeight: 0.7,
+  keywordWeight: 0.3,
+});
+// hits[i].payload.text, hits[i].score, hits[i].semantic_score
+```
+
+## The first search
+
+Hosted Core does not index every tenant. A tenant is enrolled by its first search, and the enrollment is recorded as an event in Core's own system stream, so it survives restarts.
+
+```markdy fallback=/assets/blog/hosted-search-first-search.svg alt="Sequence: the first search returns 503 index_building with Retry-After 2 while Core backfills the tenant through allsource-embed; the SDK's retry returns hits about 5 seconds later; after that, a new note is searchable in 0.4 to 0.5 seconds"
+scene type=sequence
+participant App "Your app (SDK)"
+participant Gate "Gateway"
+participant Core "Core"
+participant Embed "allsource-embed"
+beat enroll "1. First search enrolls the tenant":
+  App -> Gate "POST /api/v1/search/hybrid"
+  Gate -> Core "tenant from the key"
+  Core -> Core "record _system.search.tenant_enrolled"
+  App <- Gate "503 index_building, Retry-After 2"
+beat backfill "2. Backfill pages the tenant's events":
+  Core -> Embed "batches of 32 texts"
+  Core <- Embed "384 values each"
+beat ready "3. The SDK retries: results":
+  App -> Gate "same search, after Retry-After"
+  Gate -> Core "tenant ready"
+  App <- Gate "200: hits with payload (+5 s)"
+beat live "4. After that: live":
+  App -> Gate "ingestEvent"
+  Core -> Embed "index the new event"
+  App <- Gate "searchable in 0.4-0.5 s"
+```
+
+The SDK handles the `503 index_building`: it waits as long as `Retry-After` says and retries, for up to 30 seconds. The app never sees the 503.
+
+## What we measured in production
+
+All of these ran against `api.all-source.xyz` on 16 December 2026, with trial tenants made for the test.
+
+| Check | Result |
+|---|---|
+| Fresh tenant, first search | `503 index_building`, then results 5 s later |
+| Write to searchable, enrolled tenant | 0.4 s and 0.5 s |
+| Second tenant searching for the first tenant's notes | 0 hits, including with the first tenant's id sent in the body |
+| Core restart | enrollment kept; the tenant re-indexed from its log |
+| `allsource-embed` stopped for 56 s while notes were written | 0 events lost; every note searchable once it came back |
+| Notes app smoke test, `@allsourcedev/client` 0.32.0 from npm | passed |
+
+While the embedding service is down, Core pauses indexing in 30-second steps and keeps accepting writes. Searches whose text needs an embedding answer `503 search_unavailable` instead of returning silently wrong results.
+
+## The rule the review converged on
+
+Seven review rounds checked the indexer. Rounds one to six each found another way an event could reach the indexer and then go missing: dropped when the indexer fell behind or its queue overflowed, pushed out by a cap, removed by a purge, or lost to a failed write. In each case the tenant would still have reported `ready` while missing some of its notes.
+
+Fixing those one at a time kept turning up more. From round four the reviews worked from a table of every place an event could leave the pipeline, and the fix changed from patching paths to stating one rule:
+
+> A tenant turns ready only after every event handed to the indexer for it is indexed, counted as skipped, or will be paged again.
+
+```markdy fallback=/assets/blog/hosted-search-invariant.svg alt="Flowchart: an event handed to the indexer is either indexed, counted as skipped after three refusals, or dropped and repaged from the start of the tenant's events; only then may the tenant turn ready"
+scene type=flowchart
+layout TB
+start Handed "Event handed to the indexer"
+decision Embedded "Embedded and stored?"
+step Indexed "Indexed"
+decision Refused "Refused 3 times?"
+step Skipped "Counted as skipped"
+step Dropped "Dropped by lag, overflow, cap or purge"
+step Repage "repage: page the tenant again from the start"
+end Ready "Tenant may turn ready"
+beat rule "The rule every path keeps":
+  show $nodes stagger=60ms
+beat happy "Most events":
+  Handed -> Embedded "embed"
+  Embedded -> Indexed "yes"
+  Indexed -> Ready "all accounted for"
+beat refused "Bad input":
+  Embedded -> Refused "no"
+  Refused -> Skipped "yes"
+  Skipped -> Ready "counted, not lost"
+beat dropped "Everything else":
+  Refused -> Dropped "outage or loss"
+  Dropped -> Repage "one function"
+  Handed <- Repage "again"
+```
+
+Every drop path now calls one function, `EventSearch::repage`, which sends the tenant back to backfill from its first event. An event the embedding service refuses three times is counted as skipped, so a bad input does not block the tenant forever. Round seven found nothing. The design and its trade-offs are in [ADR-023](https://github.com/all-source-os/all-source/blob/main/docs/adr/023-hosted-event-search.md).
+
+## Limits
+
+- **One region.** Hosted AllSource runs in Fly.io `iad`. There is no edge placement.
+- **Index memory is capped.** 256 MiB per tenant, about 43,000 events the size of these notes, and 1 GiB across all tenants. A tenant over its cap gets partial results, and each response says so in `X-Allsource-Search-Partial`.
+- **One small model.** MiniLM at 384 dimensions is fast, but larger models do better on long or domain-specific text. A self-hosted Core can call any OpenAI- or Ollama-compatible embedding endpoint instead.
+- **Coarse filters.** Search filters by `event_type` and `entity_id`. There is no metadata filter language.
+- **Not measured at scale.** No published AllSource benchmark covers tens of millions of embedded events.
+
+## Try it
+
+1. Get an API key: start a trial at [all-source.xyz](https://www.all-source.xyz).
+2. Clone the example and run it:
+
+```bash
+cd docs/articles/examples/notes-mvp-allsource
+bun install
+ALLSOURCE_API_KEY=<your key> bun start
+```
+
+3. Add a few notes, then search for one by meaning rather than by its words.
+
+The Python, Go and Rust SDKs have the same two calls on `main` (`search_hybrid` and `search_semantic`; `SearchHybrid` and `SearchSemantic` in Go). Their package releases with search come next; today only `@allsourcedev/client` 0.32.0 is on a registry. The diagrams on this page are [Markdy](https://markdy.com) scripts; their sources are in [docs/use-cases/hosted-search](https://github.com/all-source-os/all-source/tree/main/docs/use-cases/hosted-search).

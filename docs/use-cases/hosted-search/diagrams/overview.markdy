@@ -1,0 +1,18 @@
+scene type=architecture
+layout TB
+client App "Your app + @allsourcedev/client"
+gateway Gate "api.all-source.xyz"
+service Core "AllSource Core: event log, WAL + Parquet"
+search Index "Search index, per tenant"
+service Embed "allsource-embed: MiniLM, 384 d, no public IP"
+beat reveal "One API key, four services":
+  show $nodes stagger=60ms
+beat write "Write a note: one event":
+  App -> Gate "ingestEvent, searchHybrid"
+  Gate -> Core "tenant set from the key"
+beat index "Index enrolled tenants":
+  Core ~> Index "new events"
+  Index -> Embed "text, private network"
+  Index <- Embed "384 values"
+beat search "Search: hits carry the payload":
+  App <- Gate "hits with payload"

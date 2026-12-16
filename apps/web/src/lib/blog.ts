@@ -7,6 +7,7 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { siteConfig } from "@/lib/config";
+import { rehypeMarkdy } from "@/lib/rehype-markdy";
 
 export type BlogCategory = "engineering" | "use-cases" | "product";
 
@@ -75,6 +76,7 @@ export async function markdownToHTML(markdown: string) {
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkRehype)
+    .use(rehypeMarkdy)
     .use(rehypePrettyCode, {
       // https://rehype-pretty.pages.dev/#usage
       theme: {

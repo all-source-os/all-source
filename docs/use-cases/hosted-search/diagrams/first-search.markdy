@@ -1,0 +1,21 @@
+scene type=sequence
+participant App "Your app (SDK)"
+participant Gate "Gateway"
+participant Core "Core"
+participant Embed "allsource-embed"
+beat enroll "1. First search enrolls the tenant":
+  App -> Gate "POST /api/v1/search/hybrid"
+  Gate -> Core "tenant from the key"
+  Core -> Core "record _system.search.tenant_enrolled"
+  App <- Gate "503 index_building, Retry-After 2"
+beat backfill "2. Backfill pages the tenant's events":
+  Core -> Embed "batches of 32 texts"
+  Core <- Embed "384 values each"
+beat ready "3. The SDK retries: results":
+  App -> Gate "same search, after Retry-After"
+  Gate -> Core "tenant ready"
+  App <- Gate "200: hits with payload (+5 s)"
+beat live "4. After that: live":
+  App -> Gate "ingestEvent"
+  Core -> Embed "index the new event"
+  App <- Gate "searchable in 0.4-0.5 s"

@@ -3,6 +3,7 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import Author from "@/components/blog-author";
+import { MarkdyDiagrams } from "@/components/markdy-diagrams";
 import CtaSection from "@/components/sections/cta";
 import { BLOG_CATEGORIES, getPost } from "@/lib/blog";
 import { siteConfig } from "@/lib/config";
@@ -122,6 +123,7 @@ export default async function Blog({ params }: { params: Promise<{ slug: string 
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Server-rendered markdown content is sanitized
           dangerouslySetInnerHTML={{ __html: post.source }}
         />
+        <MarkdyDiagrams />
       </div>
       <CtaSection />
     </section>
