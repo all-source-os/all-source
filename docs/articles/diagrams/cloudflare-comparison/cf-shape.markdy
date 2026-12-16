@@ -1,0 +1,16 @@
+scene type=architecture
+layout TB
+client Client "Client"
+function Worker "Worker fetch handler"
+database DO "UserNotes Durable Object: SQLite notes table"
+service AI "Workers AI: bge-base-en-v1.5, 768 d"
+search Vec "Vectorize: notes-mvp, 768 d cosine"
+beat reveal "Four products, four bindings":
+  show $nodes stagger=60ms
+beat write "Add a note":
+  Client -> Worker "POST /users/:user/notes"
+  Worker -> DO "RPC getByName(user)"
+  DO -> AI "embed"
+  DO -> Vec "upsert, namespace = user"
+beat search "Search":
+  Worker -> Vec "query, namespace = user"

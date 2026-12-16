@@ -25,7 +25,9 @@ export function DiagramZoom() {
   const [magnified, setMagnified] = useState(false);
 
   useEffect(() => {
-    for (const img of document.querySelectorAll<HTMLImageElement>(ZOOMABLE)) {
+    // Body images come from server-rendered HTML React does not reconcile, so
+    // they can be marked here; the hero carries the same attributes in JSX.
+    for (const img of document.querySelectorAll<HTMLImageElement>("article img")) {
       const target = zoomTarget(img);
       if (!target) continue;
       img.style.cursor = "zoom-in";

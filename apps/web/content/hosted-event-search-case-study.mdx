@@ -11,7 +11,7 @@ A notes app stores each note as one event and finds it again by meaning. It talk
 
 Until this release that app could not exist. Hosted search returned 404, because the production Core image was built without vector search. The four SDKs had no search methods. The example worked only against a local Core, with the tenant id typed into every request by hand. This post covers what changed, what we measured in production on 16 December 2026, and what the review found before it shipped.
 
-The app is the AllSource half of our [Cloudflare Vectorize and Durable Objects comparison](https://github.com/all-source-os/all-source/blob/main/docs/articles/cloudflare-vectorize-durable-objects-comparison.md): 131 lines of TypeScript, [source on GitHub](https://github.com/all-source-os/all-source/tree/main/docs/articles/examples/notes-mvp-allsource).
+The app is the AllSource half of our [Cloudflare Vectorize and Durable Objects comparison](/blog/allsource-vs-cloudflare-vectorize-durable-objects): 131 lines of TypeScript, [source on GitHub](https://github.com/all-source-os/all-source/tree/main/docs/articles/examples/notes-mvp-allsource).
 
 ## The request path
 

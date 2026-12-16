@@ -1,0 +1,13 @@
+scene type=sequence theme=midnight
+participant App "Your app"
+participant AI "Workers AI"
+participant DO "Durable Object"
+participant Vec "Vectorize"
+participant AS "AllSource"
+beat cf "Cloudflare: three primitives":
+  App -> AI "embed"
+  App -> DO "insert row"
+  App -> Vec "upsert vector"
+beat as "AllSource: one engine":
+  App -> AS "ingestEvent: one write"
+  App <- AS "searchHybrid: hits with payload"

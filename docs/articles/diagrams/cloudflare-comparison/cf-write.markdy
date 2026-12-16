@@ -1,0 +1,14 @@
+scene type=sequence
+participant DO "Durable Object"
+participant AI "Workers AI"
+participant SQL "SQLite"
+participant Vec "Vectorize"
+beat embed "1. Model first: a failure writes nothing":
+  DO -> AI "embed(text)"
+  DO <- AI "768 values"
+beat row "2. The row, strongly consistent":
+  DO -> SQL "INSERT INTO notes"
+beat vector "3. The vector, visible later":
+  DO -> Vec "upsert"
+  DO <- Vec "mutation id"
+  Vec -> Vec "applied in batches: 167 s on a fresh index"

@@ -96,7 +96,10 @@ export default async function Blog({ params }: { params: Promise<{ slug: string 
                 src={post.metadata.image}
                 alt={post.metadata.title}
                 data-zoom-image
-                className="w-full h-auto rounded-lg border shadow-md"
+                role="button"
+                tabIndex={0}
+                aria-label={`Zoom: ${post.metadata.title}`}
+                className="w-full h-auto cursor-zoom-in rounded-lg border shadow-md"
               />
             </div>
           )}

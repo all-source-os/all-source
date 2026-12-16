@@ -1,0 +1,13 @@
+scene type=sequence
+participant Server "Bun server"
+participant Core "AllSource (via gateway)"
+participant Embed "allsource-embed"
+beat append "1. One append is the only write":
+  Server -> Core "ingestEvent note.added"
+  Server <- Core "id, version"
+beat derive "2. Everything else is derived from the log":
+  Core -> Embed "index payload.text"
+  Core -> Core "fold entity state"
+beat ready "3. Searchable":
+  Server -> Core "searchHybrid"
+  Server <- Core "hits with payload, 0.4-0.5 s after the write"

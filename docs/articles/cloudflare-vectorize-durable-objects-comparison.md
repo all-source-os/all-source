@@ -2,6 +2,10 @@
 
 *December 2026*
 
+Published as [a blog post](https://www.all-source.xyz/blog/allsource-vs-cloudflare-vectorize-durable-objects)
+with animated diagrams; their Markdy sources are in
+[diagrams/cloudflare-comparison/](diagrams/cloudflare-comparison/).
+
 ---
 
 ## Summary
