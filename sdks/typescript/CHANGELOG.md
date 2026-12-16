@@ -6,6 +6,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.32.0] — 2026-12-16
+
 ### Added
 
 - `searchHybrid` and `searchSemantic` (ADR-023): hits with `payload`, plus
