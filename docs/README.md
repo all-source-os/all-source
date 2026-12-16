@@ -389,6 +389,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Mobile delivery](MOBILE_DELIVERY.md): complete Android and iOS delivery, decided 2026-09-21.
 - [Customer agent delivery](CUSTOMER_AGENT_DELIVERY.md): customer agent contract and runtime evidence status.
 - [SEO evidence baseline (2026-10-20)](reports/2026-10-20-seo-evidence-baseline.md): pages score 100/100 and receive 2 organic clicks a month.
+- [Analytics and SEO audit (2026-12-16)](reports/2026-12-16-analytics-and-seo-audit.md): Search Console and PostHog work; GA4 records 0 sessions (consent never granted), AI-referral events are dropped, and no custom event has fired since 2026-09-26.
 - [SEO fan-out across AllSource hosts (2026-12-16)](reports/2026-12-16-seo-fanout.md): no host has an indexing defect (admin noindex fixed); 12 clicks from 4,015 impressions in 28 days, and the brand query sits at position 12.5.
 
 ### Ledgers and benchmarks
