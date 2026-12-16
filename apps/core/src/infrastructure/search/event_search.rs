@@ -978,18 +978,22 @@ impl EventSearch {
                 index.bytes -= cost;
                 freed += cost;
             }
-            self.hybrid.delete_event(*id)?;
-            self.vector_service.delete_embedding(*id).await?;
         }
-        // The tantivy keyword index runs without auto-commit: deletes stay
-        // visible to searches until committed.
-        self.hybrid.commit()?;
+        // The total moves with the tenant bytes above, before any delete can
+        // fail: a failed delete leaves an orphan entry, never orphan bytes.
         self.total_bytes.fetch_sub(freed, Ordering::AcqRel);
         self.charged.sub(freed);
         self.metrics
             .search()
             .bytes
             .set(self.total_bytes.load(Ordering::Acquire) as i64);
+        for id in ids {
+            self.hybrid.delete_event(*id)?;
+            self.vector_service.delete_embedding(*id).await?;
+        }
+        // The tantivy keyword index runs without auto-commit: deletes stay
+        // visible to searches until committed.
+        self.hybrid.commit()?;
         tracing::info!(
             "event search purged {} entries of {tenant_id} whose events left the store",
             ids.len()
@@ -1100,8 +1104,9 @@ impl EventSearch {
                     refunded += cost;
                 }
             }
-            let total = self.total_bytes.fetch_sub(refunded, Ordering::AcqRel) - refunded;
-            self.metrics.search().bytes.set(total as i64);
+            self.total_bytes.fetch_sub(refunded, Ordering::AcqRel);
+            // A tenant capped by this batch's charge may fit again.
+            self.reevaluate_capped(state);
             return Err(e);
         }
         let charge: u64 = accepted.iter().map(|(_, _, cost)| cost).sum();
