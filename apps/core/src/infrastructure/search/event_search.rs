@@ -163,8 +163,9 @@ pub struct HybridResults {
 struct IndexerState {
     events: broadcast::Receiver<Arc<Event>>,
     indexed: HashSet<Uuid>,
-    /// Third-strike events, never retried.
-    skipped: HashSet<Uuid>,
+    /// Third-strike event ids per tenant, never retried while the tenant stays
+    /// enrolled; unenroll drops them so a re-enrolled tenant tries them again.
+    skipped: HashMap<String, HashSet<Uuid>>,
     /// Live and backfilled events an outage or a refused input left
     /// unindexed, per tenant. Drained on every catch-up outside a pause.
     retry: HashMap<String, Vec<Arc<Event>>>,
@@ -302,7 +303,7 @@ impl EventSearch {
             indexer: Mutex::new(IndexerState {
                 events,
                 indexed: HashSet::new(),
-                skipped: HashSet::new(),
+                skipped: HashMap::new(),
                 retry: HashMap::new(),
                 strikes: StrikeLedger::default(),
                 backfill: None,
@@ -432,10 +433,21 @@ impl EventSearch {
             self.charged.sub(index.bytes);
         }
         state.retry.remove(tenant_id);
+        state.skipped.remove(tenant_id);
         state.strikes.forget_tenant(tenant_id);
         state.finishing.remove(tenant_id);
         if state.backfill.as_ref().is_some_and(|(t, _)| t == tenant_id) {
             state.backfill = None;
+        }
+        // Re-enrolled between unenroll and this purge: its entries are gone,
+        // so it must not stay ready on them.
+        self.enrollment.promote(
+            &[tenant_id.to_string()],
+            TenantSearchState::Ready,
+            TenantSearchState::Backfilling,
+        );
+        if self.enrollment.indexes(tenant_id) {
+            self.repage(&mut state, tenant_id.to_string());
         }
         let _ = self
             .metrics
@@ -577,7 +589,18 @@ impl EventSearch {
             .into_values()
             .flatten()
             .collect();
-        self.index(&mut state, embedder, pending).await
+        let tenants: HashSet<String> = pending
+            .iter()
+            .map(|e| e.tenant_id_str().to_string())
+            .collect();
+        let indexed = self.index(&mut state, embedder, pending).await;
+        if indexed.is_err() {
+            // The batch left the retry set: page its tenants again.
+            for tenant in tenants {
+                self.repage(&mut state, tenant);
+            }
+        }
+        indexed
     }
 
     /// Pages tenants' feeds, one tenant at a time. The indexer lock is held
@@ -975,7 +998,13 @@ impl EventSearch {
         let mut seen: HashSet<Uuid> = state.retry.values().flatten().map(|e| e.id()).collect();
         let fresh: Vec<Arc<Event>> = events
             .into_iter()
-            .filter(|e| !state.indexed.contains(&e.id()) && !state.skipped.contains(&e.id()))
+            .filter(|e| {
+                !state.indexed.contains(&e.id())
+                    && !state
+                        .skipped
+                        .get(e.tenant_id_str())
+                        .is_some_and(|ids| ids.contains(&e.id()))
+            })
             // VERIFY(tenant_enrolled): before any text reaches the embedder.
             .filter(|e| self.enrollment.indexes(e.tenant_id_str()))
             .filter(|e| seen.insert(e.id()))
@@ -1010,7 +1039,7 @@ impl EventSearch {
                                 event.id(),
                                 super::remote_embedder::MAX_STRIKES
                             );
-                            state.skipped.insert(event.id());
+                            state.skipped.entry(tenant).or_default().insert(event.id());
                         }
                     }
                 }

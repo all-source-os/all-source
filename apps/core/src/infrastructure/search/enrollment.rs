@@ -25,8 +25,8 @@ pub const DEFAULT_IDLE_DAYS: i64 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TenantSearchState {
-    /// Enrolled before this boot and not searched since: nothing indexed or
-    /// hydrated until its next search.
+    /// Enrolled before this boot and not searched since: its history is not
+    /// hydrated or backfilled until its next search; live ingest is indexed.
     Cold,
     Backfilling,
     Ready,

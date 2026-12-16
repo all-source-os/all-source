@@ -12,6 +12,9 @@ use std::sync::{
 struct Recording {
     seen: StdMutex<Vec<String>>,
     down: AtomicBool,
+    /// Panics on any text containing "boom": an internal failure of the
+    /// embedding task rather than a refused input.
+    boom: AtomicBool,
 }
 
 impl QueryEmbedder for Recording {
@@ -21,6 +24,10 @@ impl QueryEmbedder for Recording {
                 "embedding service down".into(),
             ));
         }
+        assert!(
+            !(self.boom.load(Ordering::SeqCst) && text.contains("boom")),
+            "embedder crashed"
+        );
         if text.contains("poison") {
             return Err(AllSourceError::InvalidInput("refused".into()));
         }
@@ -435,4 +442,90 @@ async fn a_broadcast_lag_while_finishing_pages_the_tenant_again() {
 
     assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
     assert_eq!(search.indexed_len().await, 1 + 1100);
+}
+
+#[tokio::test]
+async fn a_re_enrolled_tenant_tries_its_skipped_events_again() {
+    let store = Arc::new(EventStore::new());
+    let search = EventSearch::new(Arc::clone(&store)).unwrap();
+    search.set_embedder(Arc::new(Recording::default()));
+    ingest(&store, "t1", "first note");
+    ingest(&store, "t1", "poison pill");
+    let _ = search.admit("t1");
+    for _ in 0..4 {
+        search.catch_up().await.unwrap();
+    }
+    assert_eq!(search.skipped("t1").await, 1);
+
+    let unenrolling = Arc::clone(&search);
+    tokio::task::spawn_blocking(move || unenrolling.unenroll("t1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = search.admit("t1");
+    for _ in 0..4 {
+        search.catch_up().await.unwrap();
+    }
+
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    assert_eq!(search.indexed_len().await, 1);
+    assert_eq!(search.skipped("t1").await, 1);
+}
+
+#[tokio::test]
+async fn a_purge_landing_after_re_enrollment_pages_the_tenant_again() {
+    let store = Arc::new(EventStore::new());
+    let search = EventSearch::new(Arc::clone(&store)).unwrap();
+    search.set_embedder(Arc::new(Recording::default()));
+    for i in 0..3 {
+        ingest(&store, "t1", &format!("note {i}"));
+    }
+    let _ = search.admit("t1");
+    search.catch_up().await.unwrap();
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+
+    // The window between unenroll and its purge: the tenant re-enrolls and
+    // turns ready on the entries the purge is about to delete.
+    search.enrollment().unenroll("t1", Utc::now()).unwrap();
+    let _ = search.admit("t1");
+    search.catch_up().await.unwrap();
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    search.purge("t1").await.unwrap();
+
+    assert_ne!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    for _ in 0..3 {
+        search.catch_up().await.unwrap();
+    }
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    assert_eq!(search.indexed_len().await, 3);
+}
+
+#[tokio::test]
+async fn a_retry_batch_lost_to_an_internal_error_pages_its_tenant_again() {
+    let store = Arc::new(EventStore::new());
+    ingest(&store, "t1", "boom history");
+    let search = EventSearch::new(Arc::clone(&store)).unwrap();
+    let embedder = Arc::new(Recording::default());
+    search.set_embedder(Arc::clone(&embedder) as Arc<dyn QueryEmbedder>);
+    search.set_outage_pause(Duration::from_millis(1)).await;
+    let _ = search.admit("t1");
+
+    // The feed is paged during an outage: its event waits in the retry set.
+    embedder.down.store(true, Ordering::SeqCst);
+    search.catch_up().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    search.catch_up().await.unwrap();
+
+    // The retry batch is taken and the embedding task panics on it.
+    embedder.down.store(false, Ordering::SeqCst);
+    embedder.boom.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert!(search.catch_up().await.is_err());
+
+    embedder.boom.store(false, Ordering::SeqCst);
+    for _ in 0..5 {
+        let _ = search.catch_up().await;
+    }
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    assert_eq!(search.indexed_len().await, 1);
 }
