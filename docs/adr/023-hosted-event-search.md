@@ -1,6 +1,6 @@
 # ADR-023: Hosted Event Search Through the Gateway and the SDKs
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-15
 **Builds on:** [ADR-008](008-vector-search-fastembed.md) (fastembed, all-MiniLM-L6-v2) · [ADR-020](020-prime-stateless-over-core.md) (no Prime inside Core) · [Pluggable embedder proposal](../proposals/PLUGGABLE_EMBEDDER_DESIGN.md)
 
@@ -219,22 +219,42 @@ fixtures.
 - Backfill holds the indexer mutex only while it inserts a page, so live ingest
   for other tenants keeps being indexed between pages.
 - The global rescan through `events_after_offset` is replaced by per-tenant
-  backfills. A broadcast lag queues a re-backfill of every `ready` tenant. Those
-  tenants keep answering from their existing entries while it runs, and the
-  backfill skips events already indexed.
+  backfills. Backfill skips events already indexed.
+- **Invariant:** a tenant becomes `ready` only after each event handed to the
+  indexer for it is indexed, counted as skipped, or will be paged again. Every
+  path that drops queued events of an enrolled tenant goes through
+  `EventSearch::repage`, which pages it again from the start of its feed:
+  - a broadcast lag (every `ready` and `backfilling` tenant);
+  - an overflow of a tenant's retry set (more than 10,000 events);
+  - an internal error after a retry batch was taken;
+  - a capped tenant that fits again;
+  - a purge that lands after the tenant re-enrolled (which also demotes it from
+    `ready`).
+
+  A `ready` tenant keeps answering from its existing entries while it is paged
+  again. A page read while its backfill job changed (purge, cap change,
+  re-enrollment) is dropped.
+- Skipped events and strike counts belong to their tenant and are dropped on
+  unenroll, so a re-enrolled tenant tries them again.
+- A batch whose vector or keyword insert fails is refunded and the caps are
+  re-checked, so paging it again charges it once.
 
 **Resolving hits.**
 - Before resolving a search's hits, the handler calls
   `ensure_tenant_loaded(tenant)`. Evicted history is therefore hydrated again, not
   dropped.
-- Each hit is then resolved with `resident_event_for_tenant(id, tenant)`
-  (`store.rs:2704`). It returns the event only when it is resident and belongs to
-  the caller's tenant.
+- Each hit is then resolved with `EventStore::resolve_for_tenant`, which reports
+  each id as resident for the caller's tenant, resident under another tenant, or
+  absent, and whether the tenant's whole history was certified resident for the
+  lookup.
 - An id the index holds that is not in the store for that tenant has one of two
   causes:
   - **Stale:** the id is absent from the store (trimmed by retention, or archived
-    beyond hydration). The hit is dropped, `allsource_search_stale_drops_total`
-    increments, and the entry is purged from the index.
+    beyond hydration). The hit is dropped and `allsource_search_stale_drops_total`
+    increments. The store keeps no trim watermark, so the entry is purged
+    (`VERIFY(event_trimmed)`) only when the tenant's history was certified
+    resident for the lookup; otherwise it stays, charged, until a restart or
+    unenroll.
   - **Cross-tenant:** the store holds the id under another tenant. The hit is
     dropped and `allsource_search_cross_tenant_drops_total` increments. This
     counter is the one that alerts.
@@ -259,8 +279,8 @@ fixtures.
 - `capped` is re-evaluated after any unenroll or cap change: a capped tenant whose
   bytes fit again returns to `backfilling`.
 - **Unenroll triggers:**
-  1. **Tenant deletion.** The fold of `SystemDomain::Tenant` deletions appends
-     `_system.search.tenant_unenrolled`.
+  1. **Tenant deletion.** The tenant delete handler unenrolls at once, and the
+     boot fold of `SystemDomain::Tenant` deletions catches any it missed.
   2. **An admin route,** `DELETE /api/v1/admin/search/tenants/{tenant_id}` in Core,
      with admin permission.
   3. **Idle tenants.** A tenant that has not searched for
@@ -410,6 +430,11 @@ Out-of-order deploys:
 | Core appends `_system.search.tenant_enrolled` / `_unenrolled` / `_searched` | system metadata WAL | append-only; undone by the opposite event | the enrolled tenant |
 | Admin unenrolls a tenant through `DELETE /api/v1/admin/search/tenants/{tenant_id}` | Core | yes: the tenant re-enrolls on its next search | that tenant's search availability |
 | Core purges stale index entries | Core memory | n/a: the events are gone from the store | none |
+| Search hydrates the caller's history before resolving hits (`ensure_tenant_loaded`) | Core memory | yes: evicted by memory upkeep | all tenants, through memory pressure |
+| The tenant delete handler unenrolls the tenant | system metadata WAL | append-only | the deleted tenant |
+| System checkpoints compact the Search domain | system metadata store | yes: recomputed from the WAL | none |
+| Prometheus alert rules and scrape config for search metrics | monitor stack | yes: revert the rules | operators |
+| Gateway forwards `X-Allsource-Search-Partial` and `X-Allsource-Search-Mode`, and serves both routes in `GET /openapi` | control plane | yes: roll back | API callers |
 | Backfill hydrates a cold tenant (`ensure_tenant_loaded`) | Core memory | yes: evicted by memory upkeep | all tenants, through memory pressure |
 | Core stores embeddings, payload copies and source text in memory | Core memory | yes: lost on restart or unenroll | all tenants, through memory pressure |
 | Gateway debits the tenant's egress ledger for a search | control plane ledger | no: settled | the tenant's bill |
@@ -505,7 +530,7 @@ Out-of-order deploys:
 | `STORE(enrollment)` | `VERIFY(tenant_matches_credential)`, `VERIFY(search_capacity)` | enroll and searched: the tenant is the credential's, never a caller field, and total bytes plus the per-tenant cap is within `ALLSOURCE_SEARCH_MAX_BYTES`; unenroll: the request carries admin permission, or the tenant fold shows a deletion, or the idle check passes at boot |
 | `STORE(index_entry)` | `VERIFY(embedding_shape)`, `VERIFY(tenant_enrolled)`, `VERIFY(search_capacity)` | 384 finite values; tenant enrolled and not capped; the tenant's bytes stay under `ALLSOURCE_SEARCH_MAX_TENANT_BYTES` and the total under `ALLSOURCE_SEARCH_MAX_BYTES` |
 | `STORE(usage)` | `VERIFY(billable_success)` | `recordQueryUsage` runs only on a 2xx from Core; the tenant is `auth_tenant_id` |
-| `RENDER(search_hits)` | `VERIFY(tenant_matches_credential)`, `tenant_event` | every hit's event is held by the store and has the credential's tenant (`event_search.rs:366`) |
+| `RENDER(search_hits)` | `VERIFY(tenant_matches_credential)`, `tenant_event` | every hit's event is held by the store under the credential's tenant (`EventStore::resolve_for_tenant`, via `EventSearch::resolve`) |
 
 ### Violations
 
@@ -517,7 +542,7 @@ Out-of-order deploys:
 | total capacity reached | warn log with the tenant and total bytes; 503 `search_capacity` | operator raises the cap or unenrolls tenants |
 | tenant capped | warn log; gauge `allsource_search_tenant_capped` | searches stay partial; operator raises that tenant's cap |
 | a hit for another tenant | dropped; `allsource_search_cross_tenant_drops_total` +1 | page on any increase |
-| a hit whose event left the store | dropped; `allsource_search_stale_drops_total` +1 | entry purged from the index |
+| a hit whose event left the store | dropped; `allsource_search_stale_drops_total` +1 | entry purged when the tenant's history was certified resident; otherwise kept until restart or unenroll |
 | embedding service down | warn log; indexing paused 30 s at a time; no strikes | resumes when the service answers; no event is dropped |
 
 The ISA test matrix lives on the flow record and becomes Plan's test rows.
