@@ -22,8 +22,10 @@ struct FixedEmbedder;
 
 impl QueryEmbedder for FixedEmbedder {
     fn embed(&self, text: &str) -> allsource_core::error::Result<Vec<f32>> {
-        let len = text.len() as f32;
-        Ok(vec![len, 1.0, 0.5, 0.25])
+        // Event search accepts only 384-value embeddings.
+        let mut values = vec![0.25; 384];
+        values[0] = text.len() as f32;
+        Ok(values)
     }
 }
 
@@ -49,6 +51,8 @@ async fn search_charges_indexed_events_and_releases_on_drop() {
     let store = Arc::new(EventStore::new());
     let search = EventSearch::new(Arc::clone(&store)).unwrap();
     search.set_embedder(Arc::new(FixedEmbedder));
+    // Only enrolled tenants are indexed; the first admit enrolls.
+    let _ = search.admit("tenant-a");
 
     let events: Vec<Event> = (0..EVENTS).map(event).collect();
     let expected: u64 = events.iter().map(Event::resident_bytes).sum();
