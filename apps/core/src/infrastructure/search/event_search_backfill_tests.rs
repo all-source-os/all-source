@@ -529,3 +529,29 @@ async fn a_retry_batch_lost_to_an_internal_error_pages_its_tenant_again() {
     assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
     assert_eq!(search.indexed_len().await, 1);
 }
+
+#[tokio::test]
+async fn a_re_enrolled_tenant_starts_its_refused_events_at_zero_strikes() {
+    let store = Arc::new(EventStore::new());
+    let search = EventSearch::new(Arc::clone(&store)).unwrap();
+    search.set_embedder(Arc::new(Recording::default()));
+    ingest(&store, "t1", "poison pill");
+    let _ = search.admit("t1");
+    // Two refusals: one short of being skipped.
+    search.catch_up().await.unwrap();
+    search.catch_up().await.unwrap();
+    assert_eq!(search.skipped("t1").await, 0);
+
+    let unenrolling = Arc::clone(&search);
+    tokio::task::spawn_blocking(move || unenrolling.unenroll("t1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = search.admit("t1");
+    search.catch_up().await.unwrap();
+
+    assert_eq!(search.skipped("t1").await, 0);
+    search.catch_up().await.unwrap();
+    search.catch_up().await.unwrap();
+    assert_eq!(search.skipped("t1").await, 1);
+}

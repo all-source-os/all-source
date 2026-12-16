@@ -150,7 +150,8 @@ pub enum StrikeOutcome {
 /// Per-event strikes, per-tenant skip counts and the outage pause.
 #[derive(Debug)]
 pub struct StrikeLedger {
-    strikes: HashMap<Uuid, u8>,
+    /// Refusals per event, with the event's tenant so unenroll can drop them.
+    strikes: HashMap<Uuid, (String, u8)>,
     skipped: HashMap<String, u64>,
     paused_until: Option<Instant>,
     pause: Duration,
@@ -185,7 +186,10 @@ impl StrikeLedger {
                 StrikeOutcome::Retry
             }
             EmbedFailure::Rejected => {
-                let strikes = self.strikes.entry(event_id).or_default();
+                let (_, strikes) = self
+                    .strikes
+                    .entry(event_id)
+                    .or_insert_with(|| (tenant_id.to_string(), 0));
                 *strikes += 1;
                 if *strikes < MAX_STRIKES {
                     return StrikeOutcome::Retry;
@@ -206,7 +210,7 @@ impl StrikeLedger {
     }
 
     pub fn strikes(&self, event_id: Uuid) -> u8 {
-        self.strikes.get(&event_id).copied().unwrap_or(0)
+        self.strikes.get(&event_id).map_or(0, |(_, n)| *n)
     }
 
     pub fn skipped(&self, tenant_id: &str) -> u64 {
@@ -215,6 +219,7 @@ impl StrikeLedger {
 
     pub fn forget_tenant(&mut self, tenant_id: &str) {
         self.skipped.remove(tenant_id);
+        self.strikes.retain(|_, (tenant, _)| tenant != tenant_id);
     }
 
     pub fn set_pause(&mut self, pause: Duration) {

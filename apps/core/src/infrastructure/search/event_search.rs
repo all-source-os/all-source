@@ -419,16 +419,16 @@ impl EventSearch {
     /// lets capped tenants that fit again resume.
     async fn purge(&self, tenant_id: &str) -> std::result::Result<(), EventSearchError> {
         let mut state = self.indexer.lock().await;
+        // The in-memory bookkeeping below runs even when a delete fails, so a
+        // failed purge still frees the bytes and never leaves a re-enrolled
+        // tenant ready on half-deleted entries; the error is returned last.
+        let mut deleted = Ok(());
         if let Some(index) = state.tenants.remove(tenant_id) {
             for id in index.ids.keys() {
                 state.indexed.remove(id);
             }
             let ids: HashSet<Uuid> = index.ids.into_keys().collect();
-            self.hybrid.delete_tenant(tenant_id, &ids)?;
-            self.hybrid.commit()?;
-            self.vector_service
-                .delete_tenant_embeddings(tenant_id)
-                .await?;
+            deleted = self.delete_entries(tenant_id, &ids).await;
             self.total_bytes.fetch_sub(index.bytes, Ordering::AcqRel);
             self.charged.sub(index.bytes);
         }
@@ -455,6 +455,19 @@ impl EventSearch {
             .tenant_capped
             .remove_label_values(&[tenant_id]);
         self.reevaluate_capped(&mut state);
+        deleted
+    }
+
+    async fn delete_entries(
+        &self,
+        tenant_id: &str,
+        ids: &HashSet<Uuid>,
+    ) -> std::result::Result<(), EventSearchError> {
+        self.hybrid.delete_tenant(tenant_id, ids)?;
+        self.hybrid.commit()?;
+        self.vector_service
+            .delete_tenant_embeddings(tenant_id)
+            .await?;
         Ok(())
     }
 
@@ -1075,10 +1088,36 @@ impl EventSearch {
             return Ok(0);
         }
 
+        if let Err(e) = self.insert(&accepted).await {
+            // None of the batch counts as indexed, so none of it stays
+            // charged: whoever pages it again charges it once.
+            let mut refunded = 0;
+            for (event, _, cost) in &accepted {
+                if let Some(index) = state.tenants.get_mut(event.tenant_id_str())
+                    && index.ids.remove(&event.id()).is_some()
+                {
+                    index.bytes -= cost;
+                    refunded += cost;
+                }
+            }
+            let total = self.total_bytes.fetch_sub(refunded, Ordering::AcqRel) - refunded;
+            self.metrics.search().bytes.set(total as i64);
+            return Err(e);
+        }
+        let charge: u64 = accepted.iter().map(|(_, _, cost)| cost).sum();
+        self.charged.add(charge);
+        state
+            .indexed
+            .extend(accepted.iter().map(|(e, _, _)| e.id()));
+        Ok(accepted.len())
+    }
+
+    async fn insert(
+        &self,
+        accepted: &[(Arc<Event>, Option<Vec<f32>>, u64)],
+    ) -> std::result::Result<(), EventSearchError> {
         let mut documents = Vec::with_capacity(accepted.len());
-        let mut charge = 0u64;
-        for (event, embedding, cost) in &accepted {
-            charge += cost;
+        for (event, embedding, _) in accepted {
             if let Some(values) = embedding {
                 let source_text = VectorSearchEngine::extract_text_from_payload(event.payload());
                 self.vector_service
@@ -1101,12 +1140,7 @@ impl EventSearch {
             });
         }
         self.hybrid.index_embedded(documents)?;
-
-        self.charged.add(charge);
-        state
-            .indexed
-            .extend(accepted.iter().map(|(e, _, _)| e.id()));
-        Ok(accepted.len())
+        Ok(())
     }
 
     /// One outcome per event: `None` for an event with no text, the
