@@ -442,17 +442,17 @@ impl EventSearch {
             .search()
             .tenant_capped
             .remove_label_values(&[tenant_id]);
-        self.reevaluate_capped(&state);
+        self.reevaluate_capped(&mut state);
         Ok(())
     }
 
     /// Changes the caps and lets capped tenants that fit again resume.
     pub async fn set_caps(&self, max_tenant_bytes: u64, max_bytes: u64) {
-        let state = self.indexer.lock().await;
+        let mut state = self.indexer.lock().await;
         self.max_tenant_bytes
             .store(max_tenant_bytes, Ordering::Release);
         self.max_bytes.store(max_bytes, Ordering::Release);
-        self.reevaluate_capped(&state);
+        self.reevaluate_capped(&mut state);
     }
 
     /// Bytes charged for `tenant_id`'s indexed events.
@@ -469,8 +469,9 @@ impl EventSearch {
         self.total_bytes.load(Ordering::Acquire)
     }
 
-    /// Called under the indexer lock.
-    fn reevaluate_capped(&self, state: &IndexerState) {
+    /// Called under the indexer lock. A tenant that fits again is paged from
+    /// the start: events turned away at its cap are in no queue.
+    fn reevaluate_capped(&self, state: &mut IndexerState) {
         let total = self.total_bytes.load(Ordering::Acquire);
         self.metrics.search().bytes.set(total as i64);
         for tenant in self.enrollment.in_state(TenantSearchState::Capped) {
@@ -489,6 +490,7 @@ impl EventSearch {
                     .with_label_values(&[&tenant])
                     .set(0);
                 tracing::info!("event search tenant {tenant} fits again; backfilling");
+                self.repage(state, tenant);
             }
         }
     }
@@ -647,6 +649,12 @@ impl EventSearch {
             };
 
             let mut state = self.indexer.lock().await;
+            // The page was read without the lock: a purge, cap change or
+            // re-enrollment meanwhile replaced this job, and its cursor no
+            // longer says where the tenant's paging stands.
+            if state.backfill.as_ref() != Some(&(tenant.clone(), cursor)) {
+                continue;
+            }
             if !self.enrollment.indexes(&tenant) {
                 state.backfill = None;
                 continue;

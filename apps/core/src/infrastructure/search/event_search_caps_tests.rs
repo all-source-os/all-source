@@ -218,3 +218,62 @@ async fn caps_measure_bytes_per_thousand_notes() {
         (after.saturating_sub(before)) / 10
     );
 }
+
+/// The store's feed, except one read after the first fails.
+struct FailsSecondRead {
+    store: Arc<EventStore>,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl super::BackfillSource for FailsSecondRead {
+    fn load(&self, tenant_id: &str) -> Result<()> {
+        super::BackfillSource::load(&*self.store, tenant_id)
+    }
+
+    fn page(
+        &self,
+        tenant_id: &str,
+        cursor: Option<FeedCursor>,
+    ) -> Result<crate::infrastructure::search::backfill::BackfillPage> {
+        if self.reads.fetch_add(1, Ordering::SeqCst) == 1 {
+            return Err(AllSourceError::InternalError("feed read failed".into()));
+        }
+        super::BackfillSource::page(&*self.store, tenant_id, cursor)
+    }
+}
+
+#[tokio::test]
+async fn caps_an_uncapped_tenant_pages_its_history_from_the_start() {
+    let store = Arc::new(EventStore::new());
+    let events: Vec<Event> = (0..600)
+        .map(|i| note(&store, "t1", &format!("history {i:03}")))
+        .collect();
+    let source = Arc::new(FailsSecondRead {
+        store: Arc::clone(&store),
+        reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let search = EventSearch::with_backfill_source(
+        Arc::clone(&store),
+        Enrollment::in_memory(),
+        source as Arc<dyn super::BackfillSource>,
+    )
+    .unwrap();
+    search.set_embedder(Arc::new(Constant));
+    let _ = search.admit("t1");
+    // The tenant's share fills inside the first page.
+    let share: u64 = events[..100].iter().map(cost).sum();
+    search.set_caps(share, u64::MAX / 4).await;
+
+    // Page 1 is cut at the cap; the read after it fails, so the job keeps the
+    // cursor past page 1.
+    search.catch_up().await.unwrap();
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Capped));
+
+    search.set_caps(u64::MAX / 4, u64::MAX / 4).await;
+    for _ in 0..5 {
+        search.catch_up().await.unwrap();
+    }
+
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    assert_eq!(search.indexed_len().await, 600);
+}
