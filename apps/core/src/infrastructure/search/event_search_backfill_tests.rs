@@ -321,3 +321,45 @@ async fn live_events_of_unenrolled_tenants_never_reach_the_embedder() {
     let seen = embedder.seen.lock().unwrap().clone();
     assert_eq!(seen, vec!["enrolled text".to_string()]);
 }
+
+#[tokio::test]
+async fn a_retry_overflow_while_finishing_pages_the_tenant_again() {
+    let store = Arc::new(EventStore::new());
+    ingest(&store, "t1", "before enrollment");
+    let search = EventSearch::new(Arc::clone(&store)).unwrap();
+    let embedder = Arc::new(Recording::default());
+    search.set_embedder(Arc::clone(&embedder) as Arc<dyn QueryEmbedder>);
+    search.set_outage_pause(Duration::from_millis(1)).await;
+    let _ = search.admit("t1");
+
+    // The feed is paged while the service is down: its one event waits in the
+    // retry set and the tenant is finishing, not ready.
+    embedder.down.store(true, Ordering::SeqCst);
+    search.catch_up().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    search.catch_up().await.unwrap();
+    assert_eq!(
+        state_of(&search, "t1"),
+        Some(TenantSearchState::Backfilling)
+    );
+
+    // More live events than the retry set holds, drained in chunks smaller
+    // than the broadcast ring so none is lost to a lag.
+    let live = MAX_RETRY_PER_TENANT + 50;
+    for chunk in 0..live.div_ceil(900) {
+        for i in 0..900.min(live - chunk * 900) {
+            ingest(&store, "t1", &format!("live {chunk} {i}"));
+        }
+        search.catch_up().await.unwrap();
+    }
+
+    embedder.down.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    for _ in 0..10 {
+        search.catch_up().await.unwrap();
+    }
+
+    assert_eq!(state_of(&search, "t1"), Some(TenantSearchState::Ready));
+    assert_eq!(search.indexed_len().await, 1 + live);
+    assert_eq!(search.skipped("t1").await, 0);
+}

@@ -564,7 +564,10 @@ impl EventSearch {
         for tenant in overflowing {
             state.retry.remove(&tenant);
             tracing::warn!("event search retry set of {tenant} overflowed; paging it again");
-            if self.enrollment.state(&tenant) == Some(TenantSearchState::Ready) {
+            // A finishing tenant has already paged its feed: without a fresh
+            // pass, promote_finished would mark it ready without these events.
+            let finishing = state.finishing.remove(&tenant);
+            if finishing || self.enrollment.state(&tenant) == Some(TenantSearchState::Ready) {
                 queue_rebackfill(&mut state, tenant);
             }
         }
@@ -888,8 +891,8 @@ impl EventSearch {
                     // VERIFY(event_trimmed): the tenant's whole history was
                     // resident, eviction held off, for the lookup; anything
                     // else drops the hit and keeps the entry.
+                    metrics.stale_drops_total.inc();
                     if complete {
-                        metrics.stale_drops_total.inc();
                         stale.push(*id);
                     }
                     None
