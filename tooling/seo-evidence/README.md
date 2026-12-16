@@ -78,9 +78,14 @@ headers first), `probe.json`, and for indexable hosts `report.md`,
 this tool, never by the model, so a re-run skips exactly the hosts that
 finished and retries a failed or corrupt one.
 
+- Search Console comes from the probe, through `treg call <gsc_tool>`, into
+  `raw/gsc-*.json`. The treg CLI login and the treg MCP key are separate
+  credentials; the MCP one expired while the CLI kept working. Name
+  `gsc_tool` because a team can hold several Search Console connections and
+  treg refuses an unnamed call when more than one matches.
 - The headless run gets `Read Glob Grep Write Skill mcp__treg Bash(curl:*)`
-  and nothing else. Without `mcp__treg` every Search Console call is denied
-  and the run still exits 0.
+  and nothing else. Without `mcp__treg` every paid treg call is denied and
+  the run still exits 0.
 - `--treg-budget-usd` (default $0.25 per host) goes into the prompt and is
   checked against the calls the run reports; `treg-balance.json` records the
   team balance before and after, which is the number to trust.

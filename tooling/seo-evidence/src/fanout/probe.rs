@@ -212,6 +212,7 @@ pub async fn run(site: &Site, site_dir: &Path) -> Result<Vec<Check>> {
                     &src,
                 ));
             }
+            checks.extend(super::gsc::run(site, &raw_dir).await);
         }
         Expect::Redirect => {
             let target = site.redirect_to.as_deref().unwrap_or_default();

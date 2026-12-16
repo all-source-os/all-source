@@ -7,6 +7,7 @@
 //! the model, so its presence means the host finished.
 
 pub mod agent;
+pub mod gsc;
 pub mod matrix;
 pub mod probe;
 
@@ -31,6 +32,11 @@ pub struct Site {
     pub expect: Expect,
     #[serde(default)]
     pub gsc_property: Option<String>,
+    /// The treg tool holding a Search Console connection with access to
+    /// `gsc_property`. Named because a team can hold several, and treg
+    /// refuses an unnamed call when more than one matches.
+    #[serde(default)]
+    pub gsc_tool: Option<String>,
     /// Required for `redirect`: the URL the host must permanently redirect to.
     #[serde(default)]
     pub redirect_to: Option<String>,

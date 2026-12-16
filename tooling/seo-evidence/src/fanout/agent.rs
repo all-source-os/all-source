@@ -30,12 +30,12 @@ pub fn prompt(site: &Site, treg_budget_usd: f64) -> String {
         r#"Audit https://{domain} for SEO. Non-interactive run: never ask a question, never wait for input.
 
 Working directory holds this host's evidence:
-- probe.json: deterministic checks already done (status, noindex, robots.txt, sitemap, canonical). Do not repeat them.
-- raw/: every fetched response, headers first then body.
+- probe.json: deterministic checks already done (status, noindex, robots.txt, sitemap, canonical, Search Console totals). Do not repeat them.
+- raw/: every fetched response, headers first then body. raw/gsc-totals.json, raw/gsc-top-page.json and raw/gsc-top-query.json hold 28 days of Search Console data for property {gsc}, when probe.json says they were pulled.
 
 Do:
 1. Load the claude-seo skill. Review raw/page.*.html for on-page and structured-data defects: title, meta description, headings, JSON-LD validity, internal links, AI-search citability.
-2. Search Console property: {gsc}. Through the treg MCP, if a Search Console connection for this property exists, pull the last 28 days: indexing/coverage errors and top 10 pages by clicks. If none is connected, record one check with status setup_required naming the missing connection.
+2. Read the raw/gsc-*.json files. Flag top pages with high impressions and low CTR, top queries the page titles do not match, and top pages missing from raw/sitemap.xml. Do not fetch Search Console yourself; if the files are absent, say so in report.md and add nothing.
 3. treg budget: ${treg_budget_usd:.2} total for this host. Pass max_cost_usd on every paid call. Stop paid calls when the budget is reached. Record every treg call with its call_id and actual cost.
 4. Never invent a number. A value you did not observe is setup_required, not a guess.
 

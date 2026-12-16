@@ -3,6 +3,7 @@
     "domain": "www.all-source.xyz",
     "expect": "indexable",
     "gsc_property": "https://www.all-source.xyz/",
+    "gsc_tool": "google-search-console-2",
     "pages": [
       "/pricing",
       "/docs",
