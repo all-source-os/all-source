@@ -1,0 +1,29 @@
+[
+  {
+    "domain": "www.all-source.xyz",
+    "expect": "indexable",
+    "gsc_property": "https://www.all-source.xyz/",
+    "pages": [
+      "/pricing",
+      "/docs",
+      "/prime",
+      "/what-is-an-event-store",
+      "/platform/event-sourcing",
+      "/install/cursor",
+      "/blog/why-your-agents-memory-returned-nothing"
+    ]
+  },
+  {
+    "domain": "all-source.xyz",
+    "expect": "redirect",
+    "redirect_to": "https://www.all-source.xyz/"
+  },
+  {
+    "domain": "admin.all-source.xyz",
+    "expect": "private"
+  },
+  {
+    "domain": "api.all-source.xyz",
+    "expect": "private"
+  }
+]

@@ -57,6 +57,40 @@ cargo run --manifest-path tooling/seo-evidence/Cargo.toml -- \
   drift --before docs/reports/baselines/seo-evidence-2026-10-20.json --after ledger.json
 ```
 
+## Several hosts at once
+
+`sites.json` lists every AllSource host and what it is for: `indexable`
+(must rank), `redirect` (must 301/308 to `redirect_to`), `private` (must not
+be indexable). A `noindex` is critical on the first and correct on the last.
+
+```bash
+# Probe every host, then one headless `claude -p` per indexable host.
+cargo run --manifest-path tooling/seo-evidence/Cargo.toml -- fanout
+
+# Roll the summaries into one severity-ranked table.
+cargo run --manifest-path tooling/seo-evidence/Cargo.toml -- \
+  matrix --report docs/reports/<date>-seo-fanout.md
+```
+
+Per host it writes `.seo-cache/fanout/<host>/`: `raw/` (every response,
+headers first), `probe.json`, and for indexable hosts `report.md`,
+`agent.json` and `claude-run.json`. `summary.json` is written last and by
+this tool, never by the model, so a re-run skips exactly the hosts that
+finished and retries a failed or corrupt one.
+
+- The headless run gets `Read Glob Grep Write Skill mcp__treg Bash(curl:*)`
+  and nothing else. Without `mcp__treg` every Search Console call is denied
+  and the run still exits 0.
+- `--treg-budget-usd` (default $0.25 per host) goes into the prompt and is
+  checked against the calls the run reports; `treg-balance.json` records the
+  team balance before and after, which is the number to trust.
+- `--deadline-secs` is capped at 270 and kills the run's whole process group,
+  MCP servers included. At most `--jobs` headless runs start per invocation;
+  the rest are deferred and the command exits 2 until none remain.
+- `agent.json` must parse with no unknown fields, name its own host, carry
+  evidence on every non-pass check, and sum its treg calls to its stated
+  spend. Anything else is a failed run.
+
 ## Sources
 
 | `--source` | Needs | Answers |

@@ -11,6 +11,7 @@
 
 pub mod config;
 pub mod drift;
+pub mod fanout;
 pub mod google_auth;
 pub mod ledger;
 pub mod pct;

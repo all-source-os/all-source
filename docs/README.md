@@ -388,6 +388,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Mobile delivery](MOBILE_DELIVERY.md): complete Android and iOS delivery, decided 2026-09-21.
 - [Customer agent delivery](CUSTOMER_AGENT_DELIVERY.md): customer agent contract and runtime evidence status.
 - [SEO evidence baseline (2026-10-20)](reports/2026-10-20-seo-evidence-baseline.md): pages score 100/100 and receive 2 organic clicks a month.
+- [SEO fan-out across AllSource hosts (2026-12-16)](reports/2026-12-16-seo-fanout.md): no host has an indexing defect; the admin login page can be indexed, and Search Console is blocked by an expired treg MCP key and a missing property.
 
 ### Ledgers and benchmarks
 

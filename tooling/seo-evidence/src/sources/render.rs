@@ -139,7 +139,7 @@ pub fn schema_types(dom: &str) -> Vec<String> {
     types
 }
 
-fn extract_between(haystack: &str, open: &str, close: &str) -> Option<String> {
+pub(crate) fn extract_between(haystack: &str, open: &str, close: &str) -> Option<String> {
     let start = haystack.find(open)? + open.len();
     let end = haystack[start..].find(close)? + start;
     Some(haystack[start..end].trim().to_owned())
@@ -147,7 +147,7 @@ fn extract_between(haystack: &str, open: &str, close: &str) -> Option<String> {
 
 /// Reads an attribute from whichever tag carries `marker`, searching forwards
 /// and backwards because `rel` and `href` appear in either order.
-fn extract_attr(dom: &str, marker: &str, attr: &str) -> Option<String> {
+pub(crate) fn extract_attr(dom: &str, marker: &str, attr: &str) -> Option<String> {
     let marker_at = dom.find(marker)?;
     let tag_start = dom[..marker_at].rfind('<')?;
     let tag_end = dom[marker_at..].find('>')? + marker_at;
