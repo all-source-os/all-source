@@ -21,8 +21,9 @@ import "./globals.css";
  * reduced to origin + pathname before capture.
  *
  * First-party AllSource events remain authoritative for durable product
- * outcomes and AI-referral attribution. GA4 remains denied-by-default for
- * Search Console and cross-product acquisition reporting. PostHog never
+ * outcomes and AI-referral attribution. GA4 serves Search Console and
+ * cross-product acquisition reporting; analytics storage stays denied until the
+ * visitor allows it in the consent banner, and ad storage is never granted. PostHog never
  * receives event payloads, entity IDs, API keys, emails, or free text.
  *
  * Fly builds require `NEXT_PUBLIC_POSTHOG_KEY` and

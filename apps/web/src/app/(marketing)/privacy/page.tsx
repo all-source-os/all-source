@@ -1,3 +1,4 @@
+import { AnalyticsConsentReset } from "@/components/analytics-consent-reset";
 import { siteConfig } from "@/lib/config";
 import { constructMetadata } from "@/lib/utils";
 
@@ -214,17 +215,22 @@ export default function PrivacyPolicy() {
           </p>
         </section>
 
-        <section>
+        <section id="cookies">
           <h2 className="text-xl font-semibold text-foreground mb-3">8. Cookies</h2>
           <p className="text-muted-foreground leading-relaxed">
             We use essential cookies for authentication and session management. Google Analytics 4
-            receives cookieless measurement pings with analytics and advertising storage denied by
-            default. We remove URL query strings and referrer query strings, disable Google Signals
-            and advertising personalisation, and do not set advertising cookies. Enhanced
-            measurement covers aggregate interactions such as scrolls, outbound links, forms,
-            videos, and downloads; automatic browser-history page views and site-search capture are
-            disabled.
+            sets analytics cookies only if you allow them in the consent banner; until then, and if
+            you decline, it receives cookieless measurement pings with analytics storage denied.
+            Advertising storage is always denied. We remove URL query strings and referrer query
+            strings, disable Google Signals and advertising personalisation, and do not set
+            advertising cookies. Enhanced measurement covers aggregate interactions such as scrolls,
+            outbound links, forms, videos, and downloads; automatic browser-history page views and
+            site-search capture are disabled. Your choice is stored in your browser&apos;s local
+            storage, and you can change it at any time.
           </p>
+          <div className="mt-3">
+            <AnalyticsConsentReset />
+          </div>
         </section>
 
         <section>

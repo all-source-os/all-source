@@ -3,7 +3,13 @@
 import { usePathname } from "next/navigation";
 import Script from "next/script";
 import { useEffect, useState } from "react";
+import { AnalyticsConsentBanner } from "@/components/analytics-consent-banner";
 import { acquisitionAttributionForUrl } from "@/lib/acquisition-attribution";
+import {
+  ANALYTICS_CONSENT_EVENT,
+  type AnalyticsConsent,
+  readAnalyticsConsent,
+} from "@/lib/analytics-consent";
 
 const PRODUCTION_MEASUREMENT_ID = "G-3347JLG51K";
 const PRODUCTION_HOSTS = new Set(["all-source.xyz", "www.all-source.xyz"]);
@@ -32,7 +38,18 @@ function cleanReferrer() {
 export function GoogleAnalytics() {
   const configuredMeasurementId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
   const [measurementId, setMeasurementId] = useState<string>();
+  // undefined until storage is read on mount, so the banner never flashes for
+  // a visitor who already chose.
+  const [consent, setConsent] = useState<AnalyticsConsent | null>();
   const pathname = usePathname();
+
+  useEffect(() => {
+    setConsent(readAnalyticsConsent());
+    const onChange = (event: Event) =>
+      setConsent((event as CustomEvent<AnalyticsConsent | null>).detail);
+    window.addEventListener(ANALYTICS_CONSENT_EVENT, onChange);
+    return () => window.removeEventListener(ANALYTICS_CONSENT_EVENT, onChange);
+  }, []);
 
   useEffect(() => {
     if (configuredMeasurementId) {
@@ -89,13 +106,25 @@ export function GoogleAnalytics() {
     });
   }, [measurementId, pathname]);
 
+  // Runs after the config effect above on first render, so the default
+  // (denied) is always queued before any update. Ad storage is never granted.
+  useEffect(() => {
+    if (!measurementId || consent === undefined || !window.gtag) return;
+    window.gtag("consent", "update", {
+      analytics_storage: consent === "granted" ? "granted" : "denied",
+    });
+  }, [measurementId, consent]);
+
   if (!measurementId) return null;
 
   return (
-    <Script
-      id="google-analytics"
-      src={`https://www.googletagmanager.com/gtag/js?id=${measurementId}`}
-      strategy="lazyOnload"
-    />
+    <>
+      <Script
+        id="google-analytics"
+        src={`https://www.googletagmanager.com/gtag/js?id=${measurementId}`}
+        strategy="lazyOnload"
+      />
+      {consent === null && <AnalyticsConsentBanner onChoice={setConsent} />}
+    </>
   );
 }
