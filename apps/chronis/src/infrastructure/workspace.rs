@@ -16,6 +16,11 @@ use crate::domain::error::{ChronError, CoreError};
 
 const CHRONIS_DIR: &str = ".chronis";
 
+/// True when `rel`, a validated repo-relative path, names a file under `root`.
+pub fn file_exists_under(root: &Path, rel: &str) -> bool {
+    root.join(rel).is_file()
+}
+
 pub struct Workspace {
     pub root: PathBuf,
     pub config: ChronisConfig,

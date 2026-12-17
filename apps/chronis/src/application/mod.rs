@@ -7,6 +7,7 @@ pub mod create_task;
 pub mod edit_task;
 pub mod filter_tasks;
 pub mod get_task;
+pub mod link_task;
 pub mod list_tasks;
 pub mod migrate_beads;
 pub mod release_task;

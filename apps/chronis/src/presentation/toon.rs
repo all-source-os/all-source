@@ -12,7 +12,7 @@ use crate::domain::{
     lifecycle::{claim_staleness, lease_expiry},
     order_key::WriterTime,
     repository::{TaskDetail, TimelineEntry},
-    task::Task,
+    task::{Link, Task},
 };
 
 fn escape(s: &str) -> String {
@@ -150,6 +150,22 @@ pub fn children(children: &[Task]) -> String {
             escape(&c.id),
             c.status,
             escape(&c.title)
+        ));
+    }
+    out
+}
+
+/// Encode a record's links as TOON.
+pub fn links(links: &[Link]) -> String {
+    if links.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("[target|kind]\n");
+    for l in links {
+        out.push_str(&format!(
+            "{}|{}\n",
+            escape(&l.target),
+            escape(&l.kind.to_string())
         ));
     }
     out

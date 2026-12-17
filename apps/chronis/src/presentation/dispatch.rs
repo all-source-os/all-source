@@ -7,8 +7,8 @@ use crate::{
         add_dependency, approve_task, archive_task, claim_task, complete_task, create_task,
         edit_task,
         filter_tasks::{self, ArchivedScope, ClaimState, TaskFilter},
-        get_task, list_tasks, migrate_beads, release_task, remove_dependency, renew_task,
-        reparent_task, sync_http,
+        get_task, link_task, list_tasks, migrate_beads, release_task, remove_dependency,
+        renew_task, reparent_task, sync_http,
     },
     domain::{
         error::ChronError,
@@ -23,8 +23,8 @@ use crate::{
     },
     presentation::{
         cli::{
-            ArchiveArgs, Command, DepCommands, Depth, OutputFormat, PrimeArgs, PrimeCommands,
-            TaskCommands,
+            ArchiveArgs, Command, DepCommands, Depth, LinkCommands, OutputFormat, PrimeArgs,
+            PrimeCommands, TaskCommands,
         },
         output::{print_task_json, print_task_table, print_task_tsv},
         toon,
@@ -377,6 +377,7 @@ pub async fn dispatch(
                 print!("{}", toon::task_detail(&detail));
                 let children = repo.children_of(&args.id)?;
                 print!("{}", toon::children(&children));
+                print!("{}", toon::links(&detail.task.links));
                 print!("{}", toon::timeline(&detail.timeline));
             } else {
                 let task = &detail.task;
@@ -425,6 +426,16 @@ pub async fn dispatch(
                 }
                 if let Some(ref reason) = task.done_reason {
                     println!("Done reason: {reason}");
+                }
+                if !task.links.is_empty() {
+                    println!("\nLinks:");
+                    for link in &task.links {
+                        println!(
+                            "  [{}] {}",
+                            link.kind.to_string().escape_debug(),
+                            link.target.escape_debug()
+                        );
+                    }
                 }
                 // Show children
                 let children = repo.children_of(&args.id)?;
@@ -601,6 +612,35 @@ pub async fn dispatch(
                 }
             }
         },
+        Command::Link(args) => {
+            let agent = crate::infrastructure::agent_id();
+            match &args.subcommand {
+                LinkCommands::Add(a) => {
+                    let link = link_task::add_link(
+                        repo,
+                        &a.id,
+                        &a.target,
+                        a.kind.clone(),
+                        &agent,
+                        |rel| workspace::file_exists_under(workspace_root, rel),
+                    )
+                    .await?;
+                    if toon_mode {
+                        print!("{}", toon::action("linked", &a.id));
+                    } else {
+                        println!("Linked task {} to {} ({})", a.id, link.target, link.kind);
+                    }
+                }
+                LinkCommands::Remove(a) => {
+                    link_task::remove_link(repo, &a.id, &a.target, &agent).await?;
+                    if toon_mode {
+                        print!("{}", toon::action("unlinked", &a.id));
+                    } else {
+                        println!("Unlinked task {} from {}", a.id, a.target);
+                    }
+                }
+            }
+        }
         Command::MigrateBeads(args) => {
             let result = migrate_beads::migrate_beads(repo, &args.beads_dir).await?;
             if toon_mode {

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     error::ChronError,
     order_key::WriterTime,
-    task::{Confidence, Level, Priority, Task, TaskType},
+    task::{Confidence, Level, LinkKind, Priority, Task, TaskType},
 };
 
 /// The fields of one `task.created`.
@@ -178,6 +178,23 @@ pub trait TaskRepository: Send + Sync {
         &self,
         task_id: &str,
         blocker_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
+
+    /// Writes `task.link.added`. The caller has validated `target` (ADR-024 §8).
+    fn add_link(
+        &self,
+        id: &str,
+        target: &str,
+        kind: &LinkKind,
+        agent_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
+
+    /// Writes `task.link.removed`. The caller has checked the record holds `target`.
+    fn remove_link(
+        &self,
+        id: &str,
+        target: &str,
+        agent_id: &str,
     ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
 
     fn get_task_detail(

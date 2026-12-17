@@ -64,6 +64,16 @@ pub enum ChronError {
     )]
     LeaseOutOfRange(u64),
 
+    /// `target` is already quoted and escaped for a terminal.
+    #[error("refusing link {target}: {rule}")]
+    InvalidLink {
+        target: String,
+        rule: crate::domain::link::LinkRule,
+    },
+
+    #[error("task {id} has no link to {target}; see `cn show {id}`")]
+    LinkNotFound { id: String, target: String },
+
     #[error("refusing to re-parent: {0}")]
     ReparentRefused(#[from] crate::domain::hierarchy::ReparentRefusal),
 

@@ -13,7 +13,7 @@ use crate::domain::{
     lifecycle::check_lease_secs,
     order_key::WriterTime,
     repository::{NewTask, StealRequest, TaskDetail, TaskEdit, TaskRepository, TimelineEntry},
-    task::{Task, TaskStatus},
+    task::{LinkKind, Task, TaskStatus},
     tolerant::{ReadWarning, read_task},
 };
 
@@ -465,6 +465,30 @@ impl TaskRepository for CoreTaskRepository {
         self.get_task(id)?;
 
         self.ingest_stamped(id, "task.unarchived", json!({})).await
+    }
+
+    async fn add_link(
+        &self,
+        id: &str,
+        target: &str,
+        kind: &LinkKind,
+        agent_id: &str,
+    ) -> Result<(), ChronError> {
+        self.ingest_stamped(
+            id,
+            "task.link.added",
+            json!({ "target": target, "kind": kind, "agent_id": agent_id }),
+        )
+        .await
+    }
+
+    async fn remove_link(&self, id: &str, target: &str, agent_id: &str) -> Result<(), ChronError> {
+        self.ingest_stamped(
+            id,
+            "task.link.removed",
+            json!({ "target": target, "agent_id": agent_id }),
+        )
+        .await
     }
 
     async fn get_task_detail(&self, id: &str) -> Result<TaskDetail, ChronError> {

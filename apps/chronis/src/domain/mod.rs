@@ -3,6 +3,7 @@ pub mod error;
 pub mod hierarchy;
 pub mod levels;
 pub mod lifecycle;
+pub mod link;
 pub mod order_key;
 pub mod repository;
 pub mod task;

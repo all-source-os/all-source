@@ -1,6 +1,9 @@
 use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::domain::task::{Confidence, Level, Priority, TaskStatus, TaskType};
+use crate::domain::{
+    link::parse_write_kind,
+    task::{Confidence, Level, LinkKind, Priority, TaskStatus, TaskType},
+};
 
 #[derive(Parser)]
 #[command(
@@ -40,6 +43,7 @@ use crate::domain::task::{Confidence, Level, Priority, TaskStatus, TaskType};
           cn archive [ids..]       Archive tasks (--all-done, --done-before <days>)\n  \
           cn unarchive [ids..]     Restore archived tasks\n  \
           cn dep add|remove        Manage blockers\n  \
+          cn link add|remove       Link a task to a repo file or https URL (--kind)\n  \
           cn sync                  Sync events with remote Core\n  \
           cn tui                   Interactive TUI\n  \
           cn serve                 Web viewer\n\n\
@@ -109,6 +113,9 @@ pub enum Command {
 
     /// Manage task dependencies
     Dep(DepArgs),
+
+    /// Manage links from a record to ADRs, reports, docs and PRs
+    Link(LinkArgs),
 
     /// Migrate issues from .beads/ to chronis
     MigrateBeads(MigrateBeadsArgs),
@@ -494,6 +501,43 @@ pub struct DepRemoveArgs {
     pub task_id: String,
     /// Blocker task ID to remove
     pub blocker_id: String,
+}
+
+#[derive(clap::Args)]
+pub struct LinkArgs {
+    #[command(subcommand)]
+    pub subcommand: LinkCommands,
+}
+
+#[derive(Subcommand)]
+pub enum LinkCommands {
+    /// Link a repo-relative file or an https URL to a task
+    Add(LinkAddArgs),
+    /// Remove a link from a task
+    Remove(LinkRemoveArgs),
+}
+
+#[derive(clap::Args)]
+pub struct LinkAddArgs {
+    /// Task ID
+    pub id: String,
+    /// Repo-relative path (must exist) or https URL
+    pub target: String,
+    /// adr, doc, report, pr or url. Default: inferred from the target
+    #[arg(long, value_parser = parse_link_kind)]
+    pub kind: Option<LinkKind>,
+}
+
+#[derive(clap::Args)]
+pub struct LinkRemoveArgs {
+    /// Task ID
+    pub id: String,
+    /// The linked target, as shown by `cn show`
+    pub target: String,
+}
+
+fn parse_link_kind(s: &str) -> Result<LinkKind, String> {
+    parse_write_kind(s).map_err(|rule| rule.to_string())
 }
 
 #[derive(clap::Args)]
