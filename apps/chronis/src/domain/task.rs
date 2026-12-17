@@ -121,6 +121,13 @@ impl Level {
     }
 }
 
+impl FromStr for Level {
+    type Err = ChronError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(&s.to_lowercase()).ok_or_else(|| ChronError::InvalidLevel(s.to_string()))
+    }
+}
+
 impl fmt::Display for Level {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -146,6 +153,13 @@ impl Confidence {
             "water" => Some(Self::Water),
             _ => None,
         }
+    }
+}
+
+impl FromStr for Confidence {
+    type Err = ChronError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(&s.to_lowercase()).ok_or_else(|| ChronError::InvalidConfidence(s.to_string()))
     }
 }
 

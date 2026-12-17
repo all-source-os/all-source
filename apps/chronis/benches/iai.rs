@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use allsource_core::embedded::{Config, EmbeddedCore};
 use chronis::{
-    domain::{repository::TaskRepository, task::TaskType},
+    domain::repository::{NewTask, TaskRepository},
     infrastructure::{
         backend::CoreBackend, core_task_repo::CoreTaskRepository, projection::TaskProjection,
     },
@@ -39,17 +39,9 @@ async fn setup() -> CoreTaskRepository {
 async fn populated(n: usize) -> CoreTaskRepository {
     let repo = setup().await;
     for i in 0..n {
-        repo.create_task(
-            &format!("t-{i:08x}"),
-            &format!("task {i}"),
-            "p2",
-            &[],
-            TaskType::Task,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        repo.create_task(&NewTask::new(&format!("t-{i:08x}"), &format!("task {i}")))
+            .await
+            .unwrap();
     }
     repo
 }

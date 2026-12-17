@@ -7,7 +7,7 @@ use chronis::{
         clock::FixedClock,
         error::ChronError,
         order_key::{Nonce, WriterTime},
-        repository::{TaskEdit, TaskRepository},
+        repository::{NewTask, TaskEdit, TaskRepository},
         task::{TaskStatus, TaskType},
     },
     infrastructure::{
@@ -38,9 +38,13 @@ async fn setup() -> Arc<CoreTaskRepository> {
 }
 
 async fn create(repo: &CoreTaskRepository, id: &str, task_type: TaskType, parent: Option<&str>) {
-    repo.create_task(id, id, "p2", &[], task_type, parent, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        task_type,
+        parent,
+        ..NewTask::new(id, id)
+    })
+    .await
+    .unwrap();
 }
 
 async fn run_cn(
@@ -219,15 +223,12 @@ async fn every_written_event_has_at_and_nonce() {
     let repo = setup().await;
     create(&repo, "t-dep", TaskType::Task, None).await;
     create(&repo, "t-epic", TaskType::Epic, None).await;
-    repo.create_task(
-        "t-0001",
-        "work",
-        "p1",
-        &["t-dep".to_string()],
-        TaskType::Task,
-        None,
-        Some("d"),
-    )
+    repo.create_task(&NewTask {
+        priority: "p1",
+        blocked_by: &["t-dep".to_string()],
+        description: Some("d"),
+        ..NewTask::new("t-0001", "work")
+    })
     .await
     .unwrap();
     repo.edit_task(

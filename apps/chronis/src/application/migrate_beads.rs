@@ -2,7 +2,11 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::domain::{error::ChronError, repository::TaskRepository, task::TaskType};
+use crate::domain::{
+    error::ChronError,
+    repository::{NewTask, TaskRepository},
+    task::TaskType,
+};
 
 #[derive(Debug, Deserialize)]
 struct BeadsDependency {
@@ -113,15 +117,14 @@ pub async fn migrate_beads(
             continue;
         }
 
-        repo.create_task(
-            &id,
-            &issue.title,
+        // Deps are added in the second pass.
+        repo.create_task(&NewTask {
             priority,
-            &[], // deps added in second pass
             task_type,
-            parent.as_deref(),
-            issue.description.as_deref(),
-        )
+            parent: parent.as_deref(),
+            description: issue.description.as_deref(),
+            ..NewTask::new(&id, &issue.title)
+        })
         .await?;
 
         // Apply status transitions

@@ -86,6 +86,12 @@ pub fn task_detail(detail: &TaskDetail) -> String {
     if let Some(ref raw) = t.task_type_raw {
         out.push_str(&format!("task_type_raw:{}\n", escape(raw)));
     }
+    if let Some(level) = t.level {
+        out.push_str(&format!("level:{level}\n"));
+    }
+    if let Some(confidence) = t.confidence {
+        out.push_str(&format!("confidence:{confidence}\n"));
+    }
     out.push_str(&format!("title:{}\n", escape(&t.title)));
     if let Some(ref desc) = t.description {
         out.push_str(&format!("description:{}\n", escape(desc)));

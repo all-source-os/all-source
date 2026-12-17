@@ -8,7 +8,7 @@ use chronis::{
     },
     domain::{
         error::ChronError,
-        repository::{TaskEdit, TaskRepository},
+        repository::{NewTask, TaskEdit, TaskRepository},
         task::{TaskStatus, TaskType},
     },
     infrastructure::{
@@ -35,15 +35,10 @@ async fn setup() -> CoreTaskRepository {
 #[tokio::test]
 async fn create_and_list_task() {
     let repo = setup().await;
-    repo.create_task(
-        "t-0001",
-        "Write tests",
-        "p1",
-        &[],
-        TaskType::Task,
-        None,
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p1",
+        ..NewTask::new("t-0001", "Write tests")
+    })
     .await
     .unwrap();
 
@@ -59,15 +54,11 @@ async fn create_and_list_task() {
 #[tokio::test]
 async fn full_lifecycle_create_claim_done() {
     let repo = setup().await;
-    repo.create_task(
-        "t-0001",
-        "Build feature",
-        "p0",
-        &[],
-        TaskType::Feature,
-        None,
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p0",
+        task_type: TaskType::Feature,
+        ..NewTask::new("t-0001", "Build feature")
+    })
     .await
     .unwrap();
 
@@ -85,9 +76,13 @@ async fn full_lifecycle_create_claim_done() {
 #[tokio::test]
 async fn claim_non_open_task_fails() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Task")
+    })
+    .await
+    .unwrap();
     repo.claim_task("t-0001", "a", None).await.unwrap();
 
     let err = repo.claim_task("t-0001", "b", None).await.unwrap_err();
@@ -97,9 +92,13 @@ async fn claim_non_open_task_fails() {
 #[tokio::test]
 async fn release_returns_claimed_task_to_pool() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Task")
+    })
+    .await
+    .unwrap();
     repo.claim_task("t-0001", "claude:dead0000", None)
         .await
         .unwrap();
@@ -139,9 +138,13 @@ async fn release_returns_claimed_task_to_pool() {
 #[tokio::test]
 async fn release_unclaimed_task_fails() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Task")
+    })
+    .await
+    .unwrap();
 
     let err = repo
         .release_task("t-0001", "human", None)
@@ -153,9 +156,13 @@ async fn release_unclaimed_task_fails() {
 #[tokio::test]
 async fn release_done_task_fails() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Task")
+    })
+    .await
+    .unwrap();
     repo.claim_task("t-0001", "a", None).await.unwrap();
     repo.complete_task("t-0001", None).await.unwrap();
 
@@ -170,21 +177,24 @@ async fn release_done_task_fails() {
 #[tokio::test]
 async fn reparent_moves_a_task_between_epics_and_back_to_the_root() {
     let repo = setup().await;
-    repo.create_task("t-e1", "Epic one", "p1", &[], TaskType::Epic, None, None)
-        .await
-        .unwrap();
-    repo.create_task("t-e2", "Epic two", "p1", &[], TaskType::Epic, None, None)
-        .await
-        .unwrap();
-    repo.create_task(
-        "t-kid",
-        "Child",
-        "p2",
-        &[],
-        TaskType::Task,
-        Some("t-e1"),
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Epic,
+        ..NewTask::new("t-e1", "Epic one")
+    })
+    .await
+    .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Epic,
+        ..NewTask::new("t-e2", "Epic two")
+    })
+    .await
+    .unwrap();
+    repo.create_task(&NewTask {
+        parent: Some("t-e1"),
+        ..NewTask::new("t-kid", "Child")
+    })
     .await
     .unwrap();
 
@@ -204,18 +214,17 @@ async fn reparent_moves_a_task_between_epics_and_back_to_the_root() {
 #[tokio::test]
 async fn an_unrelated_edit_leaves_the_parent_alone() {
     let repo = setup().await;
-    repo.create_task("t-e1", "Epic", "p1", &[], TaskType::Epic, None, None)
-        .await
-        .unwrap();
-    repo.create_task(
-        "t-kid",
-        "Child",
-        "p2",
-        &[],
-        TaskType::Task,
-        Some("t-e1"),
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Epic,
+        ..NewTask::new("t-e1", "Epic")
+    })
+    .await
+    .unwrap();
+    repo.create_task(&NewTask {
+        parent: Some("t-e1"),
+        ..NewTask::new("t-kid", "Child")
+    })
     .await
     .unwrap();
 
@@ -233,18 +242,17 @@ async fn an_unrelated_edit_leaves_the_parent_alone() {
 #[tokio::test]
 async fn a_refused_reparent_emits_no_event() {
     let repo = setup().await;
-    repo.create_task("t-e1", "Epic", "p1", &[], TaskType::Epic, None, None)
-        .await
-        .unwrap();
-    repo.create_task(
-        "t-kid",
-        "Child",
-        "p2",
-        &[],
-        TaskType::Task,
-        Some("t-e1"),
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Epic,
+        ..NewTask::new("t-e1", "Epic")
+    })
+    .await
+    .unwrap();
+    repo.create_task(&NewTask {
+        parent: Some("t-e1"),
+        ..NewTask::new("t-kid", "Child")
+    })
     .await
     .unwrap();
 
@@ -263,12 +271,20 @@ async fn a_refused_reparent_emits_no_event() {
 #[tokio::test]
 async fn a_warned_reparent_needs_force() {
     let repo = setup().await;
-    repo.create_task("t-a", "Plain", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
-    repo.create_task("t-b", "Other", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-a", "Plain")
+    })
+    .await
+    .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-b", "Other")
+    })
+    .await
+    .unwrap();
 
     let universe = repo.list_tasks_all(None).unwrap();
     let err = reparent_task(&repo, &universe, "t-a", Some("t-b"), false)
@@ -287,9 +303,13 @@ async fn a_warned_reparent_needs_force() {
 #[tokio::test]
 async fn complete_already_done_fails() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Task")
+    })
+    .await
+    .unwrap();
     repo.complete_task("t-0001", None).await.unwrap();
 
     let err = repo.complete_task("t-0001", None).await.unwrap_err();
@@ -299,23 +319,26 @@ async fn complete_already_done_fails() {
 #[tokio::test]
 async fn ready_excludes_blocked_tasks() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Dep", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
-    repo.create_task(
-        "t-0002",
-        "Blocked",
-        "p2",
-        &["t-0001".to_string()],
-        TaskType::Task,
-        None,
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Dep")
+    })
     .await
     .unwrap();
-    repo.create_task("t-0003", "Free", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        blocked_by: &["t-0001".to_string()],
+        ..NewTask::new("t-0002", "Blocked")
+    })
+    .await
+    .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0003", "Free")
+    })
+    .await
+    .unwrap();
 
     let ready = repo.ready_tasks().unwrap();
     let ids: Vec<&str> = ready.iter().map(|t| t.id.as_str()).collect();
@@ -327,18 +350,17 @@ async fn ready_excludes_blocked_tasks() {
 #[tokio::test]
 async fn blocker_resolved_unblocks_dependent() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Dep", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
-    repo.create_task(
-        "t-0002",
-        "Blocked",
-        "p2",
-        &["t-0001".to_string()],
-        TaskType::Task,
-        None,
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Dep")
+    })
+    .await
+    .unwrap();
+    repo.create_task(&NewTask {
+        blocked_by: &["t-0001".to_string()],
+        ..NewTask::new("t-0002", "Blocked")
+    })
     .await
     .unwrap();
 
@@ -357,9 +379,13 @@ async fn blocker_resolved_unblocks_dependent() {
 #[tokio::test]
 async fn get_task_returns_timeline() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Task")
+    })
+    .await
+    .unwrap();
     repo.claim_task("t-0001", "human", None).await.unwrap();
 
     let detail = repo.get_task_detail("t-0001").await.unwrap();
@@ -372,9 +398,13 @@ async fn get_task_returns_timeline() {
 #[tokio::test]
 async fn approve_task() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Review", "p1", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Review")
+    })
+    .await
+    .unwrap();
     repo.approve_task("t-0001").await.unwrap();
 
     let task = repo.get_task("t-0001").unwrap();
@@ -384,12 +414,20 @@ async fn approve_task() {
 #[tokio::test]
 async fn add_dependency_post_creation() {
     let repo = setup().await;
-    repo.create_task("t-0001", "Blocker", "p1", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
-    repo.create_task("t-0002", "Dependent", "p2", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0001", "Blocker")
+    })
+    .await
+    .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p2",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-0002", "Dependent")
+    })
+    .await
+    .unwrap();
 
     // t-0002 should be ready initially
     let ready = repo.ready_tasks().unwrap();
@@ -413,49 +451,31 @@ async fn add_dependency_post_creation() {
 #[tokio::test]
 async fn epic_with_children() {
     let repo = setup().await;
-    repo.create_task(
-        "t-epic",
-        "Auth System",
-        "p0",
-        &[],
-        TaskType::Epic,
-        None,
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p0",
+        task_type: TaskType::Epic,
+        ..NewTask::new("t-epic", "Auth System")
+    })
     .await
     .unwrap();
-    repo.create_task(
-        "t-child1",
-        "Login flow",
-        "p1",
-        &[],
-        TaskType::Task,
-        Some("t-epic"),
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p1",
+        parent: Some("t-epic"),
+        ..NewTask::new("t-child1", "Login flow")
+    })
     .await
     .unwrap();
-    repo.create_task(
-        "t-child2",
-        "Signup flow",
-        "p2",
-        &[],
-        TaskType::Task,
-        Some("t-epic"),
-        None,
-    )
+    repo.create_task(&NewTask {
+        parent: Some("t-epic"),
+        ..NewTask::new("t-child2", "Signup flow")
+    })
     .await
     .unwrap();
     // Non-child task
-    repo.create_task(
-        "t-other",
-        "Unrelated",
-        "p3",
-        &[],
-        TaskType::Task,
-        None,
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p3",
+        ..NewTask::new("t-other", "Unrelated")
+    })
     .await
     .unwrap();
 
@@ -478,15 +498,12 @@ async fn epic_with_children() {
 #[tokio::test]
 async fn task_with_description() {
     let repo = setup().await;
-    repo.create_task(
-        "t-0001",
-        "Fix login bug",
-        "p1",
-        &[],
-        TaskType::Bug,
-        None,
-        Some("Users can't login with special characters in password"),
-    )
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Bug,
+        description: Some("Users can't login with special characters in password"),
+        ..NewTask::new("t-0001", "Fix login bug")
+    })
     .await
     .unwrap();
 
@@ -509,23 +526,26 @@ async fn task_with_description() {
 #[tokio::test]
 async fn create_task_on_taken_id_is_rejected_with_no_side_effects() {
     let repo = setup().await;
-    repo.create_task("t-aaaa", "Original", "p1", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-aaaa", "Original")
+    })
+    .await
+    .unwrap();
 
     // Direct repo call with a colliding ID and a phantom blocker. The guard
     // must fire before the task.created OR the task.dependency.added is
     // ingested.
     let err = repo
-        .create_task(
-            "t-aaaa",
-            "Impostor",
-            "p0",
-            &["t-bbbb".to_string()],
-            TaskType::Bug,
-            Some("t-cccc"),
-            Some("should never persist"),
-        )
+        .create_task(&NewTask {
+            priority: "p0",
+            blocked_by: &["t-bbbb".to_string()],
+            task_type: TaskType::Bug,
+            parent: Some("t-cccc"),
+            description: Some("should never persist"),
+            ..NewTask::new("t-aaaa", "Impostor")
+        })
         .await
         .unwrap_err();
     assert!(matches!(err, ChronError::IdAlreadyTaken(id) if id == "t-aaaa"));
@@ -553,15 +573,12 @@ async fn create_task_on_taken_id_is_rejected_with_no_side_effects() {
 #[tokio::test]
 async fn create_task_retries_past_collision_onto_fresh_id() {
     let repo = setup().await;
-    repo.create_task(
-        "t-aaaa",
-        "Original",
-        "p1",
-        &["t-dead".to_string()],
-        TaskType::Epic,
-        None,
-        None,
-    )
+    repo.create_task(&NewTask {
+        priority: "p1",
+        blocked_by: &["t-dead".to_string()],
+        task_type: TaskType::Epic,
+        ..NewTask::new("t-aaaa", "Original")
+    })
     .await
     .unwrap();
 
@@ -573,9 +590,10 @@ async fn create_task_retries_past_collision_onto_fresh_id() {
             title: "Fresh task",
             priority: "p0",
             blocked_by: &["t-beef".to_string()],
-            task_type: TaskType::Bug,
+            task_type: Some(TaskType::Bug),
             parent: Some("t-aaaa"),
             description: Some("full content"),
+            ..CreateTaskInput::default()
         },
         move || ids.pop().expect("generator exhausted"),
     )
@@ -609,9 +627,13 @@ async fn create_task_retries_past_collision_onto_fresh_id() {
 #[tokio::test]
 async fn create_task_exhausts_retries_and_errors_without_side_effects() {
     let repo = setup().await;
-    repo.create_task("t-aaaa", "Original", "p1", &[], TaskType::Task, None, None)
-        .await
-        .unwrap();
+    repo.create_task(&NewTask {
+        priority: "p1",
+        task_type: TaskType::Task,
+        ..NewTask::new("t-aaaa", "Original")
+    })
+    .await
+    .unwrap();
 
     let before = repo.get_task_detail("t-aaaa").await.unwrap().timeline.len();
 
@@ -622,9 +644,9 @@ async fn create_task_exhausts_retries_and_errors_without_side_effects() {
             title: "Doomed",
             priority: "p0",
             blocked_by: &["t-beef".to_string()],
-            task_type: TaskType::Bug,
+            task_type: Some(TaskType::Bug),
             parent: Some("t-aaaa"),
-            description: None,
+            ..CreateTaskInput::default()
         },
         || "t-aaaa".to_string(),
     )

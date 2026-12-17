@@ -18,7 +18,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::task::{Task, TaskStatus, TaskType};
+use super::{
+    levels::level_valid_parent,
+    task::{Task, TaskStatus, TaskType},
+};
 
 /// Every task reachable downward from `root`, excluding `root` itself.
 ///
@@ -127,14 +130,17 @@ pub fn check_reparent(
             });
         }
 
-        if parent.task_type != TaskType::Epic {
+        // ADR-024 §4: a parent the level rules accept replaces the epic-tree checks.
+        let level_valid = level_valid_parent(task.level, parent.level);
+
+        if parent.task_type != TaskType::Epic && !level_valid {
             warnings.push(ReparentWarning::ParentNotEpic {
                 new_parent: parent_id.to_string(),
                 kind: parent.task_type,
             });
         }
 
-        if task.task_type == TaskType::Epic {
+        if task.task_type == TaskType::Epic && !level_valid {
             let children = universe
                 .iter()
                 .filter(|t| t.parent.as_deref() == Some(id))
@@ -154,6 +160,10 @@ pub fn check_reparent(
 
     Ok(warnings)
 }
+
+#[cfg(test)]
+#[path = "hierarchy_level_tests.rs"]
+mod level_tests;
 
 #[cfg(test)]
 mod tests {

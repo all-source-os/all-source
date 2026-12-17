@@ -77,7 +77,16 @@ pub enum ChronError {
     },
 
     #[error(
-        "nothing to edit: provide at least one of --title/--description/--append-description/--priority/--type"
+        "refusing {id}: it breaks the level rules; pass --force to record it anyway:\n{}",
+        .violations.iter().map(|(id, rule)| format!("  - {id}: {rule}")).collect::<Vec<_>>().join("\n")
+    )]
+    LevelRule {
+        id: String,
+        violations: Vec<(String, crate::domain::levels::LevelRule)>,
+    },
+
+    #[error(
+        "nothing to edit: provide at least one of --title/--description/--append-description/--priority/--type/--level/--confidence/--clear-level/--clear-confidence"
     )]
     NothingToEdit,
 
@@ -95,6 +104,12 @@ pub enum ChronError {
 
     #[error("unknown task type: {0} (expected task, epic, bug, feature)")]
     InvalidTaskType(String),
+
+    #[error("unknown level: {0} (expected goal, bet)")]
+    InvalidLevel(String),
+
+    #[error("unknown confidence: {0} (expected rock, sand, water)")]
+    InvalidConfidence(String),
 
     #[error("task row {id} is malformed: {reason}")]
     MalformedRow { id: String, reason: String },

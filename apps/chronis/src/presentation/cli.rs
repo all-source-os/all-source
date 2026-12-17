@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::domain::task::{Priority, TaskStatus, TaskType};
+use crate::domain::task::{Confidence, Level, Priority, TaskStatus, TaskType};
 
 #[derive(Parser)]
 #[command(
@@ -22,8 +22,10 @@ use crate::domain::task::{Priority, TaskStatus, TaskType};
           cn done <id>   --toon    → ok:done:<id>\n  \
           cn list --toon           → verify final state\n\n\
         QUICK REFERENCE:\n  \
-          cn task create <title>   Create task (-p priority, -t type, --parent, --blocked-by, -d desc)\n  \
-          cn task edit <id>        Edit a task (--title, -d desc, --append-description, -p, -t)\n  \
+          cn task create <title>   Create task (-p priority, -t type, --parent, --blocked-by, -d desc,\n  \
+                                   --level goal|bet, --confidence rock|sand|water, --force)\n  \
+          cn task edit <id>        Edit a task (--title, -d desc, --append-description, -p, -t,\n  \
+                                   --level, --confidence, --clear-level, --clear-confidence, --force)\n  \
           cn task reparent <id>    Move under a new parent (<new_parent> or --root, --force)\n  \
           cn list [filters]        List tasks (--status, --priority, --type, --claimed-by,\n  \
                                    --unclaimed, --parent [--depth all], --no-blockers,\n  \
@@ -198,7 +200,7 @@ pub struct ReparentArgs {
     #[arg(long)]
     pub root: bool,
 
-    /// Proceed despite warnings (never overrides a cycle or a missing task)
+    /// Proceed despite warnings and level-rule violations (never overrides a cycle or a missing task)
     #[arg(long)]
     pub force: bool,
 }
@@ -227,6 +229,26 @@ pub struct EditArgs {
     /// New task type (task, epic, bug, feature)
     #[arg(short = 't', long = "type")]
     pub task_type: Option<TaskType>,
+
+    /// Roadmap level (goal, bet)
+    #[arg(long, conflicts_with = "clear_level")]
+    pub level: Option<Level>,
+
+    /// Confidence (rock, sand, water)
+    #[arg(long, conflicts_with = "clear_confidence")]
+    pub confidence: Option<Confidence>,
+
+    /// Remove the level
+    #[arg(long)]
+    pub clear_level: bool,
+
+    /// Remove the confidence
+    #[arg(long)]
+    pub clear_confidence: bool,
+
+    /// Record a --level or --type change that breaks a level rule
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(clap::Args)]
@@ -242,9 +264,9 @@ pub struct CreateArgs {
     #[arg(long, value_delimiter = ',')]
     pub blocked_by: Vec<String>,
 
-    /// Task type (task, epic, bug, feature)
-    #[arg(short = 't', long = "type", default_value = "task")]
-    pub task_type: TaskType,
+    /// Task type (task, epic, bug, feature). Default: epic with --level, else task
+    #[arg(short = 't', long = "type")]
+    pub task_type: Option<TaskType>,
 
     /// Parent task ID (for hierarchy)
     #[arg(long)]
@@ -253,6 +275,18 @@ pub struct CreateArgs {
     /// Description
     #[arg(short = 'd', long)]
     pub description: Option<String>,
+
+    /// Roadmap level (goal, bet)
+    #[arg(long)]
+    pub level: Option<Level>,
+
+    /// Confidence (rock, sand, water)
+    #[arg(long)]
+    pub confidence: Option<Confidence>,
+
+    /// Record despite a level-rule violation
+    #[arg(long)]
+    pub force: bool,
 }
 
 /// How far down the hierarchy `--parent` reaches.

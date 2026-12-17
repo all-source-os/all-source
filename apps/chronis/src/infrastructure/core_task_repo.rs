@@ -12,8 +12,8 @@ use crate::domain::{
     error::ChronError,
     lifecycle::check_lease_secs,
     order_key::WriterTime,
-    repository::{StealRequest, TaskDetail, TaskEdit, TaskRepository, TimelineEntry},
-    task::{Task, TaskStatus, TaskType},
+    repository::{NewTask, StealRequest, TaskDetail, TaskEdit, TaskRepository, TimelineEntry},
+    task::{Task, TaskStatus},
     tolerant::{ReadWarning, read_task},
 };
 
@@ -226,16 +226,8 @@ impl TaskRepository for CoreTaskRepository {
             .collect()
     }
 
-    async fn create_task(
-        &self,
-        id: &str,
-        title: &str,
-        priority: &str,
-        blocked_by: &[String],
-        task_type: TaskType,
-        parent: Option<&str>,
-        description: Option<&str>,
-    ) -> Result<(), ChronError> {
+    async fn create_task(&self, task: &NewTask<'_>) -> Result<(), ChronError> {
+        let id = task.id;
         // INVARIANT (#194): a `task.created` event must never target an
         // already-projected entity_id. If it did, the projection would drop
         // the new task's title/description/type/parent (silent data loss) and
@@ -250,20 +242,26 @@ impl TaskRepository for CoreTaskRepository {
         }
 
         let mut payload = json!({
-            "title": title,
-            "priority": priority,
-            "task_type": task_type.to_string(),
+            "title": task.title,
+            "priority": task.priority,
+            "task_type": task.task_type.to_string(),
         });
-        if let Some(parent) = parent {
+        if let Some(parent) = task.parent {
             payload["parent"] = json!(parent);
         }
-        if let Some(desc) = description {
+        if let Some(desc) = task.description {
             payload["description"] = json!(desc);
+        }
+        if let Some(level) = task.level {
+            payload["level"] = json!(level.to_string());
+        }
+        if let Some(confidence) = task.confidence {
+            payload["confidence"] = json!(confidence.to_string());
         }
 
         self.ingest_stamped(id, "task.created", payload).await?;
 
-        for dep in blocked_by {
+        for dep in task.blocked_by {
             self.ingest_stamped(id, "task.dependency.added", json!({ "depends_on": dep }))
                 .await?;
         }
@@ -403,6 +401,13 @@ impl TaskRepository for CoreTaskRepository {
         }
         if let Some(task_type) = edit.task_type {
             payload["task_type"] = json!(task_type.to_string());
+        }
+        // `Some(None)` serializes to present-and-null, which the fold reads as "clear".
+        if let Some(level) = edit.level {
+            payload["level"] = json!(level.map(|l| l.to_string()));
+        }
+        if let Some(confidence) = edit.confidence {
+            payload["confidence"] = json!(confidence.map(|c| c.to_string()));
         }
 
         self.ingest_stamped(id, "task.updated", payload).await

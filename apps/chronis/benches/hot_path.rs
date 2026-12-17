@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use allsource_core::embedded::{Config, EmbeddedCore};
 use chronis::{
-    domain::{repository::TaskRepository, task::TaskType},
+    domain::repository::{NewTask, TaskRepository},
     infrastructure::{
         backend::CoreBackend, core_task_repo::CoreTaskRepository, projection::TaskProjection,
     },
@@ -57,15 +57,10 @@ fn bench_create_single_task(bencher: divan::Bencher) {
     let mut counter = 0usize;
     bencher.bench_local(|| {
         counter += 1;
-        rt.block_on(repo.create_task(
+        rt.block_on(repo.create_task(&NewTask::new(
             &format!("t-{counter:08x}"),
             &format!("task {counter}"),
-            "p2",
-            &[],
-            TaskType::Task,
-            None,
-            None,
-        ))
+        )))
         .expect("create_task");
     });
 }
@@ -77,17 +72,9 @@ fn bench_create_then_list(bencher: divan::Bencher, n: usize) {
         rt.block_on(async {
             let repo = setup().await;
             for i in 0..n {
-                repo.create_task(
-                    &format!("t-{i:08x}"),
-                    &format!("task {i}"),
-                    "p2",
-                    &[],
-                    TaskType::Task,
-                    None,
-                    None,
-                )
-                .await
-                .expect("create");
+                repo.create_task(&NewTask::new(&format!("t-{i:08x}"), &format!("task {i}")))
+                    .await
+                    .expect("create");
             }
             std::hint::black_box(repo.list_tasks(None).expect("list"));
         });

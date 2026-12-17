@@ -222,6 +222,9 @@ pub async fn dispatch(
                         task_type: create_args.task_type,
                         parent: create_args.parent.as_deref(),
                         description: create_args.description.as_deref(),
+                        level: create_args.level,
+                        confidence: create_args.confidence,
+                        force: create_args.force,
                     },
                 )
                 .await?;
@@ -229,7 +232,7 @@ pub async fn dispatch(
                     print!(
                         "{}",
                         toon::created(
-                            &create_args.task_type.to_string(),
+                            &output.task_type.to_string(),
                             &output.id,
                             &create_args.title
                         )
@@ -237,7 +240,7 @@ pub async fn dispatch(
                 } else {
                     println!(
                         "Created {} {}: {}",
-                        create_args.task_type, output.id, create_args.title
+                        output.task_type, output.id, create_args.title
                     );
                 }
             }
@@ -297,8 +300,18 @@ pub async fn dispatch(
                     description,
                     priority: edit_args.priority,
                     task_type: edit_args.task_type,
+                    level: if edit_args.clear_level {
+                        Some(None)
+                    } else {
+                        edit_args.level.map(Some)
+                    },
+                    confidence: if edit_args.clear_confidence {
+                        Some(None)
+                    } else {
+                        edit_args.confidence.map(Some)
+                    },
                 };
-                edit_task::edit_task(repo, &edit_args.id, edit).await?;
+                edit_task::edit_task(repo, &edit_args.id, edit, edit_args.force).await?;
                 if toon_mode {
                     print!("{}", toon::action("edited", &edit_args.id));
                 } else {
@@ -371,6 +384,12 @@ pub async fn dispatch(
                 println!("Type: {}", task.task_type);
                 if let Some(ref raw) = task.task_type_raw {
                     println!("Stored type: {raw}");
+                }
+                if let Some(level) = task.level {
+                    println!("Level: {level}");
+                }
+                if let Some(confidence) = task.confidence {
+                    println!("Confidence: {confidence}");
                 }
                 println!("Title: {}", task.title);
                 if let Some(ref desc) = task.description {
