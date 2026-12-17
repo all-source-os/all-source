@@ -16,11 +16,13 @@ use crate::{
         order_key::WriterTime,
         repository::{TaskEdit, TaskRepository},
     },
+    errln,
     infrastructure::{
         config::{ChronisConfig, CoreMode, SyncConfig},
         core_task_repo::CoreTaskRepository,
         prime_setup, workspace,
     },
+    outln,
     presentation::{
         cli::{
             ArchiveArgs, Command, DepCommands, Depth, LinkCommands, OutputFormat, PrimeArgs,
@@ -34,7 +36,7 @@ use crate::{
 /// Prints each distinct read warning the command collected, once, to stderr.
 pub fn print_read_warnings(repo: &CoreTaskRepository) {
     for w in repo.take_warnings() {
-        eprintln!("warning: {w}");
+        errln!("warning: {w}");
     }
 }
 
@@ -43,7 +45,7 @@ fn warn_lost_steals(repo: &CoreTaskRepository, shown: impl Fn(&str) -> bool) {
     let agent = crate::infrastructure::agent_id();
     for (id, holder) in repo.lost_steals(&agent) {
         if shown(&id) {
-            eprintln!("warning: {}", ChronError::StealLost { id, holder });
+            errln!("warning: {}", ChronError::StealLost { id, holder });
         }
     }
 }
@@ -178,19 +180,20 @@ pub fn dispatch_prime(args: &PrimeArgs, toon_mode: bool) -> Result<(), ChronErro
                 } else {
                     "Added"
                 };
-                println!("Prime MCP wired into Claude Code.");
-                println!(
+                outln!("Prime MCP wired into Claude Code.");
+                outln!(
                     "  Binary:       {} ({})",
-                    report.bin_path, report.bin_version
+                    report.bin_path,
+                    report.bin_version
                 );
-                println!("  Data dir:     {}", report.data_dir.display());
-                println!(
+                outln!("  Data dir:     {}", report.data_dir.display());
+                outln!(
                     "  {} `prime` entry in {}",
                     verb,
                     report.mcp_json_path.display()
                 );
-                println!();
-                println!(
+                outln!();
+                outln!(
                     "Next: open a NEW Claude Code session in this directory. \
                      `mcp__prime__*` tools will load on session start. \
                      Try `prime_add_node` then `prime_recall` to confirm."
@@ -238,9 +241,11 @@ pub async fn dispatch(
                         )
                     );
                 } else {
-                    println!(
+                    outln!(
                         "Created {} {}: {}",
-                        output.task_type, output.id, create_args.title
+                        output.task_type,
+                        output.id,
+                        create_args.title
                     );
                 }
             }
@@ -259,11 +264,11 @@ pub async fn dispatch(
                     print!("{}", toon::action("reparented", &args.id));
                 } else {
                     for w in &warnings {
-                        println!("warning: {w}");
+                        outln!("warning: {w}");
                     }
                     match new_parent {
-                        Some(p) => println!("Moved task {} under {p}", args.id),
-                        None => println!("Detached task {} to standalone", args.id),
+                        Some(p) => outln!("Moved task {} under {p}", args.id),
+                        None => outln!("Detached task {} to standalone", args.id),
                     }
                 }
             }
@@ -315,7 +320,7 @@ pub async fn dispatch(
                 if toon_mode {
                     print!("{}", toon::action("edited", &edit_args.id));
                 } else {
-                    println!("Edited task {}", edit_args.id);
+                    outln!("Edited task {}", edit_args.id);
                 }
             }
         },
@@ -381,37 +386,37 @@ pub async fn dispatch(
                 print!("{}", toon::timeline(&detail.timeline));
             } else {
                 let task = &detail.task;
-                println!("Task: {}", task.id);
-                println!("Type: {}", task.task_type);
+                outln!("Task: {}", task.id);
+                outln!("Type: {}", task.task_type);
                 if let Some(ref raw) = task.task_type_raw {
-                    println!("Stored type: {raw}");
+                    outln!("Stored type: {raw}");
                 }
                 if let Some(level) = task.level {
-                    println!("Level: {level}");
+                    outln!("Level: {level}");
                 }
                 if let Some(confidence) = task.confidence {
-                    println!("Confidence: {confidence}");
+                    outln!("Confidence: {confidence}");
                 }
-                println!("Title: {}", task.title);
+                outln!("Title: {}", task.title);
                 if let Some(ref desc) = task.description {
-                    println!("Description: {desc}");
+                    outln!("Description: {desc}");
                 }
-                println!("Priority: {}", task.priority);
-                println!("Status: {}", task.status);
+                outln!("Priority: {}", task.priority);
+                outln!("Status: {}", task.status);
                 if let Some(ref parent) = task.parent {
-                    println!("Parent: {parent}");
+                    outln!("Parent: {parent}");
                 }
                 if let Some(ref claimed) = task.claimed_by {
-                    println!("Claimed by: {claimed}");
+                    outln!("Claimed by: {claimed}");
                 }
                 if let Some(ref claim_id) = task.claim_id {
-                    println!("Claim id: {claim_id}");
+                    outln!("Claim id: {claim_id}");
                 }
                 if let Some(secs) = task.lease_secs {
-                    println!("Lease: {secs}s");
+                    outln!("Lease: {secs}s");
                 }
                 if let Some(renewed) = task.lease_renewed_at {
-                    println!("Lease renewed: {}", WriterTime::from_datetime(renewed));
+                    outln!("Lease renewed: {}", WriterTime::from_datetime(renewed));
                 }
                 if let Some(expiry) = lease_expiry(task) {
                     let stale = if claim_staleness(task, repo.now()) == Some(true) {
@@ -419,18 +424,19 @@ pub async fn dispatch(
                     } else {
                         ""
                     };
-                    println!("Lease expires: {expiry}{stale}");
+                    outln!("Lease expires: {expiry}{stale}");
                 }
                 if !task.blocked_by.is_empty() {
-                    println!("Blocked by: {}", task.blocked_by.join(", "));
+                    outln!("Blocked by: {}", task.blocked_by.join(", "));
                 }
                 if let Some(ref reason) = task.done_reason {
-                    println!("Done reason: {reason}");
+                    outln!("Done reason: {reason}");
                 }
                 if !task.links.is_empty() {
-                    println!("\nLinks:");
+                    outln!();
+                    outln!("Links:");
                     for link in &task.links {
-                        println!(
+                        outln!(
                             "  [{}] {}",
                             link.kind.to_string().escape_debug(),
                             link.target.escape_debug()
@@ -440,15 +446,17 @@ pub async fn dispatch(
                 // Show children
                 let children = repo.children_of(&args.id)?;
                 if !children.is_empty() {
-                    println!("\nChildren:");
+                    outln!();
+                    outln!("Children:");
                     for child in &children {
-                        println!("  {} [{}] {}", child.id, child.status, child.title);
+                        outln!("  {} [{}] {}", child.id, child.status, child.title);
                     }
                 }
                 if !detail.timeline.is_empty() {
-                    println!("\nTimeline:");
+                    outln!();
+                    outln!("Timeline:");
                     for entry in &detail.timeline {
-                        println!("  {} — {}", entry.timestamp, entry.event_type);
+                        outln!("  {} — {}", entry.timestamp, entry.event_type);
                     }
                 }
             }
@@ -478,7 +486,7 @@ pub async fn dispatch(
                     .lease_renewed_at
                     .map(|at| WriterTime::from_datetime(at).to_string())
                     .unwrap_or_default();
-                println!(
+                outln!(
                     "Stole task {} from {from} (agent: {agent}, at {at})",
                     args.id
                 );
@@ -495,7 +503,7 @@ pub async fn dispatch(
                 if toon_mode {
                     print!("{}", toon::renewed(&id, expiry));
                 } else {
-                    println!("Renewed task {id}; lease expires at {expiry}");
+                    outln!("Renewed task {id}; lease expires at {expiry}");
                 }
             }
         }
@@ -514,7 +522,7 @@ pub async fn dispatch(
                 if toon_mode {
                     print!("{}", toon::action("claimed", id));
                 } else {
-                    println!("Claimed task {id} (agent: {agent})");
+                    outln!("Claimed task {id} (agent: {agent})");
                 }
             }
 
@@ -527,7 +535,7 @@ pub async fn dispatch(
                         .as_deref()
                         .map(|h| format!(", held by {h}"))
                         .unwrap_or_default();
-                    println!("Skipped {} ({}{held})", skipped.id, skipped.status);
+                    outln!("Skipped {} ({}{held})", skipped.id, skipped.status);
                 }
             }
         }
@@ -538,7 +546,7 @@ pub async fn dispatch(
             if toon_mode {
                 print!("{}", toon::action("released", &args.id));
             } else {
-                println!("Released task {} (by: {agent})", args.id);
+                outln!("Released task {} (by: {agent})", args.id);
             }
         }
         Command::Done(args) => {
@@ -552,7 +560,7 @@ pub async fn dispatch(
                 if toon_mode {
                     print!("{}", toon::action("done", id));
                 } else {
-                    println!("Completed task {id}");
+                    outln!("Completed task {id}");
                 }
             }
         }
@@ -561,20 +569,20 @@ pub async fn dispatch(
             if toon_mode {
                 print!("{}", toon::action("approved", &args.id));
             } else {
-                println!("Approved task {}", args.id);
+                outln!("Approved task {}", args.id);
             }
         }
         Command::Archive(args) => {
             let ids = resolve_archive_ids(repo, args)?;
             if ids.is_empty() && !toon_mode {
-                println!("No tasks to archive.");
+                outln!("No tasks to archive.");
             }
             for id in &ids {
                 archive_task::archive_task(repo, id).await?;
                 if toon_mode {
                     print!("{}", toon::action("archived", id));
                 } else {
-                    println!("Archived task {id}");
+                    outln!("Archived task {id}");
                 }
             }
         }
@@ -584,7 +592,7 @@ pub async fn dispatch(
                 if toon_mode {
                     print!("{}", toon::action("unarchived", id));
                 } else {
-                    println!("Unarchived task {id}");
+                    outln!("Unarchived task {id}");
                 }
             }
         }
@@ -594,9 +602,10 @@ pub async fn dispatch(
                 if toon_mode {
                     println!("ok:dep.added:{}:{}", a.task_id, a.blocker_id);
                 } else {
-                    println!(
+                    outln!(
                         "Added dependency: {} blocked by {}",
-                        a.task_id, a.blocker_id
+                        a.task_id,
+                        a.blocker_id
                     );
                 }
             }
@@ -605,9 +614,10 @@ pub async fn dispatch(
                 if toon_mode {
                     println!("ok:dep.removed:{}:{}", a.task_id, a.blocker_id);
                 } else {
-                    println!(
+                    outln!(
                         "Removed dependency: {} no longer blocked by {}",
-                        a.task_id, a.blocker_id
+                        a.task_id,
+                        a.blocker_id
                     );
                 }
             }
@@ -628,7 +638,7 @@ pub async fn dispatch(
                     if toon_mode {
                         print!("{}", toon::action("linked", &a.id));
                     } else {
-                        println!("Linked task {} to {} ({})", a.id, link.target, link.kind);
+                        outln!("Linked task {} to {} ({})", a.id, link.target, link.kind);
                     }
                 }
                 LinkCommands::Remove(a) => {
@@ -636,7 +646,7 @@ pub async fn dispatch(
                     if toon_mode {
                         print!("{}", toon::action("unlinked", &a.id));
                     } else {
-                        println!("Unlinked task {} from {}", a.id, a.target);
+                        outln!("Unlinked task {} from {}", a.id, a.target);
                     }
                 }
             }
@@ -646,9 +656,10 @@ pub async fn dispatch(
             if toon_mode {
                 println!("ok:migrate:{}:{}", result.migrated, result.skipped);
             } else {
-                println!(
+                outln!(
                     "Migration complete: {} migrated, {} skipped (already exist)",
-                    result.migrated, result.skipped
+                    result.migrated,
+                    result.skipped
                 );
             }
         }
@@ -658,14 +669,14 @@ pub async fn dispatch(
                     if toon_mode {
                         println!("ok:sync:git:noop");
                     } else {
-                        println!("No .chronis changes to sync.");
+                        outln!("No .chronis changes to sync.");
                     }
                 }
                 crate::application::sync_git::GitSyncOutcome::Synced { branch, files } => {
                     if toon_mode {
                         println!("ok:sync:git:{branch}:{files}");
                     } else {
-                        println!("Synced {files} .chronis file(s) and pushed {branch}.");
+                        outln!("Synced {files} .chronis file(s) and pushed {branch}.");
                     }
                 }
             }
@@ -675,7 +686,7 @@ pub async fn dispatch(
                 if toon_mode {
                     println!("ok:sync:noop");
                 } else {
-                    println!("Remote mode — already connected to Core. Nothing to sync.");
+                    outln!("Remote mode — already connected to Core. Nothing to sync.");
                 }
             } else {
                 sync_http::sync_http(repo.backend(), config, workspace_root).await?;

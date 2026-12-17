@@ -10,7 +10,7 @@ use chronis::{
     infrastructure::workspace::Workspace,
     presentation::{
         cli::{Cli, Command},
-        dispatch,
+        dispatch, term,
     },
 };
 use clap::Parser;
@@ -21,14 +21,22 @@ const EXIT_TIMEOUT: i32 = 75;
 
 #[cfg_attr(feature = "hotpath", hotpath::main)]
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .with_target(false)
         .init();
 
     let cli = Cli::parse();
+    if let Err(e) = run(cli).await {
+        // Same text and exit code as returning the error from `main`, but
+        // through the sanitizer: error texts carry stream values.
+        term::err_text(&format!("Error: {e:?}"));
+        std::process::exit(1);
+    }
+}
 
+async fn run(cli: Cli) -> anyhow::Result<()> {
     match &cli.command {
         Command::Init(args) => {
             dispatch::dispatch_init(args)?;
@@ -76,7 +84,7 @@ async fn main() -> anyhow::Result<()> {
                 match tokio::time::timeout(limit, work).await {
                     Ok(result) => result?,
                     Err(_) => {
-                        eprintln!(
+                        chronis::errln!(
                             "cn: gave up after {}s. The machine is likely loaded; \
                              raise the ceiling with --timeout <seconds> or CN_TIMEOUT, \
                              or disable it with --timeout 0.",

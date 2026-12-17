@@ -1,6 +1,9 @@
 use tabled::{Table, Tabled, settings::Style};
 
-use super::toon::stale_cell;
+use super::{
+    term::{out_line, sanitize},
+    toon::stale_cell,
+};
 use crate::domain::{order_key::WriterTime, task::Task};
 
 #[derive(Tabled)]
@@ -24,11 +27,14 @@ pub struct TaskRow {
 }
 
 impl TaskRow {
+    // Cells are sanitized before layout so a `\n` cannot split a row and
+    // column widths match what reaches the terminal.
     fn new(task: &Task, now: WriterTime) -> Self {
-        let title = if task.title.len() > 40 {
-            format!("{}...", &task.title[..task.title.floor_char_boundary(37)])
+        let title = sanitize(&task.title);
+        let title = if title.len() > 40 {
+            format!("{}...", &title[..title.floor_char_boundary(37)])
         } else {
-            task.title.clone()
+            title.into_owned()
         };
 
         let blocked = if task.blocked_by.is_empty() {
@@ -38,12 +44,15 @@ impl TaskRow {
         };
 
         Self {
-            id: task.id.clone(),
+            id: sanitize(&task.id).into_owned(),
             task_type: task.task_type.to_string(),
             title,
             priority: task.priority.to_string(),
             status: task.status.to_string(),
-            claimed: task.claimed_by.clone().unwrap_or_else(|| "-".to_string()),
+            claimed: task
+                .claimed_by
+                .as_deref()
+                .map_or_else(|| "-".to_string(), |c| sanitize(c).into_owned()),
             blocked,
             stale: stale_cell(task, now).to_string(),
         }
@@ -52,13 +61,15 @@ impl TaskRow {
 
 pub fn print_task_table(tasks: &[Task], now: WriterTime) {
     if tasks.is_empty() {
-        println!("No tasks found.");
+        out_line("No tasks found.");
         return;
     }
     let rows: Vec<TaskRow> = tasks.iter().map(|t| TaskRow::new(t, now)).collect();
     let mut table = Table::new(rows);
     table.with(Style::rounded());
-    println!("{table}");
+    for line in table.to_string().lines() {
+        out_line(line);
+    }
 }
 
 /// Render tasks as a JSON array (`--format json`) for downstream `jq`/tooling.
