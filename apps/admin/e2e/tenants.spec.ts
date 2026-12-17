@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 /**
  * Tenants list page e2e tests.
@@ -21,18 +21,49 @@ function makeTenant(overrides: Record<string, unknown> = {}) {
 }
 
 const mockTenants = [
-  makeTenant({ id: "tenant-1", name: "Acme Corp", plan: "pro", status: "active", events_count: 142_000, members_count: 12 }),
-  makeTenant({ id: "tenant-2", name: "Globex Inc", plan: "enterprise", status: "active", events_count: 980_000, members_count: 45 }),
-  makeTenant({ id: "tenant-3", name: "Initech", plan: "free", status: "suspended", events_count: 500, members_count: 2 }),
-  makeTenant({ id: "tenant-4", name: "Umbrella Corp", plan: "starter", status: "archived", events_count: 23_000, members_count: 8 }),
-  makeTenant({ id: "tenant-5", name: "Stark Industries", plan: "enterprise", status: "active", events_count: 2_100_000, members_count: 120 }),
+  makeTenant({
+    id: "tenant-1",
+    name: "Acme Corp",
+    plan: "pro",
+    status: "active",
+    events_count: 142_000,
+    members_count: 12,
+  }),
+  makeTenant({
+    id: "tenant-2",
+    name: "Globex Inc",
+    plan: "enterprise",
+    status: "active",
+    events_count: 980_000,
+    members_count: 45,
+  }),
+  makeTenant({
+    id: "tenant-3",
+    name: "Initech",
+    plan: "free",
+    status: "suspended",
+    events_count: 500,
+    members_count: 2,
+  }),
+  makeTenant({
+    id: "tenant-4",
+    name: "Umbrella Corp",
+    plan: "starter",
+    status: "archived",
+    events_count: 23_000,
+    members_count: 8,
+  }),
+  makeTenant({
+    id: "tenant-5",
+    name: "Stark Industries",
+    plan: "enterprise",
+    status: "active",
+    events_count: 2_100_000,
+    members_count: 120,
+  }),
 ];
 
-function buildTenantsResponse(
-  tenants: typeof mockTenants,
-  page = 1,
-  perPage = 10
-) {
+function buildTenantsResponse(tenants: typeof mockTenants, page = 1, perPage = 10) {
   return {
     tenants,
     total: tenants.length,
@@ -44,6 +75,19 @@ function buildTenantsResponse(
 
 test.describe("Tenants list page", () => {
   test.beforeEach(async ({ page }) => {
+    // proxy.ts redirects to /login unless an admin_token cookie decodes to role "admin".
+    const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const token = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: "admin-1", role: "admin", exp: Math.floor(Date.now() / 1000) + 3600 })}.test-only`;
+    await page.context().addCookies([
+      {
+        name: "admin_token",
+        value: token,
+        domain: "localhost",
+        path: "/",
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
     // Mock auth session
     await page.route("**/api/auth/session", (route) =>
       route.fulfill({
@@ -97,9 +141,7 @@ test.describe("Tenants list page", () => {
       lastSearchParam = url.searchParams.get("search") || "";
 
       const filtered = lastSearchParam
-        ? mockTenants.filter((t) =>
-            t.name.toLowerCase().includes(lastSearchParam.toLowerCase())
-          )
+        ? mockTenants.filter((t) => t.name.toLowerCase().includes(lastSearchParam.toLowerCase()))
         : mockTenants;
 
       return route.fulfill({
@@ -162,7 +204,6 @@ test.describe("Tenants list page", () => {
     await expect(page.getByTestId("tenants-table")).toBeVisible();
 
     // Change page size to trigger pagination (need fewer items per page)
-    const pageSizeSelect = page.getByTestId("tenants-page-size");
     // Default is 10, all 6 tenants fit. Verify page info
     await expect(page.getByTestId("tenants-page-info")).toContainText("Page 1 of 1");
 
@@ -174,7 +215,8 @@ test.describe("Tenants list page", () => {
   test("shows loading skeleton while fetching", async ({ page }) => {
     // Delay the API response to observe skeleton
     await page.route("**/api/v1/admin/tenants*", async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Long enough to outlast dev-server hydration, or the skeleton is gone before the check.
+      await new Promise((resolve) => setTimeout(resolve, 3000));
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -229,14 +271,14 @@ test.describe("Tenants list page", () => {
 
     // Select plan filter
     const planFilter = page.getByTestId("tenants-plan-filter");
-    await planFilter.selectOption("pro");
+    await planFilter.selectOption("studio");
 
     // Wait for API call
     await page.waitForTimeout(300);
 
-    // The latest call should include plan=pro
+    // The latest call should include plan=studio
     const lastCall = apiCalls[apiCalls.length - 1];
-    expect(lastCall?.plan).toBe("pro");
+    expect(lastCall?.plan).toBe("studio");
 
     // Select status filter
     const statusFilter = page.getByTestId("tenants-status-filter");

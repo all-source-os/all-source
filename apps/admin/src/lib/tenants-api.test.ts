@@ -3,12 +3,18 @@ import {
   CLIENT_KEY_SCOPES,
   type ClientKey,
   clientKeyState,
+  createTenant,
+  deleteClientKeySource,
+  fetchClientKeySource,
   fetchClientKeys,
   fetchTenantDetail,
   issueOwnerInvitation,
   parsePublicJwk,
   registerClientKey,
   revokeClientKey,
+  setClientKeySource,
+  syncClientKeySource,
+  tenantIdProblem,
   tenantMembersView,
   withdrawOwnerInvitations,
 } from "./tenants-api";
@@ -221,5 +227,117 @@ describe("tenant members", () => {
       listUnavailable: true,
     });
     expect(tenantMembersView({ member_count: 0, members: [] }).listUnavailable).toBe(false);
+  });
+});
+
+describe("create tenant", () => {
+  test("posts id, name and description to the operator tenants route", async () => {
+    stubFetch(201, { id: "ready-play-days", name: "Ready Play Days", status: "active" });
+    const tenant = await createTenant({
+      id: "ready-play-days",
+      name: "Ready Play Days",
+      description: "prod",
+    });
+    expect(tenant.id).toBe("ready-play-days");
+    expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants");
+    expect(calls[0]?.init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      id: "ready-play-days",
+      name: "Ready Play Days",
+      description: "prod",
+    });
+  });
+
+  test("names a taken id", async () => {
+    stubFetch(409, { error: "tenant already exists" });
+    await expect(createTenant({ id: "acme", name: "Acme" })).rejects.toThrow(
+      "a tenant with id acme already exists"
+    );
+  });
+
+  test("surfaces the Control Plane's error", async () => {
+    stubFetch(400, { error: "invalid home region" });
+    await expect(createTenant({ id: "acme", name: "Acme" })).rejects.toThrow(
+      "Failed to create tenant: invalid home region"
+    );
+  });
+
+  test("checks the id like the Control Plane does", () => {
+    expect(tenantIdProblem("ready-play-days")).toBeNull();
+    expect(tenantIdProblem("")).not.toBeNull();
+    expect(tenantIdProblem("a b")).not.toBeNull();
+    expect(tenantIdProblem("a/b")).not.toBeNull();
+    expect(tenantIdProblem("x".repeat(129))).not.toBeNull();
+    for (const id of ["acme.io", "svc:prod", "-lead", "_lead", "é".repeat(100)]) {
+      expect(tenantIdProblem(id)).not.toBeNull();
+    }
+    expect(tenantIdProblem("Tenant_1-a")).toBeNull();
+    expect(tenantIdProblem("x".repeat(128))).toBeNull();
+  });
+});
+
+describe("JWKS client key source", () => {
+  const source = {
+    jwks_uri: "https://readyplaydays.com/api/.well-known/jwks.json",
+    client_id: "ready-play-days-api",
+    scopes: ["events:read", "events:write", "projections:read", "projections:write"],
+    revoke_missing: true,
+  };
+
+  test("load reads source and status from the operator route", async () => {
+    stubFetch(200, {
+      tenant_id: "ready-play-days",
+      source: { ...source, updated_by: "operator:op-1" },
+      status: { next_due_at: "2026-12-17T10:00:00Z", last: { outcome: "ok", kids: ["k1"] } },
+    });
+    const view = await fetchClientKeySource("ready-play-days");
+    expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants/ready-play-days/client-key-source");
+    expect(view.source?.updated_by).toBe("operator:op-1");
+    expect(view.status?.last?.outcome).toBe("ok");
+  });
+
+  test("load of a tenant without a source answers nulls", async () => {
+    stubFetch(200, { tenant_id: "t", source: null, status: null });
+    expect(await fetchClientKeySource("t")).toEqual({ source: null, status: null });
+  });
+
+  test("set sends exactly the four fields with PUT", async () => {
+    stubFetch(200, {
+      tenant_id: "t",
+      source: { ...source, version: 1, updated_by: "operator:op-1" },
+    });
+    const saved = await setClientKeySource("t", source);
+    expect(saved.updated_by).toBe("operator:op-1");
+    expect(calls[0]?.init?.method).toBe("PUT");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual(source);
+  });
+
+  test("set surfaces the validation message", async () => {
+    stubFetch(400, { error: "invalid_source", message: "jwks_uri must use https" });
+    await expect(setClientKeySource("t", source)).rejects.toThrow(
+      "Failed to save JWKS source: jwks_uri must use https"
+    );
+  });
+
+  test("sync posts to the sync route and returns the status", async () => {
+    stubFetch(200, {
+      tenant_id: "t",
+      status: { next_due_at: "x", last: { outcome: "ok", registered: ["k1"] } },
+    });
+    const status = await syncClientKeySource("t");
+    expect(calls[0]?.url).toEndWith("/client-key-source/sync");
+    expect(calls[0]?.init?.method).toBe("POST");
+    expect(status.last?.registered).toEqual(["k1"]);
+  });
+
+  test("sync surfaces the spacing refusal", async () => {
+    stubFetch(429, { error: "sync_too_soon", message: "sync at most once a minute" });
+    await expect(syncClientKeySource("t")).rejects.toThrow("sync at most once a minute");
+  });
+
+  test("stop sends DELETE", async () => {
+    stubFetch(200, { tenant_id: "t", deleted: true });
+    await deleteClientKeySource("t");
+    expect(calls[0]?.init?.method).toBe("DELETE");
   });
 });

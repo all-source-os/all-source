@@ -538,6 +538,156 @@ export async function withdrawOwnerInvitations(tenantId: string): Promise<number
   return typeof data.withdrawn === "number" ? data.withdrawn : 0;
 }
 
+// ── JWKS client key source (ADR-022 §3) ───────────────────────────────
+// Routes: apps/control-plane/client_key_jwks.go. The Control Plane fetches the
+// tenant service's JWKS on a schedule and registers its keys; the operator
+// routes share validation, storage and sync spacing with the owner routes.
+
+export interface ClientKeySource {
+  jwks_uri: string;
+  client_id: string;
+  scopes: string[];
+  revoke_missing: boolean;
+  updated_by?: string;
+  updated_at?: string;
+}
+
+export interface ClientKeySyncResult {
+  at?: string;
+  outcome?: string;
+  /** Every kid the document carried on this sync. */
+  kids?: string[];
+  registered?: string[];
+  revoked?: string[];
+  deferred?: string[];
+  skipped?: { kid?: string; reason?: string }[];
+}
+
+export interface ClientKeySourceStatus {
+  next_due_at?: string;
+  running_until?: string;
+  last?: ClientKeySyncResult | null;
+}
+
+export interface ClientKeySourceView {
+  source: ClientKeySource | null;
+  status: ClientKeySourceStatus | null;
+}
+
+function clientKeySourceUrl(tenantId: string, sync = false): string {
+  const base = `${getApiUrl()}/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/client-key-source`;
+  return sync ? `${base}/sync` : base;
+}
+
+function sourceView(data: unknown): ClientKeySourceView {
+  const body = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  const source =
+    body.source && typeof body.source === "object" ? (body.source as ClientKeySource) : null;
+  const status =
+    body.status && typeof body.status === "object" ? (body.status as ClientKeySourceStatus) : null;
+  return {
+    source: source ? { ...source, scopes: asList<string>(source.scopes) } : null,
+    status,
+  };
+}
+
+export async function fetchClientKeySource(tenantId: string): Promise<ClientKeySourceView> {
+  const res = await fetch(clientKeySourceUrl(tenantId), { credentials: "include" });
+  if (!res.ok) {
+    throw new Error(await clientKeyError(res, "load JWKS source"));
+  }
+  return sourceView(await res.json());
+}
+
+export async function setClientKeySource(
+  tenantId: string,
+  source: Pick<ClientKeySource, "jwks_uri" | "client_id" | "scopes" | "revoke_missing">
+): Promise<ClientKeySource> {
+  const res = await fetch(clientKeySourceUrl(tenantId), {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jwks_uri: source.jwks_uri,
+      client_id: source.client_id,
+      scopes: source.scopes,
+      revoke_missing: source.revoke_missing,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await clientKeyError(res, "save JWKS source"));
+  }
+  const view = sourceView(await res.json());
+  if (!view.source) {
+    throw new Error("Failed to save JWKS source: no source returned");
+  }
+  return view.source;
+}
+
+export async function syncClientKeySource(tenantId: string): Promise<ClientKeySourceStatus> {
+  const res = await fetch(clientKeySourceUrl(tenantId, true), {
+    method: "POST",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(await clientKeyError(res, "sync JWKS source"));
+  }
+  return sourceView(await res.json()).status ?? {};
+}
+
+/** Stops syncing. Keys the source registered stay until revoked. */
+export async function deleteClientKeySource(tenantId: string): Promise<void> {
+  const res = await fetch(clientKeySourceUrl(tenantId), {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(await clientKeyError(res, "stop JWKS source"));
+  }
+}
+
+// ── Create ────────────────────────────────────────────────────────────
+// POST /api/v1/admin/tenants, the tenant create handler on the operator group.
+// The plan is not part of creation; a new tenant starts without a subscription.
+
+export interface CreateTenantRequest {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+/** Mirrors the Control Plane's teamTenantPattern, which the admin create route enforces. */
+const TENANT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+export function tenantIdProblem(id: string): string | null {
+  if (id === "") return "Tenant id is required.";
+  if (id.length > 128) return "Tenant id must be at most 128 characters.";
+  if (!TENANT_ID_PATTERN.test(id)) {
+    return "Tenant id may use letters, digits, - and _, and must start with a letter or digit.";
+  }
+  return null;
+}
+
+export async function createTenant(request: CreateTenantRequest): Promise<Tenant> {
+  const res = await fetch(`${getApiUrl()}/api/v1/admin/tenants`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: request.id,
+      name: request.name,
+      ...(request.description ? { description: request.description } : {}),
+    }),
+  });
+  if (res.status === 409) {
+    throw new Error(`Failed to create tenant: a tenant with id ${request.id} already exists`);
+  }
+  if (!res.ok) {
+    throw new Error(await clientKeyError(res, "create tenant"));
+  }
+  return res.json();
+}
+
 // ── List fetcher ──────────────────────────────────────────────────────
 
 export async function fetchTenants(params: FetchTenantsParams = {}): Promise<TenantsResponse> {

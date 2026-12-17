@@ -18,12 +18,14 @@ the same server-side key checks the operator route runs today:
    single-use, purpose-bound proof, and may revoke itself the same way. An owner
    or operator revocation can cascade to every successor a key registered,
    through revoked links.
-3. **A tenant JWKS URL**, configured by the owner, is fetched on a schedule and
+3. **A tenant JWKS URL**, configured by the owner or an operator, is fetched on a schedule and
    on demand. Each new valid key becomes an ordinary `clientkey.registered`
    event. Verification still reads only `clientkey:<tenant>`; the fetch is never
    on the request path. A key that disappears from the JWKS is revoked only when
    the owner opted in.
-4. **The operator** keeps the admin routes as the override, and gains an owner
+4. **The operator** keeps the admin routes as the override, can create a
+   tenant with no owner account (`POST /api/v1/admin/tenants`) and set its JWKS
+   source, and gains an owner
    invitation for a tenant that has no team administrator, accepted through the
    existing verified-email join flow. That is how a tenant onboarded with a
    placeholder email gets a real owner.
@@ -336,7 +338,7 @@ gateway's interop test, as the assertion fixture is today
 
 ### 3. JWKS source
 
-Owner-only routes:
+Owner routes:
 
 | Route | Body / answer |
 |---|---|
@@ -345,7 +347,11 @@ Owner-only routes:
 | `DELETE /api/v1/tenants/:id/client-key-source` | removes the source and its index entry; registered keys stay |
 | `POST /api/v1/tenants/:id/client-key-source/sync` | runs one sync now and answers its status; once per 60 s per tenant per machine, else `429 sync_too_soon` |
 
-The operator gets `GET` and `DELETE /api/v1/admin/tenants/:id/client-key-source`.
+The operator gets the same four routes under `/api/v1/admin/tenants/:id/client-key-source`,
+with the same body validation, storage, sync spacing (one limiter per tenant
+shared with the owner) and answers; `updated_by` is `operator:<operator id>`.
+This lets an operator stand up a service tenant that has no owner account,
+entirely from the admin app.
 
 **Storage.** Core config, revision CAS, as the team record does:
 
@@ -654,7 +660,7 @@ fetch); the invitation token.
 | `clientkey.append` registered, JWKS | `VERIFY(jwks_admission)`, `VERIFY(public_jwk)`, `VERIFY(budget)`; skipped only through `VERIFY(skip_allowed)` | client and scopes from the validated source |
 | `clientkey.append` revoked | `VERIFY(owner)` or `VERIFY(operator)` (cascade over descendants), `VERIFY(own_kid)` after `config.claim_proof_jti`, or `VERIFY(disappearance)`; `VERIFY(budget)` except operator | per writer |
 | `config.claim_proof_jti` | the proof's signature verified with the parent's or own registered key | the key is derived only from verified material |
-| `config.set_source`, `config.delete_source` | `VERIFY(owner)` (+ `VERIFY(source_config)` on set) or `VERIFY(operator)` on delete | as listed |
+| `config.set_source`, `config.delete_source` | `VERIFY(owner)` or `VERIFY(operator)`, + `VERIFY(source_config)` on set | as listed |
 | `config.write_sync_status` | written only by `jwksSync` from values it computed | closed status schema |
 | `team.operator_invitation` | `VERIFY(operator)`, `VERIFY(no_team_admin)` | as listed |
 | `team.accept_invitation` | `VERIFY(operator_invitation_acceptable)` for operator-issued; today's inviter rule otherwise | as listed |

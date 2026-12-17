@@ -26,7 +26,9 @@ func markCoreDown(t *testing.T) {
 func TestReadsWaitingForCoreDoNotFillTheResponsePool(t *testing.T) {
 	ledger := &testEgressLedger{left: map[string]uint64{"acme": 1 << 40}, reservations: map[string]uint64{}}
 	coreBack := make(chan struct{})
+	var handled atomic.Int32
 	router := egressTestRouter(ledger.exchange, func(c *gin.Context) {
+		handled.Add(1)
 		<-coreBack
 		c.String(http.StatusOK, "{}")
 	})
@@ -51,14 +53,28 @@ func TestReadsWaitingForCoreDoNotFillTheResponsePool(t *testing.T) {
 	}
 	started.Wait()
 	time.Sleep(300 * time.Millisecond)
+	if held, ran := len(egressResponseSlots), handled.Load(); held != 0 || ran != 0 {
+		t.Fatalf("while Core was down %d readers held response slots and %d reached the handler, want 0 and 0", held, ran)
+	}
 	corehold.MarkUp()
 	close(coreBack)
 	done.Wait()
 
+	// The released readers then compete for the pool, so a burst past its
+	// capacity may be refused pool_full. A refusal means cap readers held a slot
+	// at once, and each of those answered 200.
+	ok := 0
 	for i, code := range codes {
-		if code != http.StatusOK {
-			t.Fatalf("reader %d got %d, want 200", i, code)
+		switch code {
+		case http.StatusOK:
+			ok++
+		case http.StatusTooManyRequests:
+		default:
+			t.Fatalf("reader %d got %d, want 200 or 429 pool_full", i, code)
 		}
+	}
+	if want := min(readers, cap(egressResponseSlots)); ok < want {
+		t.Fatalf("%d readers answered 200, want at least %d", ok, want)
 	}
 }
 

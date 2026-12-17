@@ -614,15 +614,36 @@ func (cp *ControlPlane) registerClientKeySourceRoutes(tenants *gin.RouterGroup) 
 }
 
 func (cp *ControlPlane) registerClientKeySourceAdminRoutes(admin *gin.RouterGroup) {
+	admin.PUT("/tenants/:id/client-key-source", MaxBodySize(8*1024), cp.operatorPutClientKeySource)
 	admin.GET("/tenants/:id/client-key-source", cp.operatorGetClientKeySource)
 	admin.DELETE("/tenants/:id/client-key-source", cp.operatorDeleteClientKeySource)
+	admin.POST("/tenants/:id/client-key-source/sync", cp.operatorSyncClientKeySource)
+}
+
+// clientKeySourceOperatorTenant authorizes an operator route and returns the
+// tenant and the actor recorded as updated_by.
+func clientKeySourceOperatorTenant(c *gin.Context) (tenant, actor string, ok bool) {
+	operator, ok := clientKeyOperator(c)
+	if !ok {
+		return "", "", false
+	}
+	tenant, ok = clientKeyTenant(c)
+	return tenant, "operator:" + operator, ok
 }
 
 func (cp *ControlPlane) putClientKeySource(c *gin.Context) {
-	tenant, actor, ok := cp.clientKeyOwner(c)
-	if !ok {
-		return
+	if tenant, actor, ok := cp.clientKeyOwner(c); ok {
+		cp.writeSource(c, tenant, actor)
 	}
+}
+
+func (cp *ControlPlane) operatorPutClientKeySource(c *gin.Context) {
+	if tenant, actor, ok := clientKeySourceOperatorTenant(c); ok {
+		cp.writeSource(c, tenant, actor)
+	}
+}
+
+func (cp *ControlPlane) writeSource(c *gin.Context, tenant, actor string) {
 	var request struct {
 		JWKSURI       string   `json:"jwks_uri"`
 		ClientID      string   `json:"client_id"`
@@ -721,29 +742,32 @@ func (cp *ControlPlane) deleteClientKeySource(c *gin.Context) {
 }
 
 func (cp *ControlPlane) operatorGetClientKeySource(c *gin.Context) {
-	if _, ok := clientKeyOperator(c); !ok {
-		return
-	}
-	if tenant, ok := clientKeyTenant(c); ok {
+	if tenant, _, ok := clientKeySourceOperatorTenant(c); ok {
 		cp.sourceAndStatus(c, tenant)
 	}
 }
 
 func (cp *ControlPlane) operatorDeleteClientKeySource(c *gin.Context) {
-	operator, ok := clientKeyOperator(c)
-	if !ok {
-		return
-	}
-	if tenant, ok := clientKeyTenant(c); ok {
-		cp.removeSource(c, tenant, "operator:"+operator)
+	if tenant, actor, ok := clientKeySourceOperatorTenant(c); ok {
+		cp.removeSource(c, tenant, actor)
 	}
 }
 
 func (cp *ControlPlane) syncClientKeySource(c *gin.Context) {
-	tenant, _, ok := cp.clientKeyOwner(c)
-	if !ok {
-		return
+	if tenant, _, ok := cp.clientKeyOwner(c); ok {
+		cp.syncSourceNow(c, tenant)
 	}
+}
+
+func (cp *ControlPlane) operatorSyncClientKeySource(c *gin.Context) {
+	if tenant, _, ok := clientKeySourceOperatorTenant(c); ok {
+		cp.syncSourceNow(c, tenant)
+	}
+}
+
+// syncSourceNow is the on-demand sync; owner and operator share one spacing
+// per tenant.
+func (cp *ControlPlane) syncSourceNow(c *gin.Context, tenant string) {
 	if !cp.jwksManual.allow(tenant, time.Now()) {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "sync_too_soon", "message": "sync at most once a minute"})
 		return

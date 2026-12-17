@@ -18,11 +18,12 @@ import {
   TableHeader,
   TableRow,
 } from "@allsource/ui";
-import { CalendarClock, ChevronLeft, ChevronRight, Search, Users } from "lucide-react";
+import { CalendarClock, ChevronLeft, ChevronRight, Plus, Search, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnalysisToolbar } from "@/components/tenants/analysis-toolbar";
 import { AnomalyBadge } from "@/components/tenants/anomaly-badge";
+import { CreateTenantDialog } from "@/components/tenants/create-tenant-dialog";
 import { FindingsDrawer, type TenantFindingRow } from "@/components/tenants/findings-drawer";
 import {
   type AnalysisCategory,
@@ -139,6 +140,7 @@ export default function TenantsPage() {
   const [analysisMessage, setAnalysisMessage] = useState<string | undefined>(undefined);
   const [showOnlyFlagged, setShowOnlyFlagged] = useState(false);
   const [findingsOpen, setFindingsOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -359,12 +361,26 @@ export default function TenantsPage() {
 
   return (
     <div className="space-y-6" data-testid="tenants-page">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Tenants</h1>
-        <p className="text-muted-foreground">
-          Manage tenant accounts, usage quotas, and configurations.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Tenants</h1>
+          <p className="text-muted-foreground">
+            Manage tenant accounts, usage quotas, and configurations.
+          </p>
+        </div>
+        <Button onClick={() => setCreateOpen(true)} data-testid="create-tenant-btn">
+          <Plus className="mr-2 h-4 w-4" />
+          Create tenant
+        </Button>
       </div>
+      <CreateTenantDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={(tenant) => {
+          setCreateOpen(false);
+          router.push(`/tenants/${encodeURIComponent(tenant.id)}`);
+        }}
+      />
 
       {/* Page-level fake-created_at banner (instant, zero backend) */}
       {fakeCreatedAt.suspicious && (

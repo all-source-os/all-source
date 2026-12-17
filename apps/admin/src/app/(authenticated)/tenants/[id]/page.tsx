@@ -36,6 +36,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { HealthChip } from "@/components/fleet/health-chip";
+import { ClientKeySourcePanel } from "@/components/tenants/client-key-source-panel";
 import { ClientKeysPanel } from "@/components/tenants/client-keys-panel";
 import { CommsPanel } from "@/components/tenants/comms-panel";
 import { OperationsPanel } from "@/components/tenants/operations-panel";
@@ -106,6 +107,8 @@ export default function TenantDetailPage() {
   const tenantId = params.id as string;
 
   const [tenant, setTenant] = useState<TenantDetail | null>(null);
+  // Bumped after a JWKS sync so the client keys list reloads.
+  const [keysVersion, setKeysVersion] = useState(0);
   const [usage, setUsage] = useState<TenantUsage | null>(null);
   const [health, setHealth] = useState<TenantHealth | null>(null);
   const [healthUnavailable, setHealthUnavailable] = useState(false);
@@ -642,7 +645,11 @@ export default function TenantDetailPage() {
         </CardContent>
       </Card>
 
-      <ClientKeysPanel tenantId={tenant.id} tenantName={tenant.name} />
+      <ClientKeySourcePanel
+        tenantId={tenant.id}
+        onKeysChanged={() => setKeysVersion((v) => v + 1)}
+      />
+      <ClientKeysPanel key={keysVersion} tenantId={tenant.id} tenantName={tenant.name} />
 
       {/* Recent errors / empty-read symptoms */}
       <Card data-testid="tenant-symptoms-card">

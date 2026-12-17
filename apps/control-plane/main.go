@@ -885,6 +885,8 @@ func (cp *ControlPlane) setupRoutes() {
 		})
 	})
 	admin.GET("/tenants", cp.container.AdminTenantHandler.ListTenants)
+	// The tenant route bills egress to the caller's tenant; an operator has none.
+	admin.POST("/tenants", MaxBodySize(16*1024), cp.operatorCreateTenant)
 	// Read-only tenant-data analysis (prompt 046). Scans every tenant (or one via
 	// ?tenant_id=, or one category via ?category=) and returns anomaly findings,
 	// each deep-linking to an EXISTING guarded action (reap-demo, backfill-usage

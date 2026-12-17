@@ -264,14 +264,24 @@ POST /x402/verify, POST /x402/settle, GET /x402/routes
 ### Admin (`/api/v1/admin`)
 Operator routes, gated by the admin middleware. They are registered in `main.go` (approximately lines 798-957) and `client_keys_admin.go`. Groups: tenant administration (`/tenants`, `/tenants/:id/usage`, `/tenants/:id/quotas`, suspend and unsuspend), fleet health, inbox, design partners, changelog subscribers, partnerships, recovery (`/recovery/:id/...`), notices and messages, metrics and client health, alerts, SLOs, IP rules, token audit, billing administration, and view-as impersonation.
 
+Tenant creation (operator session with the Admin role only):
+
+```
+POST   /api/v1/admin/tenants                            Create a tenant with no owner account
+```
+
+The body and answers are `POST /api/v1/tenants`'s (`{id, name, description?, home_region?}`, `201`, `409` for a taken id), except that `id` must match `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, the rule owner invitations and the client-key routes apply (`400 invalid_tenant` otherwise). The tenant route bills egress to the caller's tenant, which an operator session does not have; routes under `/api/v1/admin/` are exempt.
+
 Client keys, operator override (operator session with the Admin role only):
 
 ```
 POST   /api/v1/admin/tenants/:id/client-keys            Register a public P-256 JWK
 GET    /api/v1/admin/tenants/:id/client-keys            List a tenant's client keys
 DELETE /api/v1/admin/tenants/:id/client-keys/:kid       Revoke a client key (?cascade=true|false)
+PUT    /api/v1/admin/tenants/:id/client-key-source      Set a tenant's JWKS source (updated_by operator:<id>)
 GET    /api/v1/admin/tenants/:id/client-key-source      Show a tenant's JWKS source and last sync
 DELETE /api/v1/admin/tenants/:id/client-key-source      Stop a tenant's JWKS source
+POST   /api/v1/admin/tenants/:id/client-key-source/sync Sync now (once a minute, shared with the owner)
 POST   /api/v1/admin/tenants/:id/owner-invitations      Owner invitation for a tenant with no team admin
 DELETE /api/v1/admin/tenants/:id/owner-invitations      Withdraw pending owner invitations
 ```

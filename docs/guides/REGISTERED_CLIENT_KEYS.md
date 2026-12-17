@@ -302,6 +302,14 @@ sync's outcome.
   Revocation is permanent, so publish a new key rather than restoring an old one.
 - `DELETE …/client-key-source` stops syncing; registered keys stay.
 
+A tenant with no owner account (a service tenant) is set up by a platform
+operator on admin.all-source.xyz: **Tenants → Create tenant**
+(`POST /api/v1/admin/tenants`), then on the
+tenant's page **JWKS source → Set source** and **Sync now**. The operator
+routes are the same under `/api/v1/admin/tenants/$TENANT/client-key-source`
+and record `updated_by: operator:<id>`; owner and operator share the
+once-a-minute sync spacing.
+
 ## 7. Troubleshoot
 
 Every refusal has the body `{"error", "reason", "message"}`.

@@ -328,7 +328,9 @@ test.describe("Tenant detail page", () => {
       });
     });
     await page.route(`**/api/v1/admin/tenants/${TENANT_ID}/client-keys/*`, (route) => {
-      revokedKid = decodeURIComponent(route.request().url().split("/").pop() ?? "");
+      revokedKid = decodeURIComponent(
+        new URL(route.request().url()).pathname.split("/").pop() ?? ""
+      );
       const key = keys.find((k) => k.kid === revokedKid);
       if (key) {
         key.revoked = true;
