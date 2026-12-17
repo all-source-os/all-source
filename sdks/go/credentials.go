@@ -15,6 +15,14 @@ type CredentialProvider interface {
 	Bearer(ctx context.Context) (string, error)
 }
 
+// SingleUseCredentialProvider is a CredentialProvider that can mint a bearer
+// for exactly one request. Core spends a client assertion on its first
+// signing write (ADR-026), so signing writes ask a provider that caches
+// assertions for a fresh one.
+type SingleUseCredentialProvider interface {
+	SingleUseBearer(ctx context.Context) (string, error)
+}
+
 // CredentialProviderFunc adapts a function to a CredentialProvider.
 type CredentialProviderFunc func(ctx context.Context) (string, error)
 

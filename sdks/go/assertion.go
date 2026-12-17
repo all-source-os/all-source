@@ -124,6 +124,12 @@ func (p *ES256AssertionProvider) Bearer(_ context.Context) (string, error) {
 	return token, nil
 }
 
+// SingleUseBearer mints a fresh assertion that is never cached, so no later
+// request reuses its jti.
+func (p *ES256AssertionProvider) SingleUseBearer(_ context.Context) (string, error) {
+	return p.MintAt(p.now().Unix())
+}
+
 // MintAt mints an uncached assertion issued at iat (Unix seconds), for
 // fixtures that pin the clock. Requests should go through Bearer.
 func (p *ES256AssertionProvider) MintAt(iat int64) (string, error) {

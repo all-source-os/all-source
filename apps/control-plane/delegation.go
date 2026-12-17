@@ -53,7 +53,7 @@ type delegationClient struct {
 	// NewControlPlane to a closure over the tenant repository. nil
 	// means "single-region mode" — coreForTenant returns the default
 	// core unconditionally.
-	homeRegion func(tenantID string) string
+	homeRegion func(tenantID string) (string, error)
 	signToken  func(userID, tenantID string, role entities.Role) (string, error)
 	http       *http.Client
 }
@@ -104,7 +104,7 @@ func (d *delegationClient) addRegionalCore(region, rawURL string) error {
 // core regardless of tenant). The resolver may return an empty
 // string or an unknown region; coreForTenant treats both as "fall
 // back to default."
-func (d *delegationClient) setHomeRegionResolver(f func(tenantID string) string) {
+func (d *delegationClient) setHomeRegionResolver(f func(tenantID string) (string, error)) {
 	d.homeRegion = f
 }
 
@@ -122,8 +122,8 @@ func (d *delegationClient) coreForTenant(tenantID string) *url.URL {
 	if len(d.coreByRegion) == 0 || d.homeRegion == nil {
 		return d.core
 	}
-	region := d.homeRegion(tenantID)
-	if region == "" {
+	region, err := d.homeRegion(tenantID)
+	if err != nil || region == "" {
 		return d.core
 	}
 	if u, ok := d.coreByRegion[region]; ok {

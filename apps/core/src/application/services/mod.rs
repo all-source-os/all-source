@@ -17,6 +17,9 @@ pub mod consumer;
 // v2.0: Advanced features
 pub mod exactly_once;
 pub mod schema_evolution;
+// ADR-026: approval-gated signing
+#[cfg(feature = "server")]
+pub mod signing;
 
 // Re-exports for convenience
 pub use analytics::AnalyticsEngine;

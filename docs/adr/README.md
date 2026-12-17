@@ -31,6 +31,7 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [023](023-hosted-event-search.md) | Hosted Event Search Through the Gateway and the SDKs | Accepted | 2026-12-15 | 2026-12-16 (Core, control plane v153, allsource-embed; TS SDK 0.32.0) |
 | [024](024-chronis-roadmap-goals-bets-leases.md) | Chronis Roadmap: Goals, Bets, Confidence, Links and Leased Claims | Proposed | 2026-12-17 | unreleased |
 | [025](025-off-site-core-backup.md) | Off-Site Storage Backups of Hosted Core | Accepted; off in hosted production | 2026-12-16 | unreleased |
+| [026](026-approval-gated-signing.md) | Approval-Gated Signing in Core's KMS | Proposed | 2026-12-16 | unreleased |
 
 ## Format
 

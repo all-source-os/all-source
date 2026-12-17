@@ -383,14 +383,14 @@ func TestDelegationClient_CoreForTenant_RoutesByRegion(t *testing.T) {
 	}
 
 	// Resolver: tenants are pinned by ID prefix in this test.
-	d.setHomeRegionResolver(func(tenantID string) string {
+	d.setHomeRegionResolver(func(tenantID string) (string, error) {
 		switch {
 		case strings.HasPrefix(tenantID, "lhr-"):
-			return "lhr"
+			return "lhr", nil
 		case strings.HasPrefix(tenantID, "iad-"):
-			return "iad"
+			return "iad", nil
 		default:
-			return ""
+			return "", nil
 		}
 	})
 
@@ -407,7 +407,7 @@ func TestDelegationClient_CoreForTenant_FallsBackOnUnknownRegion(t *testing.T) {
 	if err := d.addRegionalCore("lhr", "http://core.lhr.test"); err != nil {
 		t.Fatal(err)
 	}
-	d.setHomeRegionResolver(func(_ string) string { return "atlantis" })
+	d.setHomeRegionResolver(func(_ string) (string, error) { return "atlantis", nil })
 
 	got := d.coreForTenant("acme")
 	if got.String() != "http://core.iad.test" {
@@ -422,7 +422,7 @@ func TestDelegationClient_CoreForTenant_FallsBackOnEmptyResolver(t *testing.T) {
 	}
 	// Resolver returns "" — same path as a tenant with no
 	// home_region in metadata (legacy rows pre-migration).
-	d.setHomeRegionResolver(func(_ string) string { return "" })
+	d.setHomeRegionResolver(func(_ string) (string, error) { return "", nil })
 
 	got := d.coreForTenant("legacy-tenant")
 	if got.String() != "http://core.iad.test" {

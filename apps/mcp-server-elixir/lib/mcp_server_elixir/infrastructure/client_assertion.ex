@@ -122,6 +122,17 @@ defmodule McpServerElixir.Infrastructure.ClientAssertion do
     :exit, reason -> {:error, {:client_assertion_unavailable, reason}}
   end
 
+  @doc """
+  A newly minted assertion that is never cached, so no later call reuses its
+  `jti`. Core spends one per signing write (ADR-026).
+  """
+  @spec single_use_bearer(GenServer.server()) :: {:ok, String.t()} | {:error, term()}
+  def single_use_bearer(server \\ __MODULE__) do
+    GenServer.call(server, :single_use_bearer)
+  catch
+    :exit, reason -> {:error, {:client_assertion_unavailable, reason}}
+  end
+
   @impl true
   def init([]), do: init(Application.get_env(:mcp_server_elixir, :client_assertion, []))
 
@@ -140,6 +151,10 @@ defmodule McpServerElixir.Infrastructure.ClientAssertion do
   def handle_call(:bearer, _from, state) do
     {token, _exp} = cached = fresh(state.signer, state.cached, System.os_time(:second))
     {:reply, {:ok, token}, %{state | cached: cached}}
+  end
+
+  def handle_call(:single_use_bearer, _from, state) do
+    {:reply, {:ok, mint_at(state.signer, System.os_time(:second))}, state}
   end
 
   # Keeps the private key out of crash reports and :sys.get_status/1.

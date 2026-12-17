@@ -233,6 +233,9 @@ pub async fn build_v1_router_with_role(
     super::read_cost::spawn_sweeper(&read_cost);
     let search_state =
         super::search_api::start(Arc::clone(&store), service_container.system_store());
+    let signing = service_container.signing();
+    spawn_signing_sweeper(&signing, role.clone(), http_metrics.clone());
+    let signing_state = super::signing_api::SigningApiState::new(signing);
     let app_state = AppState {
         store,
         auth_manager: auth_manager.clone(),
@@ -597,6 +600,7 @@ pub async fn build_v1_router_with_role(
         .route("/api/v1/sync/push", post(super::api::sync_push_handler));
 
     let app = app.merge(super::search_api::router(search_state));
+    let app = app.merge(super::signing_api::router(signing_state));
 
     let app = app
         .with_state(app_state.clone())
@@ -653,6 +657,41 @@ pub async fn build_v1_router_with_role(
     .layer(super::response_limit::compression())
 }
 
+/// Expires overdue signature requests once at boot, then every sweep
+/// interval, on the leader only: followers hold no signing state. Each tick
+/// also refreshes the per-tenant signing resident-event gauge.
+fn spawn_signing_sweeper(
+    signing: &crate::application::services::signing::SigningAvailability,
+    role: AtomicNodeRole,
+    metrics: Arc<crate::infrastructure::observability::metrics::MetricsRegistry>,
+) {
+    let Ok(service) = signing.service().cloned() else {
+        return;
+    };
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(service.sweep_interval());
+        loop {
+            tick.tick().await;
+            let gauge = &metrics.signing().tenant_resident_events;
+            for (tenant, events) in service.resident_events() {
+                gauge
+                    .with_label_values(&[
+                        &crate::infrastructure::memory::tenant_resident::fingerprint(&tenant),
+                    ])
+                    .set(i64::try_from(events).unwrap_or(i64::MAX));
+            }
+            if role.load().is_follower() {
+                continue;
+            }
+            match service.sweep_expired().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(expired = n, "signature requests expired"),
+                Err(e) => tracing::error!("signature request sweep failed: {e}"),
+            }
+        }
+    });
+}
+
 /// Write paths that should be rejected when running as a follower.
 const WRITE_PATHS: &[&str] = &[
     "/api/v1/events",
@@ -669,6 +708,8 @@ const WRITE_PATHS: &[&str] = &[
     "/api/v1/tenants",
     "/api/v1/webhooks",
     "/api/v1/demo/seed",
+    // Signing keys, grants and requests live only on the home Core's leader.
+    "/api/v1/signing",
 ];
 
 /// Returns true if this request is a write operation that should be blocked on followers.

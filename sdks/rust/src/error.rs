@@ -108,6 +108,18 @@ pub enum Error {
     #[error("search unavailable: {message}")]
     SearchUnavailable { message: String },
 
+    /// A signing call was refused (ADR-026). `code` is the answer's `error`
+    /// code, such as `digest_mismatch` or `signing_rate_limited`;
+    /// `retry_after` is the wait the answer asked for. Approve, reject and
+    /// cancel are never retried.
+    #[error("signing refused ({status} {code}): {message}")]
+    Signing {
+        status: u16,
+        code: String,
+        message: String,
+        retry_after: Option<Duration>,
+    },
+
     /// WebSocket transport error.
     #[cfg(feature = "ws")]
     #[error("WebSocket error: {0}")]
@@ -193,6 +205,7 @@ impl Error {
         match self {
             Error::RateLimited { retry_after, .. } => *retry_after,
             Error::SearchIndexBuilding { retry_after, .. } => Some(*retry_after),
+            Error::Signing { retry_after, .. } => *retry_after,
             _ => None,
         }
     }

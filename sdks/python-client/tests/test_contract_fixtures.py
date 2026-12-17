@@ -1,11 +1,16 @@
 """Every fixture in sdks/contract/fixtures: `queue_*` through both clients, the rest through the sync client."""
 
+import asyncio
+import inspect
+import json
+from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 import pytest
 from pytest_httpx import HTTPXMock
 
 from allsource_client import (
+    AllSourceAsyncClient,
     AllSourceClient,
     CircuitState,
     EntityState,
@@ -16,6 +21,8 @@ from allsource_client import (
     NotModified,
     ReadModelCommit,
     SearchCapacityError,
+    SignatureRequest,
+    SigningError,
     SyncCheckpoint,
     SyncDelete,
     SyncUpsert,
@@ -387,6 +394,142 @@ def search_capacity(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str
 
 
 
+_VECTOR = json.loads(
+    (Path(__file__).resolve().parents[3] / "apps/core/tests/fixtures/signing/longhand_skill_vector.json").read_text()
+)
+REQUEST_ID = "5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70"
+DIGEST = _VECTOR["payload_sha256"]
+PAYLOAD = _VECTOR["payload"].encode()
+SIGNATURE = _VECTOR["signature_base64"]
+FILE = {
+    "key_alias": "longhand-skills",
+    "payload_digest": DIGEST,
+    "payload_size": len(PAYLOAD),
+    "purpose": "longhand.skill.publish",
+    "subject": "pr-summary@1.2.0",
+    "on_behalf_of": {"subject": "user-7", "kind": "agent"},
+    "client_request_id": f"longhand.skill.publish:pr-summary@1.2.0:{DIGEST}",
+}
+APPROVER = {"subject": "user-admin-1", "display": "admin@longhand.example", "session_kind": "human"}
+
+
+def _approve(client: AllSourceClient) -> SignatureRequest:
+    return client.approve_signature_request(REQUEST_ID, payload_digest=DIGEST, payload=PAYLOAD, **APPROVER)
+
+
+def signing_file(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    filed = client.file_signature_request(**FILE)  # type: ignore[arg-type]
+    assert filed.created is True
+    assert (filed.request.state, filed.request.request_id) == ("pending", REQUEST_ID)
+    _only_request(httpx_mock, fx)
+
+
+def signing_file_idempotent(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    filed = client.file_signature_request(**FILE)  # type: ignore[arg-type]
+    assert filed.created is False
+    assert filed.request.request_id == REQUEST_ID
+    _only_request(httpx_mock, fx)
+
+
+def signing_get_issued(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    request = client.get_signature_request(REQUEST_ID)
+    assert (request.state, request.signature) == ("issued", SIGNATURE)
+    assert [h["type"] for h in request.history] == ["requested", "issued"]
+    _only_request(httpx_mock, fx)
+
+
+def signing_list(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    page = client.list_signature_requests(state="pending", purpose="longhand.skill.publish", limit=2)
+    assert len(page.requests) == 2
+    assert page.next == "MjAyNi0xMi0xNlQxMjowMDowMCswMDowMHw4YTJkNGY2MS0wYzNlLTRiOWEtYjdkNS0xOWUzYzZhMGY4NDI"
+    _only_request(httpx_mock, fx)
+
+
+def signing_approve(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    request = _approve(client)
+    assert (request.state, request.signature) == ("issued", SIGNATURE)
+    assert request.approver is not None and request.approver["session_kind"] == "human"
+    _only_request(httpx_mock, fx)
+
+
+def signing_reject(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    request = client.reject_signature_request(
+        REQUEST_ID, payload_digest=DIGEST, reason="wrong version", **APPROVER
+    )
+    assert (request.state, request.reason) == ("rejected", "wrong version")
+    _only_request(httpx_mock, fx)
+
+
+def signing_cancel(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    assert client.cancel_signature_request(REQUEST_ID).state == "cancelled"
+    _only_request(httpx_mock, fx)
+
+
+def signing_key_get(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    key = client.get_signing_key("longhand-skills")
+    assert (key.origin, key.public_key) == ("imported", "jJNlBvUdH2EUhjocuEqp7JiMyGS9t5sQxWLcJ2qwmSg=")
+    _only_request(httpx_mock, fx)
+
+
+def signing_keys_list(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    respond(httpx_mock, fx)
+    assert [k.alias for k in client.list_signing_keys()] == ["longhand-skills"]
+    _only_request(httpx_mock, fx)
+
+
+def _signing_refusal(code: str) -> Driver:
+    def run(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+        client._sleep = lambda _: pytest.fail(f"{code} must not be retried")
+        client._policy.breaker._threshold = 1
+        respond(httpx_mock, fx)
+        with pytest.raises(SigningError) as err:
+            _approve(client)
+        assert err.value.code == code
+        assert client.circuit_state() is CircuitState.CLOSED
+        _only_request(httpx_mock, fx)
+
+    return run
+
+
+def signing_pending_limit(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    client._sleep = lambda _: pytest.fail("signing_pending_limit must not be retried")
+    respond(httpx_mock, fx)
+    with pytest.raises(SigningError) as err:
+        client.file_signature_request(**FILE)  # type: ignore[arg-type]
+    assert err.value.code == "signing_pending_limit"
+    _only_request(httpx_mock, fx)
+
+
+def signing_rate_limited(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str, Any]) -> None:
+    sleeps: List[float] = []
+    client._sleep = sleeps.append
+    for exchange in fx["exchanges"]:
+        respond(httpx_mock, exchange)
+    filed = client.file_signature_request(**FILE)  # type: ignore[arg-type]
+    assert filed.created is True
+    assert sleeps == [1.0]
+    requests = httpx_mock.get_requests()
+    assert len(requests) == 2
+    for request, exchange in zip(requests, fx["exchanges"]):
+        assert_request(request, exchange)
+
+    limited = fx["exchanges"][0]
+    respond(httpx_mock, limited)
+    with pytest.raises(SigningError) as err:
+        _approve(client)
+    assert (err.value.code, err.value.retry_after) == ("signing_rate_limited", 1.0)
+    assert sleeps == [1.0], "approve is never retried"
+    assert len(httpx_mock.get_requests()) == 3
+
+
 DRIVERS: Dict[str, Driver] = {
     "entity_state": entity_state,
     "entity_state_as_of_valid": entity_state_as_of_valid,
@@ -404,6 +547,20 @@ DRIVERS: Dict[str, Driver] = {
     "search_hybrid": search_hybrid,
     "search_index_building": search_index_building,
     "search_semantic": search_semantic,
+    "signing_approve": signing_approve,
+    "signing_cancel": signing_cancel,
+    "signing_digest_mismatch": _signing_refusal("digest_mismatch"),
+    "signing_file": signing_file,
+    "signing_file_idempotent": signing_file_idempotent,
+    "signing_get_issued": signing_get_issued,
+    "signing_key_get": signing_key_get,
+    "signing_keys_list": signing_keys_list,
+    "signing_list": signing_list,
+    "signing_pending_limit": signing_pending_limit,
+    "signing_rate_limited": signing_rate_limited,
+    "signing_reject": signing_reject,
+    "signing_request_expired": _signing_refusal("request_expired"),
+    "signing_request_not_pending": _signing_refusal("request_not_pending"),
     "view_changes": view_changes,
     "view_changes_empty_after_wait": view_changes_empty_after_wait,
     "view_changes_reset": view_changes_reset,
@@ -454,3 +611,42 @@ async def test_queue_fixture(name: str, mode: str) -> None:
     assert len(script.requests) == len(script.exchanges), (
         f"served {len(script.requests)} of {len(script.exchanges)} exchanges"
     )
+
+
+class _AsyncDriven:
+    """Runs a sync fixture driver against `AllSourceAsyncClient`: coroutine
+    methods run to completion on `loop`, and a sync `_sleep` the driver installs
+    becomes the awaitable the async client expects. The async client has its
+    own send loop, so the no-retry rules are proven on it separately."""
+
+    def __init__(self, client: AllSourceAsyncClient, loop: asyncio.AbstractEventLoop) -> None:
+        object.__setattr__(self, "_client", client)
+        object.__setattr__(self, "_loop", loop)
+
+    def __getattr__(self, name: str) -> Any:
+        value = getattr(self._client, name)
+        if not inspect.iscoroutinefunction(value):
+            return value
+        return lambda *args, **kwargs: self._loop.run_until_complete(value(*args, **kwargs))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "_sleep":
+            sync_sleep = value
+
+            async def sleep(seconds: float) -> None:
+                sync_sleep(seconds)
+
+            value = sleep
+        setattr(self._client, name, value)
+
+
+@pytest.mark.parametrize("name", [n for n in fixture_names() if n.startswith("signing_")])
+def test_signing_fixture_async(name: str, httpx_mock: HTTPXMock) -> None:
+    fixture = load(name)
+    loop = asyncio.new_event_loop()
+    client = AllSourceAsyncClient(api_key="test-key", base_url=BASE_URL)
+    try:
+        DRIVERS[name](_AsyncDriven(client, loop), httpx_mock, fixture)  # type: ignore[arg-type]
+    finally:
+        loop.run_until_complete(client.close())
+        loop.close()

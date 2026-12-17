@@ -148,6 +148,7 @@ jobs:
       allsource-mcp: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.allsource-mcp == 'true' }}
       allsource-inspect: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.allsource-inspect == 'true' }}
       workflows: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.workflows == 'true' }}
+      signing: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.signing == 'true' }}
       # Container-related changes for downstream workflows
       core: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.rust == 'true' }}
       query-service: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.elixir == 'true' }}
@@ -220,6 +221,11 @@ jobs:
               - 'apps/core/**'
             workflows:
               - '.github/workflows/**'
+            signing:
+              - 'apps/core/**'
+              - 'apps/control-plane/**'
+              - 'tooling/signing-*/**'
+              - 'sdks/rust/**'
 
   # ============================================================================
   # Public web brand contract - logo backdrop must not drift with theme changes
@@ -696,6 +702,60 @@ jobs:
         run: cargo run --manifest-path tooling/tenant-isolation-check/Cargo.toml
 
   # ============================================================================
+  # Approval-gated signing: the full-stack proof and the signing-admin CLI.
+  # Both are standalone workspaces no other job compiles.
+  # ============================================================================
+  signing-e2e:
+    name: Signing End-to-End
+    needs: [workflow-lint, workflow-validate, changes]
+    if: needs.changes.outputs.signing == 'true' || needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Toolchain pinned by rust-toolchain.toml, as in rust-quality.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      # cache-on-failure keeps a timed-out cold build's progress, so a rerun
+      # finishes inside the step limit.
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            tooling/signing-e2e -> target
+            tooling/signing-admin -> target
+          cache-on-failure: true
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.12"
+          cache-dependency-path: apps/control-plane/go.sum
+
+      - name: Build Core
+        run: timeout -k 15 300 cargo build --locked --manifest-path apps/core/Cargo.toml --features multi-tenant --bin allsource-core
+
+      - name: Build gateway
+        working-directory: apps/control-plane
+        run: timeout -k 15 300 go build -o ../../target/e2e-control-plane .
+
+      - name: Build signing tooling
+        run: |
+          timeout -k 15 300 cargo build --locked --manifest-path tooling/signing-e2e/Cargo.toml
+          timeout -k 15 300 cargo test --locked --manifest-path tooling/signing-admin/Cargo.toml --no-run
+
+      - name: signing-admin tests
+        run: timeout -k 15 300 cargo test --locked --manifest-path tooling/signing-admin/Cargo.toml
+
+      - name: Signing end-to-end through gateway and Core
+        run: timeout -k 15 300 cargo run --locked --manifest-path tooling/signing-e2e/Cargo.toml
+
+  # ============================================================================
   # Prime MCP Quality Gates
   # ============================================================================
   prime-quality:
@@ -853,6 +913,12 @@ jobs:
       - name: Rust SDK clippy (queue)
         working-directory: sdks/rust
         run: cargo clippy --locked -p allsource --all-targets --features queue -- -D warnings
+
+      # Longhand builds the SDK with all three together; a match over Error
+      # can compile under each feature alone and still fail under the union.
+      - name: Rust SDK clippy (Longhand feature set)
+        working-directory: sdks/rust
+        run: cargo clippy --locked -p allsource --all-targets --features es256-assertion,gzip,queue -- -D warnings
 
       - name: Rust SDK tests
         working-directory: sdks/rust
@@ -1301,6 +1367,7 @@ jobs:
       - web-brand
       - admin-regional-pricing
       - rust-quality
+      - signing-e2e
       - prime-quality
       - better-auth-quality
       - sdk-quality
@@ -1354,6 +1421,7 @@ jobs:
             check_job "Web Brand Color" "${{ needs.web-brand.result }}" "${{ needs.changes.outputs.web == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Admin Regional Pricing" "${{ needs.admin-regional-pricing.result }}" "${{ needs.changes.outputs.web == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Rust Quality" "${{ needs.rust-quality.result }}" "${{ needs.changes.outputs.rust == 'true' || needs.changes.outputs.workflows == 'true' }}"
+            check_job "Signing End-to-End" "${{ needs.signing-e2e.result }}" "${{ needs.changes.outputs.signing == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Prime MCP Quality" "${{ needs.prime-quality.result }}" "${{ needs.changes.outputs.prime == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "better-auth-allsource Quality" "${{ needs.better-auth-quality.result }}" "${{ needs.changes.outputs.better-auth == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "SDK Quality" "${{ needs.sdk-quality.result }}" "${{ needs.changes.outputs.sdks == 'true' || needs.changes.outputs.workflows == 'true' }}"

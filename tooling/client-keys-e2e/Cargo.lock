@@ -7,6 +7,7 @@ name = "allsource"
 version = "0.31.1"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "futures-util",
  "jsonwebtoken",
  "reqwest",

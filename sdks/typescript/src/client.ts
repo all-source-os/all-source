@@ -94,6 +94,21 @@ import {
   searchResult,
   semanticQuery,
 } from "./search";
+import {
+  type ApproveSignatureRequestParams,
+  approveBody,
+  type FiledSignatureRequest,
+  type FileSignatureRequestParams,
+  fileBody,
+  type ListSignatureRequestsParams,
+  type RejectSignatureRequestParams,
+  rejectBody,
+  requestPath,
+  type SignatureRequest,
+  type SignatureRequestPage,
+  type SigningKey,
+  signingError,
+} from "./signing";
 import { EventStreamClient, encodeSegment } from "./ws";
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -648,6 +663,85 @@ export class AllSourceClient {
     const path = withQuery("/api/v1/search/semantic", semanticQuery(params));
     const res = await this.searchSend("GET", path);
     return searchResult(res.body, res.headers);
+  }
+
+  /**
+   * File a signature request over a payload's digest with a request key.
+   * `created` is `false` for an idempotent hit on a pending request. Honours
+   * `Retry-After` once on `signing_rate_limited`.
+   */
+  async fileSignatureRequest(params: FileSignatureRequestParams): Promise<FiledSignatureRequest> {
+    const res = await this.signingSend("POST", "/api/v1/signing/requests", fileBody(params), true);
+    return { request: res.body as SignatureRequest, created: res.status === 201 };
+  }
+
+  async getSignatureRequest(id: string): Promise<SignatureRequest> {
+    return (await this.signingSend("GET", requestPath(id))).body as SignatureRequest;
+  }
+
+  /** Requests oldest `requested_at` first; pass `next` back as `after`. */
+  async listSignatureRequests(params: ListSignatureRequestsParams = {}): Promise<SignatureRequestPage> {
+    const path = withQuery("/api/v1/signing/requests", params);
+    const body = (await this.signingSend("GET", path)).body as Partial<SignatureRequestPage>;
+    return { requests: body.requests ?? [], next: body.next ?? null };
+  }
+
+  /**
+   * Approve with an approve key, from a human session only: resends the exact
+   * payload and returns the issued request with its signature. Never retried.
+   */
+  async approveSignatureRequest(id: string, params: ApproveSignatureRequestParams): Promise<SignatureRequest> {
+    return (await this.signingSend("POST", requestPath(id, "approve"), approveBody(params))).body as SignatureRequest;
+  }
+
+  /** Reject with an approve key. Never retried. */
+  async rejectSignatureRequest(id: string, params: RejectSignatureRequestParams): Promise<SignatureRequest> {
+    return (await this.signingSend("POST", requestPath(id, "reject"), rejectBody(params))).body as SignatureRequest;
+  }
+
+  /** Cancel a pending request filed by this client. Never retried. */
+  async cancelSignatureRequest(id: string): Promise<SignatureRequest> {
+    return (await this.signingSend("POST", requestPath(id, "cancel"))).body as SignatureRequest;
+  }
+
+  async getSigningKey(alias: string): Promise<SigningKey> {
+    return (await this.signingSend("GET", `/api/v1/signing/keys/${encodeURIComponent(alias)}`)).body as SigningKey;
+  }
+
+  async listSigningKeys(): Promise<SigningKey[]> {
+    const body = (await this.signingSend("GET", "/api/v1/signing/keys")).body as { keys?: SigningKey[] };
+    return body.keys ?? [];
+  }
+
+  /**
+   * `send` for signing: no retries and no circuit breaker. Only filing
+   * (`retryRateLimitOnce`) resends once after `Retry-After` on
+   * `signing_rate_limited`; approve, reject and cancel must never repeat.
+   * Every write carries a fresh assertion: Core spends one per signing write
+   * and refuses a reused `jti` with `assertion_replayed`.
+   */
+  private async signingSend(
+    method: string,
+    path: string,
+    body?: unknown,
+    retryRateLimitOnce = false
+  ): Promise<RawResponse> {
+    let retried = false;
+    for (;;) {
+      try {
+        const auth = await this.authHeaders(method !== "GET");
+        return await this.attempt(method, path, { body }, auth, undefined);
+      } catch (error) {
+        if (!(error instanceof AllSourceError)) throw error;
+        const typed = signingError(error);
+        if (retryRateLimitOnce && !retried && typed.status === 429 && typed.code === "signing_rate_limited") {
+          retried = true;
+          await sleep(typed.retryAfterMs ?? 1_000);
+          continue;
+        }
+        throw typed;
+      }
+    }
   }
 
   /**
@@ -1217,13 +1311,13 @@ export class AllSourceClient {
     }
   }
 
-  private async authHeaders(): Promise<Record<string, string>> {
+  private async authHeaders(singleUse = false): Promise<Record<string, string>> {
     if (this.credential.kind === "static") {
       const { key } = this.credential;
       // The gateway reads only Authorization; the Query Service reads X-API-Key first.
       return { Authorization: `Bearer ${key}`, "X-API-Key": key };
     }
-    return { Authorization: `Bearer ${await resolveBearer(this.credential.provider)}` };
+    return { Authorization: `Bearer ${await resolveBearer(this.credential.provider, singleUse)}` };
   }
 
   private computeDelay(attempt: number): number {

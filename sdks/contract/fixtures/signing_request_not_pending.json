@@ -1,0 +1,27 @@
+{
+  "name": "signing_request_not_pending",
+  "description": "approveSignatureRequest as in signing_approve; the request is already terminal. 409 request_not_pending: the signing error with that code, one request, no retry.",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/signing/requests/5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70/approve",
+    "query": {},
+    "headers": {},
+    "body": {
+      "payload_digest": "389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+      "payload": "eyJkZXNjcmlwdGlvbiI6IlN1bW1hcmlzZSBhIHB1bGwgcmVxdWVzdCIsImZpbGVzIjpbeyJwYXRoIjoiU0tJTEwubWQiLCJzaGEyNTYiOiI5Zjg2ZDA4MTg4NGM3ZDY1OWEyZmVhYTBjNTVhZDAxNWEzYmY0ZjFiMmIwYjgyMmNkMTVkNmMxNWIwZjAwYTA4In1dLCJuYW1lIjoicHItc3VtbWFyeSIsInNsdWciOiJwci1zdW1tYXJ5IiwidmVyc2lvbiI6IjEuMi4wIiwid29ya3NwYWNlIjoibG9uZ2hhbmQifQ==",
+      "approver": {
+        "subject": "user-admin-1",
+        "display": "admin@longhand.example",
+        "session_kind": "human"
+      }
+    }
+  },
+  "response": {
+    "status": 409,
+    "headers": {},
+    "body": {
+      "error": "request_not_pending",
+      "message": "signature request is not pending"
+    }
+  }
+}

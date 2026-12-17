@@ -28,8 +28,8 @@ pub use encryption::{
 
 #[cfg(feature = "server")]
 pub use kms::{
-    EnvelopeEncryptedData, KeyAlgorithm, KeyMetadata, KeyPurpose, KeyStatus, KmsClient, KmsConfig,
-    KmsManager, KmsProvider, LocalKms,
+    EnvelopeEncryptedData, KeyAlgorithm, KeyMetadata, KeyOrigin, KeyPurpose, KeyStatus, KmsClient,
+    KmsConfig, KmsManager, KmsProvider, LocalKms, SigningSeed,
 };
 
 pub use adaptive_rate_limit::{

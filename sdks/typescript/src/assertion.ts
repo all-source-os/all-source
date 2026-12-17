@@ -156,6 +156,11 @@ export class Es256AssertionProvider {
     return (await this.inflight).token;
   }
 
+  /** A fresh assertion that is never cached, so no later call reuses its `jti`. */
+  async singleUseBearer(): Promise<string> {
+    return (await this.mint(nowSecs())).token;
+  }
+
   /** Mints an uncached assertion issued at `iat` (Unix seconds), for fixtures that pin the clock. */
   async mintAt(iat: number): Promise<string> {
     return (await this.mint(iat)).token;

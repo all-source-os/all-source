@@ -5,6 +5,8 @@
 //! Note: Stateless use cases (unit structs with no constructor) are not included
 //! in the container - they should be used directly via their static methods.
 
+#[cfg(feature = "server")]
+use crate::application::services::signing::{SigningAvailability, SigningError};
 use crate::application::use_cases::{
     AppendForkEventUseCase,
     BranchForkUseCase,
@@ -98,6 +100,9 @@ pub struct ServiceContainer {
     pub(super) config_repository: Option<Arc<EventSourcedConfigRepository>>,
     pub(super) system_store: Option<Arc<SystemMetadataStore>>,
     pub(super) consumer_registry: Option<Arc<ConsumerRegistry>>,
+
+    #[cfg(feature = "server")]
+    pub(super) signing: Option<SigningAvailability>,
 }
 
 impl ServiceContainer {
@@ -124,6 +129,8 @@ impl ServiceContainer {
             config_repository: None,
             system_store: None,
             consumer_registry: None,
+            #[cfg(feature = "server")]
+            signing: None,
         }
     }
 
@@ -196,6 +203,16 @@ impl ServiceContainer {
     /// Returns the durable consumer registry, if configured.
     pub fn consumer_registry(&self) -> Option<Arc<ConsumerRegistry>> {
         self.consumer_registry.clone()
+    }
+
+    /// Approval-gated signing, or why it is off.
+    #[cfg(feature = "server")]
+    pub fn signing(&self) -> SigningAvailability {
+        self.signing
+            .clone()
+            .unwrap_or(SigningAvailability::Unavailable(
+                SigningError::Unconfigured("signing is not wired in this Core"),
+            ))
     }
 
     /// Returns true if event-sourced system repositories are configured.

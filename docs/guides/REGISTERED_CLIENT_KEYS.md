@@ -310,6 +310,18 @@ routes are the same under `/api/v1/admin/tenants/$TENANT/client-key-source`
 and record `updated_by: operator:<id>`; owner and operator share the
 once-a-minute sync spacing.
 
+## Signing grants
+
+A registered client key's ADR-022 scopes do not cover signing. To file or
+approve signature requests ([approval-gated signing](APPROVAL_GATED_SIGNING.md)),
+the owner grants the key a role in Core with `tooling/signing-admin`, naming
+its `client_id` and its `kid` (the JWK thumbprint). A grant belongs to one
+thumbprint: after rotating a key (section 5), the owner grants the new
+thumbprint before the old one is revoked, or signing calls from the new key
+answer `403 signing_role_required`. Cancel matches by `client_id`, so the
+rotated key still cancels requests its predecessor filed. See the
+[signing KMS runbook](../runbooks/SIGNING_KMS.md#5-grants).
+
 ## 7. Troubleshoot
 
 Every refusal has the body `{"error", "reason", "message"}`.

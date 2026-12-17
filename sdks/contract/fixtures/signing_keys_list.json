@@ -1,0 +1,29 @@
+{
+  "name": "signing_keys_list",
+  "description": "listSigningKeys(). The SDK returns the keys array.",
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/signing/keys",
+    "query": {},
+    "headers": {},
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "keys": [
+        {
+          "key_id": "0f9b6c2e-7a41-4d58-9e13-b5c8a2d7e604",
+          "alias": "longhand-skills",
+          "algorithm": "Ed25519",
+          "status": "active",
+          "origin": "imported",
+          "public_key": "jJNlBvUdH2EUhjocuEqp7JiMyGS9t5sQxWLcJ2qwmSg=",
+          "created_by": "decebal",
+          "created_at": "2026-12-16T11:00:00Z"
+        }
+      ]
+    }
+  }
+}

@@ -1,11 +1,14 @@
 /// Key Management System (KMS) Integration
 ///
-/// Provides local key management for encryption operations.
-/// Uses in-process key storage with AES-GCM encryption.
+/// Provides local key management: AES-GCM keys for encryption and Ed25519
+/// keys for signing. Every key belongs to one tenant; another tenant's key
+/// reads as not found. The KMS keeps no storage of its own: a caller that
+/// needs keys to survive a restart records them and restores them.
 use crate::error::{AllSourceError, Result};
-use dashmap::DashMap;
+use dashmap::{DashMap, mapref::entry::Entry};
+use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, fmt, sync::Arc};
 
 /// KMS provider type
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -46,7 +49,10 @@ pub struct KeyMetadata {
     /// Key ID
     pub key_id: String,
 
-    /// Key alias/name
+    /// Owning tenant
+    pub tenant_id: String,
+
+    /// Key alias/name, unique per tenant
     pub alias: String,
 
     /// Key purpose
@@ -54,6 +60,12 @@ pub struct KeyMetadata {
 
     /// Key algorithm
     pub algorithm: KeyAlgorithm,
+
+    /// Generated in the KMS or imported from a supplied seed
+    pub origin: KeyOrigin,
+
+    /// Ed25519 public key (32 bytes); `None` for symmetric keys
+    pub public_key: Option<Vec<u8>>,
 
     /// Creation timestamp
     pub created_at: chrono::DateTime<chrono::Utc>,
@@ -87,30 +99,80 @@ pub enum KeyAlgorithm {
     Ed25519,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyOrigin {
+    Created,
+    Imported,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum KeyStatus {
     Active,
+    Disabled,
     Rotating,
     Deprecated,
     Destroyed,
 }
 
+/// A 32-byte Ed25519 seed. Its `Debug` output never shows the bytes.
+#[derive(Clone)]
+pub struct SigningSeed([u8; 32]);
+
+impl SigningSeed {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let seed: [u8; 32] = bytes.try_into().map_err(|_| {
+            AllSourceError::ValidationError(format!(
+                "Ed25519 seed must be 32 bytes, got {}",
+                bytes.len()
+            ))
+        })?;
+        Ok(Self(seed))
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SigningSeed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SigningSeed(<redacted>)")
+    }
+}
+
 /// KMS client trait
 #[async_trait::async_trait]
 pub trait KmsClient: Send + Sync {
-    /// Create a new key
+    /// Create a new key for `tenant_id`; an Ed25519 seed comes from the OS RNG
     async fn create_key(
         &self,
+        tenant_id: &str,
         alias: String,
         purpose: KeyPurpose,
         algorithm: KeyAlgorithm,
     ) -> Result<KeyMetadata>;
 
-    /// Get key metadata
-    async fn get_key(&self, key_id: &str) -> Result<KeyMetadata>;
+    /// Store a supplied Ed25519 seed as a key of `tenant_id`
+    async fn import_key(
+        &self,
+        tenant_id: &str,
+        alias: String,
+        purpose: KeyPurpose,
+        seed: SigningSeed,
+    ) -> Result<KeyMetadata>;
 
-    /// List all keys
-    async fn list_keys(&self) -> Result<Vec<KeyMetadata>>;
+    /// Get key metadata
+    async fn get_key(&self, tenant_id: &str, key_id: &str) -> Result<KeyMetadata>;
+
+    /// List the tenant's keys
+    async fn list_keys(&self, tenant_id: &str) -> Result<Vec<KeyMetadata>>;
+
+    /// Pure Ed25519 (RFC 8032) signature over `payload`, no prehash
+    async fn sign(&self, tenant_id: &str, key_id: &str, payload: &[u8]) -> Result<Vec<u8>>;
+
+    /// The 32-byte Ed25519 public key
+    async fn public_key(&self, tenant_id: &str, key_id: &str) -> Result<Vec<u8>>;
 
     /// Encrypt data using KMS
     async fn encrypt(&self, key_id: &str, plaintext: &[u8]) -> Result<Vec<u8>>;
@@ -122,32 +184,172 @@ pub trait KmsClient: Send + Sync {
     async fn rotate_key(&self, key_id: &str) -> Result<KeyMetadata>;
 
     /// Disable key
-    async fn disable_key(&self, key_id: &str) -> Result<()>;
+    async fn disable_key(&self, tenant_id: &str, key_id: &str) -> Result<()>;
 
     /// Enable key
-    async fn enable_key(&self, key_id: &str) -> Result<()>;
+    async fn enable_key(&self, tenant_id: &str, key_id: &str) -> Result<()>;
 
     /// Generate data encryption key (for envelope encryption)
     async fn generate_data_key(&self, key_id: &str) -> Result<(Vec<u8>, Vec<u8>)>;
 }
 
-/// Local KMS implementation (for testing/development)
+/// Local KMS implementation
 pub struct LocalKms {
     keys: Arc<DashMap<String, StoredKey>>,
+    /// `(tenant_id, alias)` -> key_id; reserved before a key is inserted
+    aliases: Arc<DashMap<(String, String), String>>,
     config: KmsConfig,
 }
 
 struct StoredKey {
     metadata: KeyMetadata,
-    key_material: Vec<u8>,
+    material: KeyMaterial,
+}
+
+enum KeyMaterial {
+    Symmetric(Vec<u8>),
+    Ed25519(SigningKey),
+}
+
+fn key_not_found(key_id: &str) -> AllSourceError {
+    AllSourceError::EntityNotFound(format!("Key {key_id} not found"))
+}
+
+fn refuse_ed25519(stored: &StoredKey) -> Result<()> {
+    if matches!(stored.material, KeyMaterial::Ed25519(_)) {
+        return Err(AllSourceError::ValidationError(
+            "Ed25519 keys only sign".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn random_bytes(len: usize) -> Vec<u8> {
+    use aes_gcm::aead::{OsRng, rand_core::RngCore};
+    let mut bytes = vec![0u8; len];
+    RngCore::fill_bytes(&mut OsRng, &mut bytes);
+    bytes
 }
 
 impl LocalKms {
     pub fn new(config: KmsConfig) -> Self {
         Self {
             keys: Arc::new(DashMap::new()),
+            aliases: Arc::new(DashMap::new()),
             config,
         }
+    }
+
+    fn insert(
+        &self,
+        tenant_id: &str,
+        alias: String,
+        purpose: KeyPurpose,
+        algorithm: KeyAlgorithm,
+        origin: KeyOrigin,
+        material: KeyMaterial,
+    ) -> Result<KeyMetadata> {
+        let key_id = uuid::Uuid::new_v4().to_string();
+        match self.aliases.entry((tenant_id.to_string(), alias.clone())) {
+            Entry::Occupied(_) => {
+                return Err(AllSourceError::ValidationError(format!(
+                    "Key alias {alias} already exists"
+                )));
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(key_id.clone());
+            }
+        }
+
+        let public_key = match &material {
+            KeyMaterial::Ed25519(signing) => Some(signing.verifying_key().to_bytes().to_vec()),
+            KeyMaterial::Symmetric(_) => None,
+        };
+        let metadata = KeyMetadata {
+            key_id: key_id.clone(),
+            tenant_id: tenant_id.to_string(),
+            alias,
+            purpose,
+            algorithm,
+            origin,
+            public_key,
+            created_at: chrono::Utc::now(),
+            last_rotated: None,
+            status: KeyStatus::Active,
+            version: 1,
+        };
+        self.keys.insert(
+            key_id,
+            StoredKey {
+                metadata: metadata.clone(),
+                material,
+            },
+        );
+        Ok(metadata)
+    }
+
+    /// Loads an Ed25519 key a caller recorded earlier, under its original
+    /// id, alias and origin. Refused when the id or the alias is taken.
+    pub fn restore_ed25519(&self, metadata: KeyMetadata, seed: &SigningSeed) -> Result<()> {
+        let key_id = metadata.key_id.clone();
+        match self
+            .aliases
+            .entry((metadata.tenant_id.clone(), metadata.alias.clone()))
+        {
+            Entry::Occupied(_) => {
+                return Err(AllSourceError::ValidationError(format!(
+                    "Key alias {} already exists",
+                    metadata.alias
+                )));
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(key_id.clone());
+            }
+        }
+        let signing = SigningKey::from_bytes(seed.as_bytes());
+        let metadata = KeyMetadata {
+            algorithm: KeyAlgorithm::Ed25519,
+            public_key: Some(signing.verifying_key().to_bytes().to_vec()),
+            ..metadata
+        };
+        self.keys.insert(
+            key_id,
+            StoredKey {
+                metadata,
+                material: KeyMaterial::Ed25519(signing),
+            },
+        );
+        Ok(())
+    }
+
+    fn owned(
+        &self,
+        tenant_id: &str,
+        key_id: &str,
+    ) -> Result<dashmap::mapref::one::Ref<'_, String, StoredKey>> {
+        self.keys
+            .get(key_id)
+            .filter(|stored| stored.metadata.tenant_id == tenant_id)
+            .ok_or_else(|| key_not_found(key_id))
+    }
+
+    fn set_status(&self, tenant_id: &str, key_id: &str, status: KeyStatus) -> Result<()> {
+        let mut stored = self
+            .keys
+            .get_mut(key_id)
+            .filter(|stored| stored.metadata.tenant_id == tenant_id)
+            .ok_or_else(|| key_not_found(key_id))?;
+        stored.metadata.status = status;
+        Ok(())
+    }
+
+    fn symmetric_key(
+        &self,
+        key_id: &str,
+    ) -> Result<dashmap::mapref::one::Ref<'_, String, StoredKey>> {
+        let stored = self.keys.get(key_id).ok_or_else(|| key_not_found(key_id))?;
+        refuse_ed25519(&stored)?;
+        Ok(stored)
     }
 }
 
@@ -155,25 +357,17 @@ impl LocalKms {
 impl KmsClient for LocalKms {
     async fn create_key(
         &self,
+        tenant_id: &str,
         alias: String,
         purpose: KeyPurpose,
         algorithm: KeyAlgorithm,
     ) -> Result<KeyMetadata> {
-        let key_id = uuid::Uuid::new_v4().to_string();
-
-        // Generate key material based on algorithm
-        let key_material = match algorithm {
-            KeyAlgorithm::Aes256Gcm => {
-                let mut key = vec![0u8; 32];
-                use aes_gcm::aead::{OsRng, rand_core::RngCore};
-                RngCore::fill_bytes(&mut OsRng, &mut key);
-                key
-            }
-            KeyAlgorithm::Aes128Gcm => {
-                let mut key = vec![0u8; 16];
-                use aes_gcm::aead::{OsRng, rand_core::RngCore};
-                RngCore::fill_bytes(&mut OsRng, &mut key);
-                key
+        let material = match algorithm {
+            KeyAlgorithm::Aes256Gcm => KeyMaterial::Symmetric(random_bytes(32)),
+            KeyAlgorithm::Aes128Gcm => KeyMaterial::Symmetric(random_bytes(16)),
+            KeyAlgorithm::Ed25519 => {
+                let seed = SigningSeed::from_bytes(&random_bytes(32))?;
+                KeyMaterial::Ed25519(SigningKey::from_bytes(seed.as_bytes()))
             }
             _ => {
                 return Err(AllSourceError::ValidationError(format!(
@@ -181,50 +375,78 @@ impl KmsClient for LocalKms {
                 )));
             }
         };
-
-        let metadata = KeyMetadata {
-            key_id: key_id.clone(),
+        self.insert(
+            tenant_id,
             alias,
             purpose,
             algorithm,
-            created_at: chrono::Utc::now(),
-            last_rotated: None,
-            status: KeyStatus::Active,
-            version: 1,
-        };
-
-        let stored_key = StoredKey {
-            metadata: metadata.clone(),
-            key_material,
-        };
-
-        self.keys.insert(key_id, stored_key);
-
-        Ok(metadata)
+            KeyOrigin::Created,
+            material,
+        )
     }
 
-    async fn get_key(&self, key_id: &str) -> Result<KeyMetadata> {
-        self.keys
-            .get(key_id)
-            .map(|entry| entry.value().metadata.clone())
-            .ok_or_else(|| AllSourceError::ValidationError(format!("Key {key_id} not found")))
+    async fn import_key(
+        &self,
+        tenant_id: &str,
+        alias: String,
+        purpose: KeyPurpose,
+        seed: SigningSeed,
+    ) -> Result<KeyMetadata> {
+        self.insert(
+            tenant_id,
+            alias,
+            purpose,
+            KeyAlgorithm::Ed25519,
+            KeyOrigin::Imported,
+            KeyMaterial::Ed25519(SigningKey::from_bytes(seed.as_bytes())),
+        )
     }
 
-    async fn list_keys(&self) -> Result<Vec<KeyMetadata>> {
+    async fn get_key(&self, tenant_id: &str, key_id: &str) -> Result<KeyMetadata> {
+        Ok(self.owned(tenant_id, key_id)?.metadata.clone())
+    }
+
+    async fn list_keys(&self, tenant_id: &str) -> Result<Vec<KeyMetadata>> {
         Ok(self
             .keys
             .iter()
+            .filter(|entry| entry.value().metadata.tenant_id == tenant_id)
             .map(|entry| entry.value().metadata.clone())
             .collect())
+    }
+
+    async fn sign(&self, tenant_id: &str, key_id: &str, payload: &[u8]) -> Result<Vec<u8>> {
+        let stored = self.owned(tenant_id, key_id)?;
+        let KeyMaterial::Ed25519(signing) = &stored.material else {
+            return Err(AllSourceError::ValidationError(format!(
+                "Key {key_id} is not an Ed25519 key"
+            )));
+        };
+        if stored.metadata.status != KeyStatus::Active {
+            return Err(AllSourceError::ValidationError(format!(
+                "Key {key_id} is not active"
+            )));
+        }
+        Ok(signing.sign(payload).to_bytes().to_vec())
+    }
+
+    async fn public_key(&self, tenant_id: &str, key_id: &str) -> Result<Vec<u8>> {
+        let stored = self.owned(tenant_id, key_id)?;
+        match &stored.material {
+            KeyMaterial::Ed25519(signing) => Ok(signing.verifying_key().to_bytes().to_vec()),
+            KeyMaterial::Symmetric(_) => Err(AllSourceError::ValidationError(format!(
+                "Key {key_id} is not an Ed25519 key"
+            ))),
+        }
     }
 
     async fn encrypt(&self, key_id: &str, plaintext: &[u8]) -> Result<Vec<u8>> {
         use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 
-        let stored_key = self
-            .keys
-            .get(key_id)
-            .ok_or_else(|| AllSourceError::ValidationError(format!("Key {key_id} not found")))?;
+        let stored_key = self.symmetric_key(key_id)?;
+        let KeyMaterial::Symmetric(key_material) = &stored_key.material else {
+            unreachable!("symmetric_key refuses Ed25519");
+        };
 
         if stored_key.metadata.status != KeyStatus::Active {
             return Err(AllSourceError::ValidationError(
@@ -232,7 +454,7 @@ impl KmsClient for LocalKms {
             ));
         }
 
-        let cipher = Aes256Gcm::new_from_slice(&stored_key.key_material)
+        let cipher = Aes256Gcm::new_from_slice(key_material)
             .map_err(|e| AllSourceError::ValidationError(format!("Invalid key: {e}")))?;
 
         // Generate nonce
@@ -256,18 +478,18 @@ impl KmsClient for LocalKms {
     async fn decrypt(&self, key_id: &str, ciphertext_with_nonce: &[u8]) -> Result<Vec<u8>> {
         use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 
+        let stored_key = self.symmetric_key(key_id)?;
+        let KeyMaterial::Symmetric(key_material) = &stored_key.material else {
+            unreachable!("symmetric_key refuses Ed25519");
+        };
+
         if ciphertext_with_nonce.len() < 12 {
             return Err(AllSourceError::ValidationError(
                 "Invalid ciphertext".to_string(),
             ));
         }
 
-        let stored_key = self
-            .keys
-            .get(key_id)
-            .ok_or_else(|| AllSourceError::ValidationError(format!("Key {key_id} not found")))?;
-
-        let cipher = Aes256Gcm::new_from_slice(&stored_key.key_material)
+        let cipher = Aes256Gcm::new_from_slice(key_material)
             .map_err(|e| AllSourceError::ValidationError(format!("Invalid key: {e}")))?;
 
         // Extract nonce and ciphertext
@@ -283,48 +505,29 @@ impl KmsClient for LocalKms {
         let mut stored_key = self
             .keys
             .get_mut(key_id)
-            .ok_or_else(|| AllSourceError::ValidationError(format!("Key {key_id} not found")))?;
+            .ok_or_else(|| key_not_found(key_id))?;
+        refuse_ed25519(&stored_key)?;
 
-        // Generate new key material
-        let new_key_material = {
-            let mut key = vec![0u8; 32];
-            use aes_gcm::aead::{OsRng, rand_core::RngCore};
-            RngCore::fill_bytes(&mut OsRng, &mut key);
-            key
-        };
-
-        stored_key.key_material = new_key_material;
+        stored_key.material = KeyMaterial::Symmetric(random_bytes(32));
         stored_key.metadata.version += 1;
         stored_key.metadata.last_rotated = Some(chrono::Utc::now());
 
         Ok(stored_key.metadata.clone())
     }
 
-    async fn disable_key(&self, key_id: &str) -> Result<()> {
-        let mut stored_key = self
-            .keys
-            .get_mut(key_id)
-            .ok_or_else(|| AllSourceError::ValidationError(format!("Key {key_id} not found")))?;
-
-        stored_key.metadata.status = KeyStatus::Deprecated;
-        Ok(())
+    async fn disable_key(&self, tenant_id: &str, key_id: &str) -> Result<()> {
+        self.set_status(tenant_id, key_id, KeyStatus::Disabled)
     }
 
-    async fn enable_key(&self, key_id: &str) -> Result<()> {
-        let mut stored_key = self
-            .keys
-            .get_mut(key_id)
-            .ok_or_else(|| AllSourceError::ValidationError(format!("Key {key_id} not found")))?;
-
-        stored_key.metadata.status = KeyStatus::Active;
-        Ok(())
+    async fn enable_key(&self, tenant_id: &str, key_id: &str) -> Result<()> {
+        self.set_status(tenant_id, key_id, KeyStatus::Active)
     }
 
     async fn generate_data_key(&self, key_id: &str) -> Result<(Vec<u8>, Vec<u8>)> {
+        drop(self.symmetric_key(key_id)?);
+
         // Generate data encryption key
-        let mut dek = vec![0u8; 32];
-        use aes_gcm::aead::{OsRng, rand_core::RngCore};
-        RngCore::fill_bytes(&mut OsRng, &mut dek);
+        let dek = random_bytes(32);
 
         // Encrypt DEK with master key
         let encrypted_dek = self.encrypt(key_id, &dek).await?;
@@ -429,6 +632,8 @@ pub struct EnvelopeEncryptedData {
 mod tests {
     use super::*;
 
+    const TENANT: &str = "tenant-a";
+
     #[tokio::test]
     async fn test_local_kms_create_key() {
         let config = KmsConfig::default();
@@ -436,6 +641,7 @@ mod tests {
 
         let metadata = kms
             .create_key(
+                TENANT,
                 "test-key".to_string(),
                 KeyPurpose::DataEncryption,
                 KeyAlgorithm::Aes256Gcm,
@@ -455,6 +661,7 @@ mod tests {
 
         let key = kms
             .create_key(
+                TENANT,
                 "test-key".to_string(),
                 KeyPurpose::DataEncryption,
                 KeyAlgorithm::Aes256Gcm,
@@ -476,6 +683,7 @@ mod tests {
 
         let key = kms
             .create_key(
+                TENANT,
                 "test-key".to_string(),
                 KeyPurpose::DataEncryption,
                 KeyAlgorithm::Aes256Gcm,
@@ -497,6 +705,7 @@ mod tests {
         let master_key = manager
             .client()
             .create_key(
+                TENANT,
                 "master-key".to_string(),
                 KeyPurpose::DataEncryption,
                 KeyAlgorithm::Aes256Gcm,
@@ -524,6 +733,7 @@ mod tests {
 
         let key = kms
             .create_key(
+                TENANT,
                 "test-key".to_string(),
                 KeyPurpose::DataEncryption,
                 KeyAlgorithm::Aes256Gcm,
@@ -532,17 +742,17 @@ mod tests {
             .unwrap();
 
         // Disable key
-        kms.disable_key(&key.key_id).await.unwrap();
-        let metadata = kms.get_key(&key.key_id).await.unwrap();
-        assert_eq!(metadata.status, KeyStatus::Deprecated);
+        kms.disable_key(TENANT, &key.key_id).await.unwrap();
+        let metadata = kms.get_key(TENANT, &key.key_id).await.unwrap();
+        assert_eq!(metadata.status, KeyStatus::Disabled);
 
         // Try to encrypt with disabled key (should fail)
         let result = kms.encrypt(&key.key_id, b"test").await;
         assert!(result.is_err());
 
         // Enable key
-        kms.enable_key(&key.key_id).await.unwrap();
-        let metadata = kms.get_key(&key.key_id).await.unwrap();
+        kms.enable_key(TENANT, &key.key_id).await.unwrap();
+        let metadata = kms.get_key(TENANT, &key.key_id).await.unwrap();
         assert_eq!(metadata.status, KeyStatus::Active);
 
         // Should work now

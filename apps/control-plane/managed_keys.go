@@ -327,6 +327,9 @@ func managedScope(c *gin.Context) string {
 	if clientKeySelfRoute(method, path) {
 		return clientKeySelfScope
 	}
+	if isSigningRequestRoute(path) {
+		return signingRouteScope
+	}
 	if method == http.MethodGet {
 		switch {
 		case path == queryEventsPath, path == "/api/v1/event-feed", strings.HasPrefix(path, "/api/v1/entities/"), path == statsAPIPath, path == readCostsAPIPath, path == streamsAPIPath:

@@ -82,6 +82,34 @@ impl LedgerMetrics {
     }
 }
 
+/// Approval-gated signing (ADR-026). Registered on first use, because only
+/// a Core with signing configured records it.
+pub struct SigningMetrics {
+    /// Resident events of the `kms`, `signing_grant` and `signature`
+    /// domains per tenant fingerprint. These domains are verbatim; 100,000
+    /// for one tenant calls for a retention decision.
+    pub tenant_resident_events: IntGaugeVec,
+}
+
+impl SigningMetrics {
+    fn register(registry: &Registry) -> Self {
+        let metrics = Self {
+            tenant_resident_events: IntGaugeVec::new(
+                Opts::new(
+                    "allsource_signing_tenant_resident_events",
+                    "Resident signing system events (keys, grants, requests) of each tenant, by tenant fingerprint",
+                ),
+                &["tenant_fp"],
+            )
+            .unwrap(),
+        };
+        registry
+            .register(Box::new(metrics.tenant_resident_events.clone()))
+            .unwrap();
+        metrics
+    }
+}
+
 /// Event search series (ADR-023). Registered on first use, because only a
 /// Core that serves search records them.
 pub struct SearchMetrics {
@@ -490,6 +518,7 @@ pub struct MetricsRegistry {
     ledger: OnceLock<LedgerMetrics>,
     read_cost: OnceLock<ReadCostMetrics>,
     search: OnceLock<SearchMetrics>,
+    signing: OnceLock<SigningMetrics>,
     read_model_trim: OnceLock<ReadModelTrimMetrics>,
     read_model_restore: OnceLock<ReadModelRestoreMetrics>,
     views: OnceLock<ViewMetrics>,
@@ -1273,6 +1302,7 @@ impl MetricsRegistry {
             ledger: OnceLock::new(),
             read_cost: OnceLock::new(),
             search: OnceLock::new(),
+            signing: OnceLock::new(),
             read_model_trim: OnceLock::new(),
             read_model_restore: OnceLock::new(),
             views: OnceLock::new(),
@@ -1364,6 +1394,12 @@ impl MetricsRegistry {
     pub fn read_cost(&self) -> &ReadCostMetrics {
         self.read_cost
             .get_or_init(|| ReadCostMetrics::register(&self.registry))
+    }
+
+    /// The signing series, registered with this registry on the first call.
+    pub fn signing(&self) -> &SigningMetrics {
+        self.signing
+            .get_or_init(|| SigningMetrics::register(&self.registry))
     }
 
     /// The event search series, registered with this registry on the first call.
