@@ -4,8 +4,8 @@ use chrono::Utc;
 
 use crate::{
     application::{
-        add_dependency, approve_task, archive_task, claim_task, complete_task, create_task,
-        edit_task,
+        add_dependency, approve_task, archive_task, bet_task, claim_task, complete_task,
+        create_task, edit_task,
         filter_tasks::{self, ArchivedScope, ClaimState, TaskFilter},
         get_task, link_task, list_tasks, migrate_beads, release_task, remove_dependency,
         renew_task, reparent_task, sync_http,
@@ -25,10 +25,11 @@ use crate::{
     outln,
     presentation::{
         cli::{
-            ArchiveArgs, Command, DepCommands, Depth, LinkCommands, OutputFormat, PrimeArgs,
-            PrimeCommands, TaskCommands,
+            ArchiveArgs, BetCommands, Command, DepCommands, Depth, LinkCommands, OutputFormat,
+            PrimeArgs, PrimeCommands, TaskCommands,
         },
         output::{print_task_json, print_task_table, print_task_tsv},
+        presence::TerminalPresence,
         toon,
     },
 };
@@ -397,6 +398,19 @@ pub async fn dispatch(
                 if let Some(confidence) = task.confidence {
                     outln!("Confidence: {confidence}");
                 }
+                if task.level == Some(crate::domain::task::Level::Bet) {
+                    match (&task.bet_placed_by, &task.bet_unplaced_reason) {
+                        (Some(by), _) => {
+                            let at = task
+                                .bet_placed_at
+                                .map(|at| format!(" at {}", WriterTime::from_datetime(at)))
+                                .unwrap_or_default();
+                            outln!("Placement: placed by {by}{at}");
+                        }
+                        (None, Some(reason)) => outln!("Placement: candidate ({reason})"),
+                        (None, None) => outln!("Placement: candidate"),
+                    }
+                }
                 outln!("Title: {}", task.title);
                 if let Some(ref desc) = task.description {
                     outln!("Description: {desc}");
@@ -647,6 +661,33 @@ pub async fn dispatch(
                         print!("{}", toon::action("unlinked", &a.id));
                     } else {
                         outln!("Unlinked task {} from {}", a.id, a.target);
+                    }
+                }
+            }
+        }
+        Command::Bet(args) => {
+            let human = crate::infrastructure::human_label();
+            let agent = crate::infrastructure::agent_id();
+            let actor = bet_task::BetActor {
+                human: &human,
+                agent_id: &agent,
+            };
+            let mut presence = TerminalPresence;
+            match &args.subcommand {
+                BetCommands::Place(a) => {
+                    bet_task::place_bet(repo, &mut presence, &a.id, &actor).await?;
+                    if toon_mode {
+                        print!("{}", toon::action("bet", &a.id));
+                    } else {
+                        outln!("Placed bet {} (by {human})", a.id);
+                    }
+                }
+                BetCommands::Withdraw(a) => {
+                    bet_task::withdraw_bet(repo, &mut presence, &a.id, &a.reason, &actor).await?;
+                    if toon_mode {
+                        print!("{}", toon::action("withdrawn", &a.id));
+                    } else {
+                        outln!("Withdrew bet {} (by {human})", a.id);
                     }
                 }
             }

@@ -845,6 +845,7 @@ dependencies = [
  "divan",
  "futures-util",
  "fuzzy-matcher",
+ "gethostname",
  "hotpath",
  "iai-callgrind",
  "jsonwebtoken",

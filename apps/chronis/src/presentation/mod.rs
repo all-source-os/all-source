@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod dispatch;
 pub mod output;
+pub mod presence;
 pub mod shared;
 pub mod term;
 pub mod toon;

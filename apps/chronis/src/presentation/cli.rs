@@ -44,6 +44,7 @@ use crate::domain::{
           cn unarchive [ids..]     Restore archived tasks\n  \
           cn dep add|remove        Manage blockers\n  \
           cn link add|remove       Link a task to a repo file or https URL (--kind)\n  \
+          cn bet place|withdraw    Place a rock bet / withdraw it (--reason); human at a terminal only\n  \
           cn sync                  Sync events with remote Core\n  \
           cn tui                   Interactive TUI\n  \
           cn serve                 Web viewer\n\n\
@@ -116,6 +117,9 @@ pub enum Command {
 
     /// Manage links from a record to ADRs, reports, docs and PRs
     Link(LinkArgs),
+
+    /// Place or withdraw a rock bet; a person at a terminal only
+    Bet(BetArgs),
 
     /// Migrate issues from .beads/ to chronis
     MigrateBeads(MigrateBeadsArgs),
@@ -534,6 +538,43 @@ pub struct LinkRemoveArgs {
     pub id: String,
     /// The linked target, as shown by `cn show`
     pub target: String,
+}
+
+#[derive(clap::Args)]
+pub struct BetArgs {
+    #[command(subcommand)]
+    pub subcommand: BetCommands,
+}
+
+#[derive(Subcommand)]
+pub enum BetCommands {
+    /// Commit to a rock bet under its goal; asks you to type the bet id
+    Place(BetPlaceArgs),
+    /// Withdraw a placed bet; asks you to type the bet id
+    Withdraw(BetWithdrawArgs),
+}
+
+#[derive(clap::Args)]
+pub struct BetPlaceArgs {
+    /// Bet ID
+    pub id: String,
+}
+
+#[derive(clap::Args)]
+pub struct BetWithdrawArgs {
+    /// Bet ID
+    pub id: String,
+    /// Why the bet is withdrawn
+    #[arg(long, value_parser = parse_non_empty)]
+    pub reason: String,
+}
+
+fn parse_non_empty(s: &str) -> Result<String, String> {
+    if s.trim().is_empty() {
+        Err("the reason must not be empty".to_string())
+    } else {
+        Ok(s.to_string())
+    }
 }
 
 fn parse_link_kind(s: &str) -> Result<LinkKind, String> {

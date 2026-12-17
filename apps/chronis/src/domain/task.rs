@@ -273,4 +273,12 @@ pub struct Task {
     pub lease_secs: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_renewed_at: Option<DateTime<Utc>>,
+    /// Derived at read time (ADR-024 §4); set only while the bet is placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bet_placed_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bet_placed_at: Option<DateTime<Utc>>,
+    /// The withdrawal reason, or the snapshot field that no longer matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bet_unplaced_reason: Option<String>,
 }

@@ -12,7 +12,7 @@ use crate::domain::{
     lifecycle::{claim_staleness, lease_expiry},
     order_key::WriterTime,
     repository::{TaskDetail, TimelineEntry},
-    task::{Link, Task},
+    task::{Level, Link, Task},
 };
 
 fn escape(s: &str) -> String {
@@ -91,6 +91,23 @@ pub fn task_detail(detail: &TaskDetail) -> String {
     }
     if let Some(confidence) = t.confidence {
         out.push_str(&format!("confidence:{confidence}\n"));
+    }
+    if t.level == Some(Level::Bet) {
+        if let Some(ref by) = t.bet_placed_by {
+            out.push_str("placement:placed\n");
+            out.push_str(&format!("bet_placed_by:{}\n", escape(by)));
+            if let Some(at) = t.bet_placed_at {
+                out.push_str(&format!(
+                    "bet_placed_at:{}\n",
+                    WriterTime::from_datetime(at)
+                ));
+            }
+        } else {
+            out.push_str("placement:candidate\n");
+            if let Some(ref reason) = t.bet_unplaced_reason {
+                out.push_str(&format!("bet_unplaced_reason:{}\n", escape(reason)));
+            }
+        }
     }
     out.push_str(&format!("title:{}\n", escape(&t.title)));
     if let Some(ref desc) = t.description {

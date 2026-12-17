@@ -48,6 +48,7 @@ dashmap = "6.1"
 dhat = { version = "0.3", optional = true }
 futures-util = "0.3"
 fuzzy-matcher = "0.3"
+gethostname = "1.1"
 hotpath = { version = "0.14", optional = true }
 mimalloc = { version = "0.1", default-features = false }
 notify = "7.0"

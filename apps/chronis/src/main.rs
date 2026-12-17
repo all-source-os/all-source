@@ -77,7 +77,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 result
             };
 
-            if cli.timeout == 0 {
+            // `cn bet` waits on a person typing at a terminal; the guard refuses
+            // before any wait when there is no terminal.
+            if cli.timeout == 0 || matches!(cli.command, Command::Bet(_)) {
                 work.await?;
             } else {
                 let limit = std::time::Duration::from_secs(cli.timeout);

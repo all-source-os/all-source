@@ -10,6 +10,7 @@ use dashmap::DashMap;
 use serde_json::{Value, json};
 
 use crate::domain::{
+    bet::{CurrentFields, FieldWrite, PlacementEvent, Snapshot, SnapshotField, derive_placement},
     lifecycle::{
         ClaimRef, LifecycleEvent, LifecycleKind, clamp_lease_secs, replay_with_lost_steals,
     },
@@ -71,6 +72,10 @@ struct FoldSide {
     links: HashMap<String, BTreeMap<String, (OrderKey, Option<String>)>>,
     /// Per entity: every claim lifecycle event, replayed whole on each arrival.
     lifecycle: HashMap<String, Vec<Lifecycle>>,
+    /// Per entity: every `task.bet.placed` / `task.bet.withdrawn`, read at `get_state`.
+    placements: HashMap<String, Vec<(OrderKey, PlacementEvent)>>,
+    /// Per entity: every write of parent, level or confidence, for placement drift.
+    snapshot_writes: HashMap<String, Vec<FieldWrite>>,
     warnings: Vec<FoldWarning>,
 }
 
@@ -102,9 +107,97 @@ impl FoldSide {
                 self.warn(entity_id, event_type, field);
                 continue;
             }
+            if let Some(snapshot_field) = SnapshotField::from_name(field) {
+                self.snapshot_writes
+                    .entry(entity_id.to_string())
+                    .or_default()
+                    .push(FieldWrite {
+                        key,
+                        field: snapshot_field,
+                        value: value.as_str().map(String::from),
+                    });
+            }
             let slots = self.fields.entry(entity_id.to_string()).or_default();
             if slots.get(field).is_none_or(|(held, _)| key > *held) {
                 slots.insert(field, (key, value.clone()));
+            }
+        }
+    }
+
+    fn fold_placement(
+        &mut self,
+        entity_id: &str,
+        event_type: &str,
+        payload: &Value,
+        key: OrderKey,
+    ) {
+        let event = if event_type == "task.bet.placed" {
+            let mut text = |field: &'static str| {
+                let value = payload.get(field).and_then(Value::as_str).map(String::from);
+                if value.is_none() {
+                    self.warn(entity_id, event_type, field);
+                }
+                value
+            };
+            let (Some(placed_by), Some(parent), Some(level), Some(confidence)) = (
+                text("placed_by"),
+                text("parent"),
+                text("level"),
+                text("confidence"),
+            ) else {
+                return;
+            };
+            PlacementEvent::Placed {
+                placed_by,
+                snapshot: Snapshot {
+                    parent,
+                    level,
+                    confidence,
+                },
+            }
+        } else {
+            let reason = match payload.get("reason").and_then(Value::as_str) {
+                Some(reason) => reason.to_string(),
+                None => {
+                    self.warn(entity_id, event_type, "reason");
+                    "withdrawn".to_string()
+                }
+            };
+            PlacementEvent::Withdrawn { reason }
+        };
+        self.placements
+            .entry(entity_id.to_string())
+            .or_default()
+            .push((key, event));
+    }
+
+    /// Writes the read-time placement (ADR-024 §4) onto a copy of the row.
+    fn render_placement(&self, entity_id: &str, row: &mut Value) {
+        let Some(events) = self.placements.get(entity_id) else {
+            return;
+        };
+        let current = CurrentFields {
+            parent: row.get("parent").and_then(Value::as_str),
+            level: row.get("level").and_then(Value::as_str),
+            confidence: row.get("confidence").and_then(Value::as_str),
+        };
+        let writes = self
+            .snapshot_writes
+            .get(entity_id)
+            .map_or(&[][..], Vec::as_slice);
+        let Some(placement) = derive_placement(events, current, writes) else {
+            return;
+        };
+        if let Some(obj) = row.as_object_mut() {
+            for (field, value) in [
+                ("bet_placed_by", placement.placed_by),
+                ("bet_placed_at", placement.placed_at),
+                ("bet_unplaced_reason", placement.unplaced_reason),
+            ] {
+                match value {
+                    Some(value) => obj.insert(field.to_string(), Value::String(value)),
+                    None => obj.remove(field),
+                };
             }
         }
     }
@@ -374,6 +467,9 @@ impl Projection for TaskProjection {
                     side.render(&entity_id, &mut state);
                 }
             }
+            "task.bet.placed" | "task.bet.withdrawn" => {
+                side.fold_placement(&entity_id, event_type, payload, key);
+            }
             "task.dependency.added" => {
                 if let Some(mut state) = self.states.get_mut(&entity_id) {
                     let dep_id = payload.get("depends_on").cloned().unwrap_or(json!(null));
@@ -430,24 +526,30 @@ impl Projection for TaskProjection {
         Ok(())
     }
 
+    // Rows are copied out of the map before the side lock is taken; `process`
+    // takes the locks in the other order.
     fn get_state(&self, entity_id: &str) -> Option<Value> {
         if entity_id == "__all" {
-            let tasks: Vec<Value> = self
+            let mut tasks: Vec<(String, Value)> = self
                 .states
                 .iter()
-                .map(|entry| {
-                    let mut task = entry.value().clone();
-                    task["id"] = json!(entry.key().clone());
-                    task
+                .map(|entry| (entry.key().clone(), entry.value().clone()))
+                .collect();
+            let side = self.lock_side();
+            let tasks: Vec<Value> = tasks
+                .iter_mut()
+                .map(|(id, task)| {
+                    task["id"] = json!(id);
+                    side.render_placement(id, task);
+                    task.take()
                 })
                 .collect();
             Some(json!({ "tasks": tasks }))
         } else {
-            self.states.get(entity_id).map(|v| {
-                let mut task = v.clone();
-                task["id"] = json!(entity_id);
-                task
-            })
+            let mut task = self.states.get(entity_id).map(|v| v.clone())?;
+            task["id"] = json!(entity_id);
+            self.lock_side().render_placement(entity_id, &mut task);
+            Some(task)
         }
     }
 

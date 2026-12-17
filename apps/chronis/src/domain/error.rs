@@ -95,6 +95,9 @@ pub enum ChronError {
         violations: Vec<(String, crate::domain::levels::LevelRule)>,
     },
 
+    #[error("{0}")]
+    BetGuard(crate::domain::bet::BetRefusal),
+
     #[error(
         "nothing to edit: provide at least one of --title/--description/--append-description/--priority/--type/--level/--confidence/--clear-level/--clear-confidence"
     )]

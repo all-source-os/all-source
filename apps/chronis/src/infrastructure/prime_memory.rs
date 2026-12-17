@@ -224,6 +224,9 @@ mod tests {
             claim_id: None,
             lease_secs: None,
             lease_renewed_at: None,
+            bet_placed_by: None,
+            bet_placed_at: None,
+            bet_unplaced_reason: None,
         }
     }
 

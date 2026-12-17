@@ -32,6 +32,21 @@ pub fn agent_id() -> String {
     derive_agent_id(&ActorEnv::from_env())
 }
 
+/// `<user>@<host>` for `placed_by`: the host from the OS host name, never
+/// `HOSTNAME`, which any parent process can set (ADR-024 §10).
+pub fn human_label() -> String {
+    let user = env_nonempty("USER")
+        .or_else(|| env_nonempty("USERNAME"))
+        .unwrap_or_else(|| "user".to_string());
+    let host = gethostname::gethostname().to_string_lossy().into_owned();
+    let host = if host.trim().is_empty() {
+        "local".to_string()
+    } else {
+        host
+    };
+    format!("{user}@{host}")
+}
+
 /// Raw environment inputs for [`derive_agent_id`], captured into a struct so
 /// the derivation logic stays a pure function and can be unit-tested without
 /// mutating process-global env vars (which would race under the test harness).

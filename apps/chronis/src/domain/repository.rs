@@ -69,6 +69,19 @@ impl TaskEdit {
     }
 }
 
+/// The guarded fields of `task.bet.placed`; the snapshot level and confidence are fixed.
+pub struct BetPlacement<'a> {
+    pub placed_by: &'a str,
+    pub agent_id: &'a str,
+    pub parent: &'a str,
+}
+
+pub struct BetWithdrawal<'a> {
+    pub withdrawn_by: &'a str,
+    pub reason: &'a str,
+    pub agent_id: &'a str,
+}
+
 pub struct StealRequest<'a> {
     pub agent_id: &'a str,
     pub lease_secs: u64,
@@ -195,6 +208,20 @@ pub trait TaskRepository: Send + Sync {
         id: &str,
         target: &str,
         agent_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
+
+    /// Writes `task.bet.placed`. The caller has passed the bet guard.
+    fn place_bet(
+        &self,
+        id: &str,
+        placement: &BetPlacement<'_>,
+    ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
+
+    /// Writes `task.bet.withdrawn`. The caller has passed the bet guard.
+    fn withdraw_bet(
+        &self,
+        id: &str,
+        withdrawal: &BetWithdrawal<'_>,
     ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
 
     fn get_task_detail(

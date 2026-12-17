@@ -12,7 +12,10 @@ use crate::domain::{
     error::ChronError,
     lifecycle::check_lease_secs,
     order_key::WriterTime,
-    repository::{NewTask, StealRequest, TaskDetail, TaskEdit, TaskRepository, TimelineEntry},
+    repository::{
+        BetPlacement, BetWithdrawal, NewTask, StealRequest, TaskDetail, TaskEdit, TaskRepository,
+        TimelineEntry,
+    },
     task::{LinkKind, Task, TaskStatus},
     tolerant::{ReadWarning, read_task},
 };
@@ -487,6 +490,40 @@ impl TaskRepository for CoreTaskRepository {
             id,
             "task.link.removed",
             json!({ "target": target, "agent_id": agent_id }),
+        )
+        .await
+    }
+
+    async fn place_bet(&self, id: &str, placement: &BetPlacement<'_>) -> Result<(), ChronError> {
+        self.ingest_stamped(
+            id,
+            "task.bet.placed",
+            json!({
+                "placed_by": placement.placed_by,
+                "agent_id": placement.agent_id,
+                "confirmation": "tty",
+                "parent": placement.parent,
+                "level": "bet",
+                "confidence": "rock",
+            }),
+        )
+        .await
+    }
+
+    async fn withdraw_bet(
+        &self,
+        id: &str,
+        withdrawal: &BetWithdrawal<'_>,
+    ) -> Result<(), ChronError> {
+        self.ingest_stamped(
+            id,
+            "task.bet.withdrawn",
+            json!({
+                "withdrawn_by": withdrawal.withdrawn_by,
+                "reason": withdrawal.reason,
+                "agent_id": withdrawal.agent_id,
+                "confirmation": "tty",
+            }),
         )
         .await
     }
