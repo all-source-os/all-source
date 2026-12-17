@@ -11,18 +11,35 @@ command.
 cargo run --manifest-path tooling/seo-evidence/Cargo.toml -- doctor
 ```
 
-## State as of 2026-10-20
+## State as of 2026-12-17
+
+All six repo secrets are set. Workflow run 50183741148 observed 27 of 30
+sources; the 3 failures are Search Console and GA4, refused with 403.
 
 | Source | Answers | State | Blocked on |
 |---|---|---|---|
 | Headless Chrome render | is the content in the DOM, or behind JavaScript | **running** | nothing — uses local Chrome |
 | `treg` SERP + backlinks | ranked keywords, positions, referring domains, Domain Authority | **running** | nothing — treg injects the provider key |
-| Search Console | queries and pages *this property* is served for | setup required | service-account key + property access |
-| GA4 Data API | what organic sessions do after they land | setup required | service-account key + property Viewer |
-| PageSpeed Insights | lab Lighthouse scores, per-URL field CWV | setup required | a Google Cloud API key |
-| Chrome UX Report | origin-level field CWV | setup required | a Google Cloud API key |
-| Bing Webmaster | Bing impressions, clicks, position | setup required | site verification + API key |
+| Search Console | queries and pages *this property* is served for | 403 | the service account is not yet a user on the property (step 4 below) |
+| GA4 Data API | what organic sessions do after they land | 403 | the service account is not yet a Viewer on property `551578074` |
+| PageSpeed Insights | lab Lighthouse scores, per-URL field CWV | **running** | nothing |
+| Chrome UX Report | origin-level field CWV | **running** | nothing |
+| Bing Webmaster | Bing impressions, clicks, position | **running** | nothing — site verified under the decebal1000 Google sign-in |
 | Google Business Profile | map pack, reviews, local pack | **not applicable** | AllSource has no physical premises or service area |
+
+Where the credentials live:
+
+- Google Cloud project `allsource-seo`, service account
+  `seo-evidence@allsource-seo.iam.gserviceaccount.com` (no Cloud roles). Its
+  JSON key is in both `GSC_SERVICE_ACCOUNT_JSON` and `GA4_SERVICE_ACCOUNT_JSON`.
+- API key `seo-evidence psi+crux` in the same project, restricted to the
+  PageSpeed Insights and Chrome UX Report APIs, is in `PAGESPEED_API_KEY` and
+  `CRUX_API_KEY`.
+- `GA4_PROPERTY_ID` is `551578074` (account `406015586`, stream `G-3347JLG51K`).
+- Search Console and GA4 both answered "email not found" when the account was
+  added in the hour after it was created. Google takes time to make a new
+  service account visible to those consoles; add it again, then re-run the
+  workflow.
 
 Google Business Profile is listed so nobody re-opens it as a gap. A GBP listing
 requires a business location or service area that a customer can visit or be
