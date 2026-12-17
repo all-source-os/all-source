@@ -49,6 +49,13 @@ from allsource_client._search import (
     SearchResult,
     SearchUnavailableError,
 )
+from allsource_client._signing import (
+    FiledSignatureRequest,
+    SignatureRequest,
+    SignatureRequestPage,
+    SigningError,
+    SigningKey,
+)
 from allsource_client.retry import CircuitBreaker, CircuitState, RetryConfig, is_core_restarting
 from allsource_client.ws import (
     EventStream,
@@ -139,6 +146,11 @@ __all__ = [
     "PrimeSnapshot",
     "RateLimitedError",
     "SearchCapacityError",
+    "FiledSignatureRequest",
+    "SignatureRequest",
+    "SignatureRequestPage",
+    "SigningError",
+    "SigningKey",
     "SearchError",
     "SearchHit",
     "SearchIndexBuildingError",

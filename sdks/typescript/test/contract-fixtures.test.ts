@@ -14,6 +14,7 @@ import {
   InvalidViewError,
   NotModified,
   SearchCapacityError,
+  SigningError,
   VersionConflictError,
   type ViewDefinition,
   ViewResetError,
@@ -164,6 +165,46 @@ const SEMANTIC_PARAMS = {
   eventType: "note.created",
   minSimilarity: 0.5,
 };
+
+const REQUEST_ID = "5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70";
+const SIGNING_PAYLOAD = JSON.parse(
+  readFileSync(
+    join(import.meta.dir, "..", "..", "..", "apps", "core", "tests", "fixtures", "signing", "longhand_skill_vector.json"),
+    "utf8"
+  )
+) as { payload: string; payload_sha256: string; signature_base64: string };
+const DIGEST = SIGNING_PAYLOAD.payload_sha256;
+const SIGNATURE = SIGNING_PAYLOAD.signature_base64;
+const PAYLOAD_BYTES = new TextEncoder().encode(SIGNING_PAYLOAD.payload);
+const APPROVER = {
+  subject: "user-admin-1",
+  display: "admin@longhand.example",
+  sessionKind: "human" as const,
+};
+const FILE_PARAMS = {
+  keyAlias: "longhand-skills",
+  payloadDigest: DIGEST,
+  payloadSize: PAYLOAD_BYTES.length,
+  purpose: "longhand.skill.publish",
+  subject: "pr-summary@1.2.0",
+  onBehalfOf: { subject: "user-7", kind: "agent" as const },
+  clientRequestId: `longhand.skill.publish:pr-summary@1.2.0:${DIGEST}`,
+};
+const APPROVE_PARAMS = { payloadDigest: DIGEST, payload: PAYLOAD_BYTES, approver: APPROVER };
+
+/** An approve refused with `code`: one request, the typed error, no retry, breaker untouched. */
+async function signingRefusal(fx: Fixture, code: string): Promise<void> {
+  const { client, calls } = stub([fx, fx], undefined, {
+    retry: { maxRetries: 3 },
+    circuitBreaker: { threshold: 1 },
+  });
+  const error = await caught(client.approveSignatureRequest(REQUEST_ID, APPROVE_PARAMS));
+  expect(calls).toHaveLength(1);
+  expectRequest(calls[0], fx);
+  expect(error).toBeInstanceOf(SigningError);
+  expect((error as SigningError).code).toBe(code);
+  expect(client.circuitState()).toBe("closed");
+}
 
 /** One call per fixture: send the request, check what was sent, check the typed result. */
 const runners: Record<string, Runner> = {
@@ -492,6 +533,123 @@ const runners: Record<string, Runner> = {
       "search capacity is full; no new tenant can be indexed"
     );
     expect(client.circuitState()).toBe("closed");
+  },
+
+  async signing_file(fx) {
+    const { client, calls } = stub([fx]);
+    const filed = await client.fileSignatureRequest(FILE_PARAMS);
+    expectRequest(calls[0], fx);
+    expect(filed.created).toBe(true);
+    expect(filed.request.state).toBe("pending");
+    expect(filed.request.request_id).toBe(REQUEST_ID);
+  },
+
+  async signing_file_idempotent(fx) {
+    const { client, calls } = stub([fx]);
+    const filed = await client.fileSignatureRequest(FILE_PARAMS);
+    expectRequest(calls[0], fx);
+    expect(filed.created).toBe(false);
+    expect(filed.request.request_id).toBe(REQUEST_ID);
+  },
+
+  async signing_get_issued(fx) {
+    const { client, calls } = stub([fx]);
+    const request = await client.getSignatureRequest(REQUEST_ID);
+    expectRequest(calls[0], fx);
+    expect(request.state).toBe("issued");
+    expect(request.signature).toBe(SIGNATURE);
+    expect(request.history.map((h) => h.type)).toEqual(["requested", "issued"]);
+  },
+
+  async signing_list(fx) {
+    const { client, calls } = stub([fx]);
+    const page = await client.listSignatureRequests({
+      state: "pending",
+      purpose: "longhand.skill.publish",
+      limit: 2,
+    });
+    expectRequest(calls[0], fx);
+    expect(page.requests).toHaveLength(2);
+    expect(page.next).toBe("MjAyNi0xMi0xNlQxMjowMDowMCswMDowMHw4YTJkNGY2MS0wYzNlLTRiOWEtYjdkNS0xOWUzYzZhMGY4NDI");
+  },
+
+  async signing_approve(fx) {
+    const { client, calls } = stub([fx]);
+    const request = await client.approveSignatureRequest(REQUEST_ID, APPROVE_PARAMS);
+    expectRequest(calls[0], fx);
+    expect(request.state).toBe("issued");
+    expect(request.signature).toBe(SIGNATURE);
+    expect(request.approver?.session_kind).toBe("human");
+  },
+
+  async signing_reject(fx) {
+    const { client, calls } = stub([fx]);
+    const request = await client.rejectSignatureRequest(REQUEST_ID, {
+      payloadDigest: DIGEST,
+      reason: "wrong version",
+      approver: APPROVER,
+    });
+    expectRequest(calls[0], fx);
+    expect(request.state).toBe("rejected");
+    expect(request.reason).toBe("wrong version");
+  },
+
+  async signing_cancel(fx) {
+    const { client, calls } = stub([fx]);
+    const request = await client.cancelSignatureRequest(REQUEST_ID);
+    expectRequest(calls[0], fx);
+    expect(request.state).toBe("cancelled");
+  },
+
+  async signing_key_get(fx) {
+    const { client, calls } = stub([fx]);
+    const key = await client.getSigningKey("longhand-skills");
+    expectRequest(calls[0], fx);
+    expect(key.origin).toBe("imported");
+    expect(key.public_key).toBe("jJNlBvUdH2EUhjocuEqp7JiMyGS9t5sQxWLcJ2qwmSg=");
+  },
+
+  async signing_keys_list(fx) {
+    const { client, calls } = stub([fx]);
+    const keys = await client.listSigningKeys();
+    expectRequest(calls[0], fx);
+    expect(keys.map((k) => k.alias)).toEqual(["longhand-skills"]);
+  },
+
+  signing_digest_mismatch: (fx) => signingRefusal(fx, "digest_mismatch"),
+  signing_request_not_pending: (fx) => signingRefusal(fx, "request_not_pending"),
+  signing_request_expired: (fx) => signingRefusal(fx, "request_expired"),
+
+  async signing_pending_limit(fx) {
+    const { client, calls } = stub([fx], undefined, {
+      retry: { maxRetries: 3 },
+      circuitBreaker: { threshold: 1 },
+    });
+    const error = await caught(client.fileSignatureRequest(FILE_PARAMS));
+    expect(calls).toHaveLength(1);
+    expectRequest(calls[0], fx);
+    expect(error).toBeInstanceOf(SigningError);
+    expect((error as SigningError).code).toBe("signing_pending_limit");
+    expect(client.circuitState()).toBe("closed");
+  },
+
+  async signing_rate_limited(fx) {
+    const exchanges = (fx as unknown as { exchanges: Fixture[] }).exchanges;
+    const { client, calls } = stub(exchanges);
+    const filed = await client.fileSignatureRequest(FILE_PARAMS);
+    expect(calls).toHaveLength(2);
+    exchanges.forEach((exchange, i) => {
+      expectRequest(calls[i], exchange);
+    });
+    expect(calls[1]!.at - calls[0]!.at).toBeGreaterThanOrEqual(999);
+    expect(filed.created).toBe(true);
+
+    const limited = exchanges[0]!;
+    const once = stub([limited, limited]);
+    const error = await caught(once.client.approveSignatureRequest(REQUEST_ID, APPROVE_PARAMS));
+    expect(once.calls).toHaveLength(1);
+    expect((error as SigningError).code).toBe("signing_rate_limited");
+    expect((error as SigningError).retryAfterMs).toBe(1000);
   },
 
   ...Object.fromEntries(

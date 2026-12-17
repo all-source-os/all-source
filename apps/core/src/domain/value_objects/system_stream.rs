@@ -47,6 +47,12 @@ pub enum SystemDomain {
     Auth,
     /// Search: which tenants event search indexes (ADR-023)
     Search,
+    /// Signing keys: Ed25519 keys with wrapped seeds (ADR-026)
+    Kms,
+    /// Signing grants: which client key holds which signing role (ADR-026)
+    SigningGrant,
+    /// Signature requests: filing, issue, rejection, cancel, expiry (ADR-026)
+    Signature,
 }
 
 impl SystemDomain {
@@ -61,6 +67,9 @@ impl SystemDomain {
             Self::Consumer => "consumer",
             Self::Auth => "auth",
             Self::Search => "search",
+            Self::Kms => "kms",
+            Self::SigningGrant => "signing_grant",
+            Self::Signature => "signature",
         }
     }
 
@@ -75,6 +84,9 @@ impl SystemDomain {
             Self::Consumer,
             Self::Auth,
             Self::Search,
+            Self::Kms,
+            Self::SigningGrant,
+            Self::Signature,
         ]
     }
 }
@@ -128,6 +140,40 @@ pub mod search_events {
     pub const TENANT_UNENROLLED: &str = "_system.search.tenant_unenrolled";
     /// The tenant searched; written at most once a day per tenant.
     pub const TENANT_SEARCHED: &str = "_system.search.tenant_searched";
+}
+
+/// System event types for signing keys, entity `_system:kms:<key_id>`.
+pub mod kms_events {
+    pub const KEY_CREATED: &str = "_system.kms.key_created";
+    pub const KEY_IMPORTED: &str = "_system.kms.key_imported";
+    pub const KEY_DISABLED: &str = "_system.kms.key_disabled";
+    pub const KEY_ENABLED: &str = "_system.kms.key_enabled";
+}
+
+/// System event types for signing grants, entity
+/// `_system:signing_grant:<signing_grant_id>`.
+pub mod signing_grant_events {
+    pub const ADDED: &str = "_system.signing_grant.added";
+    pub const REVOKED: &str = "_system.signing_grant.revoked";
+}
+
+/// System event types for signature requests, entity
+/// `_system:signature:<request_id>`.
+pub mod signature_events {
+    pub const REQUESTED: &str = "_system.signature.requested";
+    pub const ISSUED: &str = "_system.signature.issued";
+    pub const REJECTED: &str = "_system.signature.rejected";
+    pub const CANCELLED: &str = "_system.signature.cancelled";
+    pub const EXPIRED: &str = "_system.signature.expired";
+}
+
+/// A grant's resource id: the first 32 hex characters of SHA-256 over
+/// `<tenant>\n<client_id>\n<thumbprint>`, so the entity id stays within 128
+/// characters however long the three values are.
+pub fn signing_grant_id(tenant_id: &str, client_id: &str, thumbprint: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{tenant_id}\n{client_id}\n{thumbprint}"));
+    hex::encode(&digest[..16])
 }
 
 /// System event types for consumer cursor tracking.
@@ -227,7 +273,7 @@ mod tests {
     #[test]
     fn test_system_domain_all() {
         let domains = SystemDomain::all();
-        assert_eq!(domains.len(), 8);
+        assert_eq!(domains.len(), 11);
     }
 
     #[test]
@@ -258,6 +304,17 @@ mod tests {
             search_events::TENANT_ENROLLED,
             search_events::TENANT_UNENROLLED,
             search_events::TENANT_SEARCHED,
+            kms_events::KEY_CREATED,
+            kms_events::KEY_IMPORTED,
+            kms_events::KEY_DISABLED,
+            kms_events::KEY_ENABLED,
+            signing_grant_events::ADDED,
+            signing_grant_events::REVOKED,
+            signature_events::REQUESTED,
+            signature_events::ISSUED,
+            signature_events::REJECTED,
+            signature_events::CANCELLED,
+            signature_events::EXPIRED,
         ];
 
         for constant in constants {

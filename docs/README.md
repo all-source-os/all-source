@@ -38,6 +38,7 @@ Index of the live documents under `docs/`. Archived material is listed in [ARCHI
 - [Prime HTML dataset views](guides/PRIME_HTML_VIEWS.md): render a filtered Prime dataset in one MCP call.
 - [Longhand team queue onto SDK work queues](guides/LONGHAND_QUEUE_TRANSITION.md): where the SDK work queues stand, Longhand's team queue mapped to them, and a phased transition with checks and rollbacks; Phases 0 to 6 built by 2026-12-11 (Route 2, Longhand #2269).
 - [Registered client keys](guides/REGISTERED_CLIENT_KEYS.md): generating a P-256 key, computing the `kid`, registering it, and configuring SDKs and allsource-mcp.
+- [Approval-gated signing](guides/APPROVAL_GATED_SIGNING.md): filing a signature request, approving it from a human session, roles and grants, limits and error codes (ADR-026).
 - [Demos](demos/README.md): Prime agent memory in 60 seconds, without Docker.
 - [Recording the chronis demo](demos/RECORDING.md): steps to record the chronis demo.
 - [Decision-history restart proof](demos/decision-history-proof.md): an offline event-sourcing example.
@@ -198,6 +199,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 ### Keys, plans and metering
 
 - [Client keys and the legacy sunset](runbooks/CLIENT_KEY_ROTATION.md): registering, rotating and revoking a tenant client's ES256 key.
+- [Signing KMS](runbooks/SIGNING_KMS.md): master key and its offline copy, caller and signing-admin keys, key import, grants, and the restore drill.
 - [Revoking legacy Core keys](runbooks/REVOKE_LEGACY_CORE_KEYS.md): classifying, rotating and purging old API keys.
 - [Customer remote connections](runbooks/CUSTOMER_REMOTE_CONNECTIONS.md): configuration for remote customer connections, disabled pending host and rollout gates.
 - [Customer replay approval](runbooks/CUSTOMER_REPLAY_APPROVAL.md): the default-off replay approval gate.

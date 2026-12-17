@@ -1,0 +1,57 @@
+{
+  "name": "signing_file",
+  "description": "fileSignatureRequest({keyAlias: \"longhand-skills\", payloadDigest, payloadSize: 229, purpose: \"longhand.skill.publish\", subject: \"pr-summary@1.2.0\", onBehalfOf: {subject: \"user-7\", kind: \"agent\"}, clientRequestId}). 201: the SDK returns the pending request with created true.",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/signing/requests",
+    "query": {},
+    "headers": {},
+    "body": {
+      "key_alias": "longhand-skills",
+      "payload_digest": "389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+      "payload_size": 229,
+      "purpose": "longhand.skill.publish",
+      "subject": "pr-summary@1.2.0",
+      "on_behalf_of": {
+        "subject": "user-7",
+        "kind": "agent"
+      },
+      "client_request_id": "longhand.skill.publish:pr-summary@1.2.0:389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {},
+    "body": {
+      "request_id": "5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70",
+      "state": "pending",
+      "key_alias": "longhand-skills",
+      "key_id": "0f9b6c2e-7a41-4d58-9e13-b5c8a2d7e604",
+      "purpose": "longhand.skill.publish",
+      "subject": "pr-summary@1.2.0",
+      "payload_digest": "389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+      "payload_size": 229,
+      "client_request_id": "longhand.skill.publish:pr-summary@1.2.0:389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+      "requester": {
+        "client_id": "longhand-request",
+        "thumbprint": "Vd0b4a8Qy8mJ0yK4wq2f5c1eX7oPz3nL9sT6uR2hA1E"
+      },
+      "on_behalf_of": {
+        "subject": "user-7",
+        "kind": "agent"
+      },
+      "expires_at": "2026-12-19T12:00:00Z",
+      "requested_at": "2026-12-16T12:00:00Z",
+      "history": [
+        {
+          "type": "requested",
+          "at": "2026-12-16T12:00:00Z",
+          "by": {
+            "client_id": "longhand-request",
+            "thumbprint": "Vd0b4a8Qy8mJ0yK4wq2f5c1eX7oPz3nL9sT6uR2hA1E"
+          }
+        }
+      ]
+    }
+  }
+}

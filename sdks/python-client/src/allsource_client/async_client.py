@@ -23,6 +23,7 @@ import httpx
 from allsource_client import _listing as listing
 from allsource_client import _protocol as proto
 from allsource_client import _search as search
+from allsource_client import _signing as signing
 from allsource_client._queue_core import QueueRequest
 from allsource_client.async_queue import AsyncQueue
 from allsource_client.models import (
@@ -536,6 +537,128 @@ class AllSourceAsyncClient:
             query, limit=limit, event_type=event_type, min_similarity=min_similarity
         )
         return search.parse_search(await self._send(request, index_wait=self._search_index_wait))
+
+    # --- Approval-gated signing (ADR-026) ---
+
+    async def _send_signing(self, request: proto.Request, *, retry_rate_limit_once: bool = False) -> httpx.Response:
+        """Send with no retries and no circuit breaker. Only a filing resends, once, after
+        `Retry-After` on `signing_rate_limited`; approve, reject and cancel never repeat.
+        Every write carries a fresh assertion (`signing.single_use_auth`)."""
+        retried = False
+        while True:
+            response = await self._http.request(
+                request.method,
+                request.path,
+                params=request.params or None,
+                json=request.body,
+                headers=request.headers or None,
+                auth=signing.single_use_auth(self._credential, request.method),
+            )
+            wait = signing.rate_limit_wait(response) if retry_rate_limit_once and not retried else None
+            if wait is None:
+                return response
+            retried = True
+            await self._sleep(wait)
+
+    async def file_signature_request(
+        self,
+        *,
+        key_alias: str,
+        payload_digest: str,
+        payload_size: int,
+        purpose: str,
+        subject: str,
+        on_behalf_of: Dict[str, str],
+        expires_in_seconds: Optional[int] = None,
+        client_request_id: Optional[str] = None,
+    ) -> signing.FiledSignatureRequest:
+        """File a signature request with a request key; `created` is False for an
+        idempotent hit. Honours `Retry-After` once on `signing_rate_limited`."""
+        request = signing.file_request(
+            key_alias=key_alias,
+            payload_digest=payload_digest,
+            payload_size=payload_size,
+            purpose=purpose,
+            subject=subject,
+            on_behalf_of=on_behalf_of,
+            expires_in_seconds=expires_in_seconds,
+            client_request_id=client_request_id,
+        )
+        return signing.parse_filed(await self._send_signing(request, retry_rate_limit_once=True))
+
+    async def get_signature_request(self, request_id: str) -> signing.SignatureRequest:
+        return signing.parse_request(
+            await self._send_signing(proto.Request("GET", signing.request_path(request_id)))
+        )
+
+    async def list_signature_requests(
+        self,
+        *,
+        state: Optional[str] = None,
+        purpose: Optional[str] = None,
+        limit: Optional[int] = None,
+        after: Optional[str] = None,
+    ) -> signing.SignatureRequestPage:
+        """Requests oldest `requested_at` first; pass `next` back as `after`."""
+        request = signing.list_request(state=state, purpose=purpose, limit=limit, after=after)
+        return signing.parse_page(await self._send_signing(request))
+
+    async def approve_signature_request(
+        self,
+        request_id: str,
+        *,
+        payload_digest: str,
+        payload: bytes,
+        subject: str,
+        display: str,
+        session_kind: str = "human",
+    ) -> signing.SignatureRequest:
+        """Approve with an approve key, from a human session only, resending the exact
+        payload. Returns the issued request with its signature. Never retried."""
+        request = signing.approve_request(
+            request_id,
+            payload_digest=payload_digest,
+            payload=payload,
+            subject=subject,
+            display=display,
+            session_kind=session_kind,
+        )
+        return signing.parse_request(await self._send_signing(request))
+
+    async def reject_signature_request(
+        self,
+        request_id: str,
+        *,
+        payload_digest: str,
+        reason: str,
+        subject: str,
+        display: str,
+        session_kind: str = "human",
+    ) -> signing.SignatureRequest:
+        """Reject with an approve key. Never retried."""
+        request = signing.reject_request(
+            request_id,
+            payload_digest=payload_digest,
+            reason=reason,
+            subject=subject,
+            display=display,
+            session_kind=session_kind,
+        )
+        return signing.parse_request(await self._send_signing(request))
+
+    async def cancel_signature_request(self, request_id: str) -> signing.SignatureRequest:
+        """Cancel a pending request this client filed. Never retried."""
+        request = proto.Request("POST", signing.request_path(request_id, "cancel"))
+        return signing.parse_request(await self._send_signing(request))
+
+    async def get_signing_key(self, alias: str) -> signing.SigningKey:
+        path = "/api/v1/signing/keys/" + proto.segment(alias)
+        return signing.parse_key(await self._send_signing(proto.Request("GET", path)))
+
+    async def list_signing_keys(self) -> List[signing.SigningKey]:
+        return signing.parse_keys(
+            await self._send_signing(proto.Request("GET", "/api/v1/signing/keys"))
+        )
 
     async def get_events_by_type(self, event_type: str) -> EventList:
         """Get all events of a specific type."""

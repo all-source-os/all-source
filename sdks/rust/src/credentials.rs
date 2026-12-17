@@ -17,6 +17,13 @@ use crate::Error;
 pub trait CredentialProvider: Send + Sync {
     /// The bearer token, without the `Bearer ` prefix.
     fn bearer(&self) -> Result<String, Error>;
+
+    /// A bearer used for exactly one request. Core spends a client assertion
+    /// on its first signing write (ADR-026), so a provider that caches
+    /// assertions mints a fresh one here. Defaults to [`Self::bearer`].
+    fn single_use_bearer(&self) -> Result<String, Error> {
+        self.bearer()
+    }
 }
 
 impl<F> CredentialProvider for F
@@ -39,6 +46,13 @@ impl Credential {
         match self {
             Credential::Static(key) => Ok(key.clone()),
             Credential::Provider(provider) => provider.bearer(),
+        }
+    }
+
+    pub(crate) fn single_use_bearer(&self) -> Result<String, Error> {
+        match self {
+            Credential::Static(key) => Ok(key.clone()),
+            Credential::Provider(provider) => provider.single_use_bearer(),
         }
     }
 }

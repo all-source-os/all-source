@@ -500,6 +500,10 @@ async fn main() -> Result<()> {
     if let Some(repos) = system_repos {
         builder = builder.with_system_repositories(repos);
     }
+    builder = builder.with_signing(
+        allsource_core::application::services::signing::SigningConfig::from_env(),
+        std::sync::Arc::new(allsource_core::application::services::signing::SystemClock),
+    );
     let service_container = builder.build();
 
     // Start webhook delivery worker (v0.11 feature)

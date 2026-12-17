@@ -1,0 +1,20 @@
+{
+  "description": "ADR-026 caller token for an approve call, signed with OpenSSL over the claims in the gateway's field order. The control plane must mint exactly this token from seed and claims; Core must verify it against the call described by route, body, request_id and payload_digest.",
+  "seed_base64": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  "public_key_base64": "zswVB9wd3XKVlRwpCIjwla25BE0bc9aW5t8GXWg71Pw=",
+  "body": "{\"payload_digest\":\"389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae\",\"payload\":\"eA==\",\"approver\":{\"subject\":\"admin-1\",\"display\":\"admin@example.com\",\"session_kind\":\"human\"}}",
+  "claims": {
+    "aud": "core-signing",
+    "tenant_id": "tenant-a",
+    "route": "POST /api/v1/signing/requests/{id}/approve",
+    "client_id": "approver-client",
+    "thumbprint": "thumb-1",
+    "assertion_jti": "jti-1",
+    "body_sha256": "cf0627838c9a345142f0eadfae7d82d5d9458672498089c52df541419585a5a2",
+    "iat": 1800000000,
+    "exp": 1800000060,
+    "request_id": "req-1",
+    "payload_digest": "389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae"
+  },
+  "token": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJjb3JlLXNpZ25pbmciLCJ0ZW5hbnRfaWQiOiJ0ZW5hbnQtYSIsInJvdXRlIjoiUE9TVCAvYXBpL3YxL3NpZ25pbmcvcmVxdWVzdHMve2lkfS9hcHByb3ZlIiwiY2xpZW50X2lkIjoiYXBwcm92ZXItY2xpZW50IiwidGh1bWJwcmludCI6InRodW1iLTEiLCJhc3NlcnRpb25fanRpIjoianRpLTEiLCJib2R5X3NoYTI1NiI6ImNmMDYyNzgzOGM5YTM0NTE0MmYwZWFkZmFlN2Q4MmQ1ZDk0NTg2NzI0OTgwODljNTJkZjU0MTQxOTU4NWE1YTIiLCJpYXQiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwicmVxdWVzdF9pZCI6InJlcS0xIiwicGF5bG9hZF9kaWdlc3QiOiIzODllMjEyMDFiNTQzNzM2OTdmZGFjODA0YTZjOTA0OGRhOWEwYWU2Y2NkMjhiOTQzNjQ1MmI3MTAzYTU4NmFlIn0.viv2yc-8KSABoKY6LzYHrFMV7VwMttPQZtzVzFzfAP3CD292ahq7k1X-0TAMNS4HLsmN-_y2EW0KqB5UdJCmAg"
+}

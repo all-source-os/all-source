@@ -691,6 +691,10 @@ func assertedKeyAllows(c *gin.Context, record *clientKeyRecord) bool {
 	if clientKeySelfRoute(c.Request.Method, c.Request.URL.Path) {
 		return true
 	}
+	// Signing roles are Core's grants, not ADR-022 scopes.
+	if isSigningRequestRoute(c.Request.URL.Path) {
+		return true
+	}
 	return managedKeyAllows(c, &managedKeyRecord{Scopes: record.Scopes}, record.Role)
 }
 
@@ -722,6 +726,12 @@ func (a *AuthClient) authenticateAssertion(c *gin.Context, token, kid string) (*
 	}
 	c.Set("auth_assertion_jti", claims.JTI)
 	c.Set("auth_assertion_kid", kid)
+	c.Set(signingPrincipalKey, signingPrincipal{
+		TenantID:     claims.Subject,
+		ClientID:     record.ClientID,
+		Thumbprint:   record.JWK.thumbprint(),
+		AssertionJTI: claims.JTI,
+	})
 	return &Claims{UserID: record.ClientID + ":" + kid, TenantID: claims.Subject, Role: record.Role, IsAPIKey: true, CredentialKind: clientAssertionKind}, true
 }
 

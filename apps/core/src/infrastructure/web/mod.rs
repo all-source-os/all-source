@@ -22,6 +22,7 @@ pub mod read_model_api;
 pub mod response_limit;
 mod retained_query;
 pub mod search_api;
+pub mod signing_api;
 #[cfg(feature = "multi-tenant")]
 pub mod tenant_api;
 pub mod tenant_egress_api;

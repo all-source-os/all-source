@@ -12,8 +12,9 @@ use std::{
 };
 
 use allsource::{
-    CircuitState, ClientConfig, Conditional, EntityStateParams, Error, FeedCursor, FeedParams,
-    HybridSearchParams, LatestRow, QueryClient, QueryEventsParams, ReadModelCommit,
+    Approver, CircuitState, ClientConfig, Conditional, EntityStateParams, Error, FeedCursor,
+    FeedParams, FileSignatureRequestParams, HybridSearchParams, LatestRow,
+    ListSignatureRequestsParams, OnBehalfOf, QueryClient, QueryEventsParams, ReadModelCommit,
     ReadModelPageParams, SemanticSearchParams, SyncChange, SyncOptions, ViewChangesParams,
     ViewEntitiesParams,
 };
@@ -780,9 +781,237 @@ async fn run_case(fixture: &Fixture) {
             assert_eq!(requests.len(), 1, "search_capacity is never retried");
             assert_request(fixture, &requests[0]);
         }
+        name if name.starts_with("signing_") => signing_case(fixture).await,
         name if name.starts_with("queue_") => queue_case(fixture).await,
         other => panic!(
             "fixture {other} has no case in tests/contract_fixtures.rs: {}",
+            fixture.description
+        ),
+    }
+}
+
+const SIGNING_REQUEST_ID: &str = "5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70";
+
+fn signing_vector() -> Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/core/tests/fixtures/signing/longhand_skill_vector.json");
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn signing_digest() -> String {
+    signing_vector()["payload_sha256"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn signing_payload() -> Vec<u8> {
+    signing_vector()["payload"]
+        .as_str()
+        .unwrap()
+        .as_bytes()
+        .to_vec()
+}
+
+fn file_params() -> FileSignatureRequestParams {
+    let digest = signing_digest();
+    FileSignatureRequestParams {
+        key_alias: "longhand-skills".into(),
+        payload_size: signing_payload().len() as u64,
+        purpose: "longhand.skill.publish".into(),
+        subject: "pr-summary@1.2.0".into(),
+        on_behalf_of: OnBehalfOf {
+            subject: "user-7".into(),
+            kind: "agent".into(),
+        },
+        expires_in_seconds: None,
+        client_request_id: Some(format!("longhand.skill.publish:pr-summary@1.2.0:{digest}")),
+        payload_digest: digest,
+    }
+}
+
+fn signing_approver() -> Approver {
+    Approver::human("user-admin-1", "admin@longhand.example")
+}
+
+async fn approve(c: QueryClient) -> Result<allsource::SignatureRequest, Error> {
+    c.approve_signature_request(
+        SIGNING_REQUEST_ID,
+        &signing_digest(),
+        &signing_payload(),
+        &signing_approver(),
+    )
+    .await
+}
+
+fn expect_signing_code(err: &Error, expected: &str) -> Option<Duration> {
+    match err {
+        Error::Signing {
+            code, retry_after, ..
+        } if code == expected => *retry_after,
+        other => panic!("want signing error {expected}, got {other:?}"),
+    }
+}
+
+async fn signing_case(fixture: &Fixture) {
+    let signature = signing_vector()["signature_base64"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    match fixture.name.as_str() {
+        "signing_file" | "signing_file_idempotent" => {
+            let filed = served(fixture, |c| async move {
+                c.file_signature_request(file_params()).await
+            })
+            .await
+            .unwrap();
+            assert_eq!(filed.created, fixture.name == "signing_file");
+            assert_eq!(filed.request.request_id, SIGNING_REQUEST_ID);
+            assert_eq!(filed.request.state, "pending");
+        }
+        "signing_get_issued" => {
+            let request = served(fixture, |c| async move {
+                c.get_signature_request(SIGNING_REQUEST_ID).await
+            })
+            .await
+            .unwrap();
+            assert_eq!(request.state, "issued");
+            assert_eq!(request.signature.as_deref(), Some(signature.as_str()));
+            let kinds: Vec<_> = request.history.iter().map(|h| h.kind.as_str()).collect();
+            assert_eq!(kinds, ["requested", "issued"]);
+        }
+        "signing_list" => {
+            let page = served(fixture, |c| async move {
+                c.list_signature_requests(ListSignatureRequestsParams {
+                    state: Some("pending".into()),
+                    purpose: Some("longhand.skill.publish".into()),
+                    limit: Some(2),
+                    after: None,
+                })
+                .await
+            })
+            .await
+            .unwrap();
+            assert_eq!(page.requests.len(), 2);
+            assert_eq!(
+                page.next.as_deref(),
+                Some("MjAyNi0xMi0xNlQxMjowMDowMCswMDowMHw4YTJkNGY2MS0wYzNlLTRiOWEtYjdkNS0xOWUzYzZhMGY4NDI")
+            );
+        }
+        "signing_approve" => {
+            let request = served(fixture, approve).await.unwrap();
+            assert_eq!(request.state, "issued");
+            assert_eq!(request.signature.as_deref(), Some(signature.as_str()));
+            assert_eq!(request.approver.unwrap().session_kind, "human");
+        }
+        "signing_reject" => {
+            let request = served(fixture, |c| async move {
+                c.reject_signature_request(
+                    SIGNING_REQUEST_ID,
+                    &signing_digest(),
+                    "wrong version",
+                    &signing_approver(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+            assert_eq!(request.state, "rejected");
+            assert_eq!(request.reason.as_deref(), Some("wrong version"));
+        }
+        "signing_cancel" => {
+            let request = served(fixture, |c| async move {
+                c.cancel_signature_request(SIGNING_REQUEST_ID).await
+            })
+            .await
+            .unwrap();
+            assert_eq!(request.state, "cancelled");
+        }
+        "signing_key_get" => {
+            let key = served(fixture, |c| async move {
+                c.get_signing_key("longhand-skills").await
+            })
+            .await
+            .unwrap();
+            assert_eq!(key.origin, "imported");
+            assert_eq!(
+                key.public_key,
+                "jJNlBvUdH2EUhjocuEqp7JiMyGS9t5sQxWLcJ2qwmSg="
+            );
+        }
+        "signing_keys_list" => {
+            let keys = served(fixture, |c| async move { c.list_signing_keys().await })
+                .await
+                .unwrap();
+            assert_eq!(keys.len(), 1);
+            assert_eq!(keys[0].alias, "longhand-skills");
+        }
+        "signing_digest_mismatch" | "signing_request_not_pending" | "signing_request_expired" => {
+            let server = MockServer::start().await;
+            mount(&server, fixture, Mock::given(any())).await;
+            let client = breaker_of_one(&server);
+            let err = approve(client.clone()).await.unwrap_err();
+            let code = fixture.resp().body["error"].as_str().unwrap();
+            expect_signing_code(&err, code);
+            assert_eq!(client.circuit_state(), CircuitState::Closed);
+            let requests = server.received_requests().await.unwrap();
+            assert_eq!(requests.len(), 1, "{} is never retried", fixture.name);
+            assert_request(fixture, &requests[0]);
+        }
+        "signing_pending_limit" => {
+            let server = MockServer::start().await;
+            mount(&server, fixture, Mock::given(any())).await;
+            let client = breaker_of_one(&server);
+            let err = client
+                .file_signature_request(file_params())
+                .await
+                .unwrap_err();
+            expect_signing_code(&err, "signing_pending_limit");
+            let requests = server.received_requests().await.unwrap();
+            assert_eq!(requests.len(), 1, "signing_pending_limit is never retried");
+            assert_request(fixture, &requests[0]);
+        }
+        "signing_rate_limited" => {
+            let exchanges = fixture.exchanges.as_ref().expect("exchanges");
+            let server = MockServer::start().await;
+            Mock::given(any())
+                .respond_with(exchanges[0].response.as_ref().unwrap().template())
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+            Mock::given(any())
+                .respond_with(exchanges[1].response.as_ref().unwrap().template())
+                .mount(&server)
+                .await;
+            let started = Instant::now();
+            let filed = client(&server)
+                .file_signature_request(file_params())
+                .await
+                .unwrap();
+            assert!(
+                started.elapsed() >= Duration::from_secs(1),
+                "waited out Retry-After: 1"
+            );
+            assert!(filed.created);
+            let requests = server.received_requests().await.unwrap();
+            assert_eq!(requests.len(), 2);
+            for (exchange, request) in exchanges.iter().zip(&requests) {
+                let mismatches = request_mismatches(&fixture.name, &exchange.request, request);
+                assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+            }
+
+            let limited = MockServer::start().await;
+            Mock::given(any())
+                .respond_with(exchanges[0].response.as_ref().unwrap().template())
+                .mount(&limited)
+                .await;
+            let err = approve(client(&limited)).await.unwrap_err();
+            let retry_after = expect_signing_code(&err, "signing_rate_limited");
+            assert_eq!(retry_after, Some(Duration::from_secs(1)));
+            assert_eq!(limited.received_requests().await.unwrap().len(), 1);
+        }
+        other => panic!(
+            "fixture {other} has no signing case: {}",
             fixture.description
         ),
     }

@@ -10,6 +10,7 @@ defmodule McpServerElixir.Protocol.McpTools do
 
   alias McpServerElixir.Context.ConversationContext
   alias McpServerElixir.Infrastructure.ControlPlaneClient
+  alias McpServerElixir.Protocol.SigningTools
   alias McpServerElixir.Protocol.ToonEncoder
 
   @doc """
@@ -19,6 +20,7 @@ defmodule McpServerElixir.Protocol.McpTools do
   - `:read_only` — when true, excludes mutation tools
   - `:control_plane_enabled` — when false, excludes tenant management tools
   - `:backend` — excludes the tools that backend reports as `unsupported_tools/0`
+  - `:signing_enabled` — when true, adds the signing request tools (no approve)
   """
   def list_tools(config \\ %{}) do
     # Phase 1: Discover (what data exists?) — START HERE
@@ -189,6 +191,9 @@ defmodule McpServerElixir.Protocol.McpTools do
       tool_benchmark_query()
     ]
 
+    # Phase 12: Signing requests (ADR-026) — file/get/list/cancel only.
+    signing_tools = if config[:signing_enabled], do: SigningTools.tools(), else: []
+
     unsupported = unsupported_tools(config[:backend])
 
     (discover_tools ++
@@ -203,7 +208,8 @@ defmodule McpServerElixir.Protocol.McpTools do
        fleet_tools ++
        schema_tools ++
        analytics_tools ++
-       developer_tools)
+       developer_tools ++
+       signing_tools)
     |> Enum.reject(&(&1.name in unsupported))
   end
 
@@ -434,6 +440,11 @@ defmodule McpServerElixir.Protocol.McpTools do
            ],
            isError: true
          }}
+
+      tool_name in SigningTools.names() ->
+        if Map.get(state, :signing_enabled, false),
+          do: SigningTools.call(tool_name, args_without_format),
+          else: {:error, "Unknown tool: #{tool_name}"}
 
       MapSet.member?(@system_admin_gated_tools, tool_name) and
           not Map.get(state, :system_admin, false) ->

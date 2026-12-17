@@ -216,3 +216,43 @@ The `search_*` files pin hosted event search
   toward the breaker.
 - Search error bodies are `{"error": "<code>", "message": "<text>"}` and never
   carry `scope`.
+
+## Signing fixtures
+
+The `signing_*` files pin approval-gated signing
+([ADR-026](../../docs/adr/026-approval-gated-signing.md), sections 4 and 5).
+They cover the request routes only; admin routes are reached only through
+`tooling/signing-admin`.
+
+- Every call is made with a registered client key. The fixtures pin no
+  credential and no signing header: the gateway adds the caller token.
+- `payload`, `signature` and `public_key` are standard base64 with padding
+  (RFC 4648 section 4). `payload_digest` is lowercase hex SHA-256 of the
+  payload bytes. The payload in `signing_approve` is the canonical manifest
+  of `apps/core/tests/fixtures/signing/longhand_skill_vector.json`, and the
+  issued `signature` is that vector's signature.
+- `fileSignatureRequest` returns the request and whether it was created:
+  `201` is created, `200` is an idempotent hit on a pending request
+  (`signing_file_idempotent`).
+- **Never retry approve, reject or cancel**, on any status. A
+  `signing_rate_limited` there surfaces as the SDK's signing error carrying
+  the `Retry-After` wait.
+- **Filing honours `Retry-After` once** on `429 signing_rate_limited`
+  (`signing_rate_limited`, an `exchanges` file: one recorded sleep of 1 s,
+  then the identical request). `429 signing_pending_limit` is not retried.
+- Signing error bodies are `{"error": "<code>", "message": "<text>"}`. The
+  SDK's signing error exposes the code; `signing_digest_mismatch`,
+  `signing_request_not_pending`, `signing_request_expired` and
+  `signing_pending_limit` each assert it after exactly one request.
+- Signing calls never count toward the circuit breaker.
+- **Every signing write carries a fresh client assertion.** Core spends an
+  assertion on its first signing write and answers a reused `jti` with
+  `403 assertion_replayed` (ADR-026 invariant 7). An SDK whose assertion
+  provider caches an assertion (all four reuse one for up to 45 s) mints a new,
+  uncached one for each file, approve, reject and cancel, retries included;
+  reads keep the cached one. Each SDK's suite sends two filings, a cancel and an
+  approve within the cache window and asserts four distinct `jti`s, then two
+  reads sharing one.
+
+The caller-token vector in `signing/caller_token_vector.json` is not an SDK
+fixture: the control plane mints exactly that token and Core verifies it.

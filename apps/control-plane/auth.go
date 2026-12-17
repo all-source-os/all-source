@@ -429,12 +429,21 @@ func AuthMiddleware(authClient *AuthClient) gin.HandlerFunc {
 		isPublicTrialMint := path == "/api/v1/agents/anonymous-trial"
 		isPublicDesignPartnerApplication := path == "/api/v1/design-partners/applications" && c.Request.Method == http.MethodPost
 		isPublicChangelogSubscription := (path == "/api/v1/changelog/subscriptions" || path == "/api/v1/changelog/unsubscribe") && c.Request.Method == http.MethodPost
-		if path == pathHealth || path == pathLivez || path == pathConsumerAccess || path == pathMetrics || path == "/docs" || path == "/openapi" || path == "/api/v1/cluster/health" || isPublicStatusPath || isPublicCatalog || isPublicTrialMint || isPublicDesignPartnerApplication || isPublicChangelogSubscription || strings.HasPrefix(path, "/api/v1/webhooks/") || isPublicAuthPath || strings.HasPrefix(path, "/api/v1/onboard/") || strings.HasPrefix(path, "/api/v1/demo/") || strings.HasPrefix(path, "/api/v1/admin/") || strings.HasPrefix(path, "/x402/") {
+		if path == pathHealth || path == pathLivez || path == pathConsumerAccess || path == pathMetrics || path == "/docs" || path == "/openapi" || path == "/api/v1/cluster/health" || isPublicStatusPath || isPublicCatalog || isPublicTrialMint || isPublicDesignPartnerApplication || isPublicChangelogSubscription || strings.HasPrefix(path, "/api/v1/webhooks/") || isPublicAuthPath || strings.HasPrefix(path, "/api/v1/onboard/") || strings.HasPrefix(path, "/api/v1/demo/") || strings.HasPrefix(path, "/api/v1/admin/") || isSigningAdminRoute(path) || strings.HasPrefix(path, "/x402/") {
 			c.Next()
 			return
 		}
 
 		token, err := ExtractToken(c)
+		// Signing request routes admit only a client assertion (ADR-026
+		// section 4); every other credential, or none, is refused here so
+		// no other path's status or scope check answers for them.
+		if isSigningRequestRoute(path) {
+			if _, asserted := assertedHeader(token); err != nil || !asserted {
+				signingError(c, http.StatusForbidden, "signing_credential_refused", "signing routes accept only a registered client key assertion")
+				return
+			}
+		}
 		if err != nil {
 			c.JSON(401, gin.H{"error": "unauthorized", "message": err.Error()})
 			c.Abort()

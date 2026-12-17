@@ -127,6 +127,7 @@ pub mod queue;
 mod read_id;
 mod response_meta;
 mod search;
+mod signing;
 mod streams;
 mod types;
 #[cfg(feature = "ws")]
@@ -159,6 +160,11 @@ pub use read_id::{InvalidReadId, ReadId};
 pub use response_meta::{EventsQuery, ResponseMeta};
 pub use search::{
     HybridSearchParams, SearchHit, SearchResult, SemanticSearchParams, DEFAULT_SEARCH_INDEX_WAIT,
+};
+pub use signing::{
+    Approver, FileSignatureRequestParams, FiledSignatureRequest, ListSignatureRequestsParams,
+    OnBehalfOf, SignatureRequest, SignatureRequestEvent, SignatureRequestPage, SigningApprover,
+    SigningKey, SigningPrincipal,
 };
 pub use streams::{ListStreamsResponse, StreamInfo, StreamSort, StreamsParams, TenantStats};
 pub use types::*;

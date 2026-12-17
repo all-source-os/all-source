@@ -1,0 +1,30 @@
+{
+  "name": "signing_pending_limit",
+  "description": "fileSignatureRequest as in signing_file; the tenant has 100 pending requests. 429 signing_pending_limit carries no Retry-After: the signing error with that code after exactly one request.",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/signing/requests",
+    "query": {},
+    "headers": {},
+    "body": {
+      "key_alias": "longhand-skills",
+      "payload_digest": "389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+      "payload_size": 229,
+      "purpose": "longhand.skill.publish",
+      "subject": "pr-summary@1.2.0",
+      "on_behalf_of": {
+        "subject": "user-7",
+        "kind": "agent"
+      },
+      "client_request_id": "longhand.skill.publish:pr-summary@1.2.0:389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae"
+    }
+  },
+  "response": {
+    "status": 429,
+    "headers": {},
+    "body": {
+      "error": "signing_pending_limit",
+      "message": "tenant has 100 pending signature requests"
+    }
+  }
+}

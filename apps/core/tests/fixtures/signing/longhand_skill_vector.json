@@ -1,0 +1,9 @@
+{
+  "source": "Produced with OpenSSL pkeyutl -sign -rawin (independent of ed25519-dalek) over canonical_json bytes in Longhand's form: object keys sorted, no whitespace.",
+  "seed_hex": "6c6f6e6768616e642d736b696c6c2d7369676e696e672d666978747572652121",
+  "payload": "{\"description\":\"Summarise a pull request\",\"files\":[{\"path\":\"SKILL.md\",\"sha256\":\"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"}],\"name\":\"pr-summary\",\"slug\":\"pr-summary\",\"version\":\"1.2.0\",\"workspace\":\"longhand\"}",
+  "payload_sha256": "389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+  "public_key_hex": "8c936506f51d1f6114863a1cb84aa9ec988cc864bdb79b10c562dc276ab09928",
+  "signature_base64": "C3OJK/tXCf0u7/oO/yWc1nmOWZFcyZckwpP4w6KWOUn0mjwYsh5tyl1clHezm7ddn7h9Z+gwCvGqS2tGVfgBBQ==",
+  "longhand_key_id": "24db803db411e9bb"
+}

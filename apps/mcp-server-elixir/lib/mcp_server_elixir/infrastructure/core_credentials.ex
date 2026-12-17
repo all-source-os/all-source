@@ -27,6 +27,20 @@ defmodule McpServerElixir.Infrastructure.CoreCredentials do
     end
   end
 
+  @doc """
+  Like `authorization/0`, but with a client assertion minted for this one
+  request and never cached. Signing writes send it: Core refuses a reused
+  assertion `jti` with `assertion_replayed`.
+  """
+  @spec single_use_authorization() :: {:ok, String.t()} | :none | {:error, term()}
+  def single_use_authorization do
+    if Application.get_env(:mcp_server_elixir, :client_assertion) do
+      with {:ok, token} <- ClientAssertion.single_use_bearer(), do: {:ok, "Bearer " <> token}
+    else
+      authorization()
+    end
+  end
+
   @doc "The Authorization header under `name`, or `[]` when there is none to send."
   @spec headers(String.t()) :: [{String.t(), String.t()}]
   def headers(name) do
@@ -45,7 +59,12 @@ defmodule McpServerElixir.Infrastructure.CoreCredentials do
 
   @impl Tesla.Middleware
   def call(env, next, _opts) do
-    case authorization() do
+    resolve =
+      if Keyword.get(env.opts, :single_use_credential, false),
+        do: &single_use_authorization/0,
+        else: &authorization/0
+
+    case resolve.() do
       {:ok, value} -> env |> Tesla.put_header("authorization", value) |> Tesla.run(next)
       :none -> Tesla.run(env, next)
       {:error, reason} -> {:error, {:client_assertion, reason}}

@@ -4,6 +4,8 @@
 //! a fully configured ServiceContainer.
 
 use super::ServiceContainer;
+#[cfg(feature = "server")]
+use crate::application::services::signing::{Clock, SigningAvailability, SigningConfig};
 use crate::{
     application::services::consumer::ConsumerRegistry,
     domain::repositories::{
@@ -56,6 +58,9 @@ pub struct ContainerBuilder {
     config_repository: Option<Arc<EventSourcedConfigRepository>>,
     system_store: Option<Arc<SystemMetadataStore>>,
     consumer_registry: Option<Arc<ConsumerRegistry>>,
+
+    #[cfg(feature = "server")]
+    signing: Option<(SigningConfig, Arc<dyn Clock>)>,
 }
 
 impl ContainerBuilder {
@@ -155,6 +160,14 @@ impl ContainerBuilder {
     ///
     /// # Panics
     ///
+    /// Build approval-gated signing (ADR-026) from `config` over the system
+    /// store. Without this call the signing routes answer `503`.
+    #[cfg(feature = "server")]
+    pub fn with_signing(mut self, config: SigningConfig, clock: Arc<dyn Clock>) -> Self {
+        self.signing = Some((config, clock));
+        self
+    }
+
     /// Panics if any required repository has not been set.
     /// Use `with_in_memory_repositories()` to set all repositories at once,
     /// or set each one individually.
@@ -179,6 +192,12 @@ impl ContainerBuilder {
         container.config_repository = self.config_repository;
         container.system_store = self.system_store;
         container.consumer_registry = self.consumer_registry;
+        #[cfg(feature = "server")]
+        {
+            container.signing = self.signing.map(|(config, clock)| {
+                SigningAvailability::build(container.system_store.clone(), config, clock)
+            });
+        }
 
         container
     }
@@ -217,6 +236,12 @@ impl ContainerBuilder {
         container.config_repository = self.config_repository;
         container.system_store = self.system_store;
         container.consumer_registry = self.consumer_registry;
+        #[cfg(feature = "server")]
+        {
+            container.signing = self.signing.map(|(config, clock)| {
+                SigningAvailability::build(container.system_store.clone(), config, clock)
+            });
+        }
 
         Ok(container)
     }

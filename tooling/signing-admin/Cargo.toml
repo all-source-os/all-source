@@ -1,0 +1,29 @@
+# Standalone crate, kept out of the root Cargo workspace (repo convention for
+# tooling/). The owner's offline CLI for approval-gated signing (ADR-026): it
+# holds the signing-admin key, mints the signing-admin token for one call and
+# sends that call to the admin routes.
+[workspace]
+
+[package]
+name = "signing-admin"
+version = "0.1.0"
+edition = "2024"
+description = "Offline signing-admin CLI for AllSource approval-gated signing (ADR-026): key generation, signing-key create/import/disable/enable and grant changes."
+publish = false
+
+[[bin]]
+name = "signing-admin"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+ed25519-dalek = "2"
+getrandom = "0.2"
+hex = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
+serde_json = "1"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+[dev-dependencies]
+tempfile = "3"

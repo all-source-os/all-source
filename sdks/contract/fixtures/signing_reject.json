@@ -1,0 +1,71 @@
+{
+  "name": "signing_reject",
+  "description": "rejectSignatureRequest(\"5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70\", {payloadDigest, reason: \"wrong version\", approver}). Returns the rejected request. Never retried.",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/signing/requests/5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70/reject",
+    "query": {},
+    "headers": {},
+    "body": {
+      "payload_digest": "389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+      "reason": "wrong version",
+      "approver": {
+        "subject": "user-admin-1",
+        "display": "admin@longhand.example",
+        "session_kind": "human"
+      }
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "request_id": "5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70",
+      "state": "rejected",
+      "key_alias": "longhand-skills",
+      "key_id": "0f9b6c2e-7a41-4d58-9e13-b5c8a2d7e604",
+      "purpose": "longhand.skill.publish",
+      "subject": "pr-summary@1.2.0",
+      "payload_digest": "389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+      "payload_size": 229,
+      "client_request_id": "longhand.skill.publish:pr-summary@1.2.0:389e21201b54373697fdac804a6c9048da9a0ae6ccd28b9436452b7103a586ae",
+      "requester": {
+        "client_id": "longhand-request",
+        "thumbprint": "Vd0b4a8Qy8mJ0yK4wq2f5c1eX7oPz3nL9sT6uR2hA1E"
+      },
+      "on_behalf_of": {
+        "subject": "user-7",
+        "kind": "agent"
+      },
+      "expires_at": "2026-12-19T12:00:00Z",
+      "requested_at": "2026-12-16T12:00:00Z",
+      "decided_at": "2026-12-16T12:05:00Z",
+      "approver": {
+        "client_id": "longhand-approve",
+        "thumbprint": "q3N8vB1kZ7xW4mT9rY2pL6sD0fH5jC8gK1aE3uO7iQw",
+        "subject": "user-admin-1",
+        "display": "admin@longhand.example",
+        "session_kind": "human"
+      },
+      "reason": "wrong version",
+      "history": [
+        {
+          "type": "requested",
+          "at": "2026-12-16T12:00:00Z",
+          "by": {
+            "client_id": "longhand-request",
+            "thumbprint": "Vd0b4a8Qy8mJ0yK4wq2f5c1eX7oPz3nL9sT6uR2hA1E"
+          }
+        },
+        {
+          "type": "rejected",
+          "at": "2026-12-16T12:05:00Z",
+          "by": {
+            "client_id": "longhand-approve",
+            "thumbprint": "q3N8vB1kZ7xW4mT9rY2pL6sD0fH5jC8gK1aE3uO7iQw"
+          }
+        }
+      ]
+    }
+  }
+}

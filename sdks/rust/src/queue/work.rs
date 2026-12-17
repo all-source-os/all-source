@@ -151,6 +151,17 @@ fn duplicate(error: &Error) -> Error {
         Error::SearchUnavailable { message } => Error::SearchUnavailable {
             message: message.clone(),
         },
+        Error::Signing {
+            status,
+            code,
+            message,
+            retry_after,
+        } => Error::Signing {
+            status: *status,
+            code: code.clone(),
+            message: message.clone(),
+            retry_after: *retry_after,
+        },
         Error::FeedEpochChanged { expected, current } => Error::FeedEpochChanged {
             expected: *expected,
             current: *current,

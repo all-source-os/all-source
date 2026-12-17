@@ -20,6 +20,10 @@ use crate::{
         search_error, HybridSearchParams, SearchBody, SearchResult, SemanticSearchParams,
         DEFAULT_SEARCH_INDEX_WAIT,
     },
+    signing::{
+        Approver, FileSignatureRequestParams, FiledSignatureRequest, ListSignatureRequestsParams,
+        SignatureRequest, SignatureRequestPage, SigningKey,
+    },
     types::*,
 };
 
@@ -191,6 +195,20 @@ impl HttpTransport {
             Credential::Provider(_) => {
                 Ok(req.header(AUTHORIZATION, bearer_header(&self.credential.bearer()?)?))
             }
+        }
+    }
+
+    /// [`Self::authorize`] with a bearer no other request reuses.
+    fn authorize_single_use(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, Error> {
+        match &self.credential {
+            Credential::Static(_) => Ok(req),
+            Credential::Provider(_) => Ok(req.header(
+                AUTHORIZATION,
+                bearer_header(&self.credential.single_use_bearer()?)?,
+            )),
         }
     }
 
@@ -490,6 +508,63 @@ impl HttpTransport {
                 _ => return Err(err),
             };
             tokio::time::sleep(delay).await;
+        }
+    }
+
+    /// Sends a signing call with no retries and no circuit breaker. Only a
+    /// filing (`retry_rate_limit_once`) is resent, once, after `Retry-After`
+    /// on `signing_rate_limited`; approve, reject and cancel never repeat.
+    /// Every write carries a fresh assertion: Core spends one per signing
+    /// write and refuses a reused `jti` with `assertion_replayed`.
+    pub(crate) async fn signing<B: Serialize, T: for<'de> Deserialize<'de>>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&B>,
+        retry_rate_limit_once: bool,
+    ) -> Result<(u16, T), Error> {
+        let mut retried = false;
+        loop {
+            let url = format!("{}{}", self.base_url, path);
+            let mut req = self.http.request(method.clone(), &url);
+            if !query.is_empty() {
+                req = req.query(query);
+            }
+            if let Some(body) = body {
+                req = req.json(body);
+            }
+            let req = if method == reqwest::Method::GET {
+                self.authorize(req)?
+            } else {
+                self.authorize_single_use(req)?
+            };
+            let resp = req.send().await?;
+            let status = resp.status().as_u16();
+            if (200..300).contains(&status) {
+                return Ok((status, resp.json().await?));
+            }
+            let retry_after = parse_retry_after(resp.headers());
+            let body: Option<serde_json::Value> = resp.json().await.ok();
+            let text = |field: &str| {
+                body.as_ref()
+                    .and_then(|b| b.get(field))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            };
+            let code = text("error").unwrap_or_else(|| format!("http_{status}"));
+            if retry_rate_limit_once && !retried && status == 429 && code == "signing_rate_limited"
+            {
+                retried = true;
+                tokio::time::sleep(retry_after.unwrap_or(std::time::Duration::from_secs(1))).await;
+                continue;
+            }
+            return Err(Error::Signing {
+                status,
+                message: text("message").unwrap_or_else(|| code.clone()),
+                code,
+                retry_after,
+            });
         }
     }
 
@@ -812,6 +887,138 @@ impl QueryClient {
                 None,
             )
             .await
+    }
+
+    /// File a signature request with a request key (ADR-026). `created` is
+    /// false for an idempotent hit on a pending request. Honours
+    /// `Retry-After` once on `signing_rate_limited`.
+    pub async fn file_signature_request(
+        &self,
+        params: FileSignatureRequestParams,
+    ) -> Result<FiledSignatureRequest, Error> {
+        let (status, request) = self
+            .transport
+            .signing(
+                reqwest::Method::POST,
+                "/api/v1/signing/requests",
+                &[],
+                Some(&params),
+                true,
+            )
+            .await?;
+        Ok(FiledSignatureRequest {
+            request,
+            created: status == 201,
+        })
+    }
+
+    /// Read one signature request of the caller's tenant.
+    pub async fn get_signature_request(&self, request_id: &str) -> Result<SignatureRequest, Error> {
+        let path = crate::signing::request_path(request_id, None);
+        Ok(self
+            .transport
+            .signing::<(), _>(reqwest::Method::GET, &path, &[], None, false)
+            .await?
+            .1)
+    }
+
+    /// Page through the tenant's signature requests, oldest first.
+    pub async fn list_signature_requests(
+        &self,
+        params: ListSignatureRequestsParams,
+    ) -> Result<SignatureRequestPage, Error> {
+        Ok(self
+            .transport
+            .signing::<(), _>(
+                reqwest::Method::GET,
+                "/api/v1/signing/requests",
+                &params.to_query_pairs(),
+                None,
+                false,
+            )
+            .await?
+            .1)
+    }
+
+    /// Approve with an approve key, from a human session only, resending
+    /// the exact payload. Returns the issued request. Never retried.
+    pub async fn approve_signature_request(
+        &self,
+        request_id: &str,
+        payload_digest: &str,
+        payload: &[u8],
+        approver: &Approver,
+    ) -> Result<SignatureRequest, Error> {
+        let path = crate::signing::request_path(request_id, Some("approve"));
+        let body = crate::signing::ApproveBody::new(payload_digest, payload, approver);
+        Ok(self
+            .transport
+            .signing(reqwest::Method::POST, &path, &[], Some(&body), false)
+            .await?
+            .1)
+    }
+
+    /// Reject with an approve key. Never retried.
+    pub async fn reject_signature_request(
+        &self,
+        request_id: &str,
+        payload_digest: &str,
+        reason: &str,
+        approver: &Approver,
+    ) -> Result<SignatureRequest, Error> {
+        let path = crate::signing::request_path(request_id, Some("reject"));
+        let body = crate::signing::RejectBody {
+            payload_digest,
+            reason,
+            approver,
+        };
+        Ok(self
+            .transport
+            .signing(reqwest::Method::POST, &path, &[], Some(&body), false)
+            .await?
+            .1)
+    }
+
+    /// Cancel a pending request this client filed. Never retried.
+    pub async fn cancel_signature_request(
+        &self,
+        request_id: &str,
+    ) -> Result<SignatureRequest, Error> {
+        let path = crate::signing::request_path(request_id, Some("cancel"));
+        Ok(self
+            .transport
+            .signing::<(), _>(reqwest::Method::POST, &path, &[], None, false)
+            .await?
+            .1)
+    }
+
+    /// Read one signing key by alias.
+    pub async fn get_signing_key(&self, alias: &str) -> Result<SigningKey, Error> {
+        let path = format!(
+            "/api/v1/signing/keys/{}",
+            crate::projection_api::urlencode(alias)
+        );
+        Ok(self
+            .transport
+            .signing::<(), _>(reqwest::Method::GET, &path, &[], None, false)
+            .await?
+            .1)
+    }
+
+    /// List the tenant's signing keys.
+    pub async fn list_signing_keys(&self) -> Result<Vec<SigningKey>, Error> {
+        let keys: crate::signing::SigningKeys = self
+            .transport
+            .signing::<(), _>(
+                reqwest::Method::GET,
+                "/api/v1/signing/keys",
+                &[],
+                None,
+                false,
+            )
+            .await?
+            .1;
+        Ok(keys.keys)
     }
 
     /// Get all events for a specific entity.

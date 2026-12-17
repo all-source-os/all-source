@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -125,6 +126,8 @@ type ControlPlane struct {
 	// service JWT (backends trust CP, not the caller). Tenant is injected from
 	// the authenticated caller's identity before forwarding.
 	delegation *delegationClient
+	// signing holds the approval-gated signing keys (ADR-026).
+	signing    *signingGateway
 	queryMeter *queryUsageMeter
 	turnstile  *TurnstileVerifier
 
@@ -157,7 +160,7 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	router := gin.New()
-	router.Use(gin.Recovery())
+	router.Use(recoveryWithoutHeaders())
 
 	// Initialize metrics
 	metrics := NewMetrics()
@@ -419,8 +422,9 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 			if delegation.homeRegion == nil {
 				return ""
 			}
-			u, ok := delegation.coreByRegion[delegation.homeRegion(tenantID)]
-			if !ok {
+			region, err := delegation.homeRegion(tenantID)
+			u, ok := delegation.coreByRegion[region]
+			if err != nil || !ok {
 				return ""
 			}
 			return u.String()
@@ -449,12 +453,15 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 		// Wire the home-region resolver to the tenant repository.
 		// Cold lookup per write request — caching is a follow-up if
 		// the latency cost shows up in practice.
-		delegation.setHomeRegionResolver(func(tenantID string) string {
+		delegation.setHomeRegionResolver(func(tenantID string) (string, error) {
 			t, err := container.TenantRepo.FindByID(tenantID)
-			if err != nil || t == nil {
-				return ""
+			if err != nil {
+				return "", err
 			}
-			return t.EffectiveHomeRegion()
+			if t == nil {
+				return "", errHomeCoreUnknown
+			}
+			return t.EffectiveHomeRegion(), nil
 		})
 	}
 
@@ -510,6 +517,7 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 			cp.container.StripeWebhookHandler.WithEgressPrepaid(cp.egressPrepaid)
 		}
 	}
+	cp.signing = signingGatewayFromEnv()
 	cp.setupMiddleware()
 	cp.setupRoutes()
 
@@ -576,6 +584,8 @@ func (cp *ControlPlane) setupMiddleware() {
 	// Audit logging middleware (before auth so we log all attempts)
 	cp.router.Use(AuditMiddleware(cp.auditLogger))
 
+	cp.router.Use(cp.signingConfiguredMiddleware())
+
 	// Auth middleware (applied globally, skips /health and /metrics)
 	cp.router.Use(AuthMiddleware(cp.authClient))
 
@@ -610,6 +620,11 @@ func (cp *ControlPlane) setupRoutes() {
 	// page (www.all-source.xyz/status) is the canonical user-facing status
 	// UI; CP just exposes the data.
 	cp.router.GET("/api/v1/status/services", cp.statusServicesHandler)
+
+	// Approval-gated signing (ADR-026). Outside the `api` group: request
+	// routes admit only a verified client assertion, admin routes only a
+	// signing-admin token, and neither is billable egress.
+	cp.setupSigningRoutes()
 
 	// Public pricing catalog — list prices read live from LemonSqueezy (source
 	// of truth for charged prices). Consumed by the marketing /pricing page and
@@ -1334,6 +1349,16 @@ func (cp *ControlPlane) Shutdown() {
 }
 
 var startTime time.Time
+
+// recoveryWithoutHeaders logs a panic and its stack but never the request:
+// gin's own dump masks only Authorization, and a signing-admin or caller
+// token in the log is replayable until it expires.
+func recoveryWithoutHeaders() gin.HandlerFunc {
+	return gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, rec any) {
+		log.Printf("[Recovery] panic recovered: %v\n%s", rec, debug.Stack())
+		c.AbortWithStatus(http.StatusInternalServerError)
+	})
+}
 
 func main() {
 	// Load .env from repo root (two levels up from apps/control-plane/).

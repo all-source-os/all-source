@@ -282,6 +282,10 @@ class Es256AssertionProvider:
             self._cached = (token, exp)
             return token
 
+    def single_use_bearer(self) -> str:
+        """A fresh assertion that is never cached, so no later request reuses its `jti`."""
+        return self._mint(self._now())[0]
+
     def __call__(self) -> str:
         return self.bearer()
 

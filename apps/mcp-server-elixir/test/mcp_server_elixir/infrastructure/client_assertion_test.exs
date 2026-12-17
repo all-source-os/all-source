@@ -140,6 +140,19 @@ defmodule McpServerElixir.Infrastructure.ClientAssertionTest do
       assert verifies?(token, signer().public_point)
     end
 
+    test "a single-use assertion is never cached or served again" do
+      name = :"client_assertion_#{System.unique_integer([:positive])}"
+      start_supervised!({ClientAssertion, Keyword.put(settings(), :name, name)})
+
+      {:ok, cached} = ClientAssertion.bearer(name)
+      {:ok, first} = ClientAssertion.single_use_bearer(name)
+      {:ok, second} = ClientAssertion.single_use_bearer(name)
+      jtis = Enum.map([cached, first, second], &segment(&1, 1)["jti"])
+      assert length(Enum.uniq(jtis)) == 3
+      assert {:ok, ^cached} = ClientAssertion.bearer(name)
+      assert verifies?(first, signer().public_point)
+    end
+
     test "the server's status never carries the private key" do
       name = :"client_assertion_#{System.unique_integer([:positive])}"
       start_supervised!({ClientAssertion, Keyword.put(settings(), :name, name)})

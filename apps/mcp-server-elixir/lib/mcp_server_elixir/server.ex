@@ -10,7 +10,7 @@ defmodule McpServerElixir.Server do
   require Logger
 
   alias McpServerElixir.Infrastructure.ControlPlaneClient
-  alias McpServerElixir.Protocol.{JsonRpc, McpTools}
+  alias McpServerElixir.Protocol.{JsonRpc, McpTools, SigningTools}
 
   # Reported to every client in the `initialize` handshake — the only version
   # signal an MCP client gets. Read from the project version at compile time so
@@ -95,6 +95,7 @@ defmodule McpServerElixir.Server do
        read_only: read_only,
        control_plane_enabled: control_plane_enabled,
        system_admin: system_admin,
+       signing_enabled: not customer_review and SigningTools.enabled?(),
        customer_review: customer_review
      }}
   end
@@ -240,6 +241,7 @@ defmodule McpServerElixir.Server do
       read_only: Map.get(state, :read_only, false),
       control_plane_enabled: Map.get(state, :control_plane_enabled, false),
       system_admin: Map.get(state, :system_admin, false),
+      signing_enabled: Map.get(state, :signing_enabled, false),
       backend: Map.get(state, :backend)
     }
 

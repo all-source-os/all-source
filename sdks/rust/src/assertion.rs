@@ -302,6 +302,11 @@ impl CredentialProvider for Es256AssertionProvider {
         *cached = Some((token.clone(), exp));
         Ok(token)
     }
+
+    /// A fresh assertion that is not cached, so no later call reuses its `jti`.
+    fn single_use_bearer(&self) -> Result<String, Error> {
+        Ok(self.mint(now_secs()?)?.0)
+    }
 }
 
 /// The gateway's answer to a key-authenticated rotation.

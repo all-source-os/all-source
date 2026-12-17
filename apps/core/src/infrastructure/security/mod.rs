@@ -7,6 +7,8 @@ pub mod ip_filter;
 #[cfg(feature = "server")]
 pub mod middleware;
 pub mod rate_limit;
+#[cfg(feature = "server")]
+pub mod signing_tokens;
 
 // Re-exports for convenience
 #[cfg(feature = "server")]

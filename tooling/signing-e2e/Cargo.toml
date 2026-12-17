@@ -1,0 +1,26 @@
+# Standalone crate, kept out of the root Cargo workspace (repo convention for
+# tooling/). Runs approval-gated signing (ADR-026) end to end against a real
+# Core and control plane it starts itself.
+[workspace]
+
+[package]
+name = "signing-e2e"
+version = "0.1.0"
+edition = "2024"
+description = "End-to-end run of approval-gated signing (ADR-026): starts Core and the control plane, provisions through signing-admin, files and approves through the Rust SDK, restarts Core."
+publish = false
+
+[dependencies]
+allsource = { path = "../../sdks/rust", features = ["es256-assertion", "rustls"] }
+base64 = "0.22"
+ed25519-dalek = "2"
+hex = "0.4"
+jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
+p256 = { version = "0.13", features = ["pkcs8", "pem", "jwk"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde_json = "1"
+sha2 = "0.10"
+signing-admin = { path = "../signing-admin" }
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }

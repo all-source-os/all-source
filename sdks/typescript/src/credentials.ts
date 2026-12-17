@@ -9,7 +9,15 @@
  */
 export type CredentialProvider =
   | (() => string | Promise<string>)
-  | { bearer(): string | Promise<string> };
+  | {
+      bearer(): string | Promise<string>;
+      /**
+       * A bearer used for exactly one request. Core spends a client assertion
+       * on its first signing write (ADR-026), so a provider that caches
+       * assertions mints a fresh one here. Optional; `bearer()` otherwise.
+       */
+      singleUseBearer?(): string | Promise<string>;
+    };
 
 /**
  * A credential could not be produced: the provider threw or returned an empty
@@ -26,10 +34,15 @@ export class CredentialError extends Error {
   }
 }
 
-export async function resolveBearer(provider: CredentialProvider): Promise<string> {
+export async function resolveBearer(
+  provider: CredentialProvider,
+  singleUse = false
+): Promise<string> {
   let bearer: unknown;
   try {
-    bearer = typeof provider === "function" ? await provider() : await provider.bearer();
+    if (typeof provider === "function") bearer = await provider();
+    else if (singleUse && provider.singleUseBearer) bearer = await provider.singleUseBearer();
+    else bearer = await provider.bearer();
   } catch (error) {
     if (error instanceof CredentialError) throw error;
     const detail = error instanceof Error ? error.message : String(error);
