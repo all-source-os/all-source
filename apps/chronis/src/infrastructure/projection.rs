@@ -1,16 +1,25 @@
 use allsource_core::{
     application::services::projection::Projection, domain::entities::Event, error::Result,
 };
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Mutex, MutexGuard},
+};
+
 use dashmap::DashMap;
 use serde_json::{Value, json};
 
+use crate::domain::order_key::{ArrivalOrder, OrderKey, WriterTime};
+
 /// Projection that aggregates task lifecycle events into queryable task state.
 ///
-/// Handles: task.created, task.updated, task.dependency.added, task.dependency.removed,
-/// workflow.claimed (first-write-wins), workflow.released, workflow.step.completed,
-/// workflow.approval.requested, workflow.approval.granted
+/// Handles: task.created, task.updated, task.link.added, task.link.removed,
+/// task.dependency.added, task.dependency.removed, workflow.claimed (first-write-wins),
+/// workflow.released, workflow.step.completed, workflow.approval.requested,
+/// workflow.approval.granted
 pub struct TaskProjection {
     states: DashMap<String, Value>,
+    side: Mutex<FoldSide>,
 }
 
 impl Default for TaskProjection {
@@ -19,13 +28,135 @@ impl Default for TaskProjection {
     }
 }
 
+/// A payload field the fold dropped because it was missing or ill-typed (ADR-024 §2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoldWarning {
+    pub entity_id: String,
+    pub event_type: String,
+    pub field: &'static str,
+}
+
+#[derive(Clone, Copy)]
+enum Shape {
+    /// A string; null or any other type is dropped.
+    Text,
+    /// A string, or null to clear.
+    Clearable,
+}
+
+const ORDERED_FIELDS: [(&str, Shape); 7] = [
+    ("title", Shape::Text),
+    ("priority", Shape::Text),
+    ("task_type", Shape::Text),
+    ("description", Shape::Clearable),
+    ("parent", Shape::Clearable),
+    ("level", Shape::Clearable),
+    ("confidence", Shape::Clearable),
+];
+
+/// Fold state kept off the row, so `read_task` never sees it.
+#[derive(Default)]
+struct FoldSide {
+    arrival: ArrivalOrder,
+    /// Per entity, per field: the greatest order key that carried it and its value.
+    fields: HashMap<String, HashMap<&'static str, (OrderKey, Value)>>,
+    /// Per entity, per target: the greatest order key and the kind it set; `None` = removed.
+    links: HashMap<String, BTreeMap<String, (OrderKey, Option<String>)>>,
+    warnings: Vec<FoldWarning>,
+}
+
+impl FoldSide {
+    fn warn(&mut self, entity_id: &str, event_type: &str, field: &'static str) {
+        self.warnings.push(FoldWarning {
+            entity_id: entity_id.to_string(),
+            event_type: event_type.to_string(),
+            field,
+        });
+    }
+
+    fn fold_fields(&mut self, entity_id: &str, event_type: &str, payload: &Value, key: OrderKey) {
+        for (field, shape) in ORDERED_FIELDS {
+            let Some(value) = payload.get(field) else {
+                continue;
+            };
+            let well_typed = match shape {
+                Shape::Text => value.is_string(),
+                Shape::Clearable => value.is_string() || value.is_null(),
+            };
+            if !well_typed {
+                self.warn(entity_id, event_type, field);
+                continue;
+            }
+            let slots = self.fields.entry(entity_id.to_string()).or_default();
+            if slots.get(field).is_none_or(|(held, _)| key > *held) {
+                slots.insert(field, (key, value.clone()));
+            }
+        }
+    }
+
+    fn fold_link(&mut self, entity_id: &str, event_type: &str, payload: &Value, key: OrderKey) {
+        let Some(target) = payload.get("target").and_then(Value::as_str) else {
+            self.warn(entity_id, event_type, "target");
+            return;
+        };
+        let kind = if event_type == "task.link.added" {
+            let Some(kind) = payload.get("kind").and_then(Value::as_str) else {
+                self.warn(entity_id, event_type, "kind");
+                return;
+            };
+            Some(kind.to_string())
+        } else {
+            None
+        };
+        let targets = self.links.entry(entity_id.to_string()).or_default();
+        if targets.get(target).is_none_or(|(held, _)| key > *held) {
+            targets.insert(target.to_string(), (key, kind));
+        }
+    }
+
+    /// Writes the winning field values and the live links onto the row.
+    fn render(&self, entity_id: &str, state: &mut Value) {
+        if let Some(slots) = self.fields.get(entity_id) {
+            for (field, (_, value)) in slots {
+                state[*field] = value.clone();
+            }
+        }
+        if let Some(targets) = self.links.get(entity_id) {
+            let live: Vec<Value> = targets
+                .iter()
+                .filter_map(|(target, (_, kind))| {
+                    kind.as_ref()
+                        .map(|kind| json!({"target": target, "kind": kind}))
+                })
+                .collect();
+            state["links"] = Value::Array(live);
+        }
+    }
+}
+
 impl TaskProjection {
     pub fn new() -> Self {
         Self {
             states: DashMap::new(),
+            side: Mutex::new(FoldSide::default()),
         }
     }
+
+    /// Every field the fold dropped since the last `clear`, in arrival order.
+    pub fn fold_warnings(&self) -> Vec<FoldWarning> {
+        self.lock_side().warnings.clone()
+    }
+
+    fn lock_side(&self) -> MutexGuard<'_, FoldSide> {
+        self.side
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
+
+#[cfg(test)]
+#[path = "projection_fold_tests.rs"]
+mod fold_tests;
 
 impl Projection for TaskProjection {
     fn name(&self) -> &str {
@@ -36,79 +167,51 @@ impl Projection for TaskProjection {
         let entity_id = event.entity_id_str().to_string();
         let event_type = event.event_type_str();
         let payload = &event.payload;
+        let mut side = self.lock_side();
+        let key = side.arrival.key_for_payload(payload);
 
         match event_type {
             "task.created" => {
-                // Only insert if the task doesn't already exist.
-                // Duplicate task.created events arrive via sync — they must not
-                // overwrite state that was built from later events (e.g. archived,
-                // done, claimed). See issue #125.
-                if self.states.contains_key(&entity_id) {
+                // A re-ingested 0.9.3 `task.created` has no writer key and would sort
+                // after every later update, so it keeps today's skip (issue #125).
+                let exists = self.states.contains_key(&entity_id);
+                if exists && key.is_inferred() {
                     return Ok(());
                 }
+                side.fold_fields(&entity_id, event_type, payload, key);
 
-                let title = payload
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("untitled")
-                    .to_string();
-                let priority = payload
-                    .get("priority")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("p2")
-                    .to_string();
-                let task_type = payload
-                    .get("task_type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("task")
-                    .to_string();
-                let parent = payload
-                    .get("parent")
-                    .and_then(|v| v.as_str())
-                    .map(String::from);
-                let description = payload
-                    .get("description")
-                    .and_then(|v| v.as_str())
-                    .map(String::from);
+                if let Some(mut state) = self.states.get_mut(&entity_id) {
+                    side.render(&entity_id, &mut state);
+                    return Ok(());
+                }
+                let created_at = payload
+                    .get("at")
+                    .and_then(Value::as_str)
+                    .and_then(|at| WriterTime::parse(at).ok())
+                    .map_or_else(|| event.timestamp().to_rfc3339(), |at| at.to_string());
                 let mut state = json!({
                     "id": entity_id,
-                    "title": title,
-                    "priority": priority,
+                    "title": "untitled",
+                    "priority": "p2",
                     "status": "open",
-                    "task_type": task_type,
+                    "task_type": "task",
                     "claimed_by": null,
                     "blocked_by": [],
-                    "created_at": event.timestamp().to_rfc3339(),
+                    "created_at": created_at,
                 });
-                if let Some(p) = parent {
-                    state["parent"] = json!(p);
-                }
-                if let Some(d) = description {
-                    state["description"] = json!(d);
-                }
+                side.render(&entity_id, &mut state);
                 self.states.insert(entity_id, state);
             }
             "task.updated" => {
-                // Last-write-wins per field; only the fields present in the
-                // payload change (see `cn task edit` / TaskEdit).
+                side.fold_fields(&entity_id, event_type, payload, key);
                 if let Some(mut state) = self.states.get_mut(&entity_id) {
-                    if let Some(title) = payload.get("title") {
-                        state["title"] = title.clone();
-                    }
-                    if let Some(priority) = payload.get("priority") {
-                        state["priority"] = priority.clone();
-                    }
-                    if let Some(description) = payload.get("description") {
-                        state["description"] = description.clone();
-                    }
-                    if let Some(task_type) = payload.get("task_type") {
-                        state["task_type"] = task_type.clone();
-                    }
-                    // Present-and-null clears the parent; absent leaves it
-                    // alone. `get` distinguishes the two, `as_str` would not.
-                    if let Some(parent) = payload.get("parent") {
-                        state["parent"] = parent.clone();
-                    }
+                    side.render(&entity_id, &mut state);
+                }
+            }
+            "task.link.added" | "task.link.removed" => {
+                side.fold_link(&entity_id, event_type, payload, key);
+                if let Some(mut state) = self.states.get_mut(&entity_id) {
+                    side.render(&entity_id, &mut state);
                 }
             }
             "task.dependency.added" => {
@@ -211,6 +314,8 @@ impl Projection for TaskProjection {
     }
 
     fn clear(&self) {
+        let mut side = self.lock_side();
+        *side = FoldSide::default();
         self.states.clear();
     }
 }
