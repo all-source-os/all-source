@@ -1,3 +1,4 @@
-# Copy to .dev.vars (git-ignored). Any string works locally: Core bootstraps
-# it as the tenant's API key, and the Worker requires it as the bearer token.
-ALLSOURCE_KEY=replace-with-a-long-random-string
+# Copy to .dev.vars (git-ignored). Core bootstraps this as the tenant's API key
+# and the Worker requires it as the bearer token. It must start with "ask_":
+# Core reads any other bearer token as a JWT and rejects it on search routes.
+ALLSOURCE_KEY=ask_replace-with-a-long-random-string

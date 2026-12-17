@@ -19,7 +19,7 @@ Written for the comparison
 Needs Docker (the image is linux/amd64; on Apple Silicon it runs emulated) and Bun.
 
 ```bash
-cp .dev.vars.example .dev.vars        # set ALLSOURCE_KEY to a long random string
+cp .dev.vars.example .dev.vars        # ALLSOURCE_KEY: "ask_" + a long random string
 bun install
 bun run dev                           # Worker on http://localhost:8797
 
@@ -36,8 +36,10 @@ the restart check below was run.
 
 ## What was measured
 
-One run on 2026-12-16 with `wrangler dev` 4.175.0, OrbStack, the image pinned
-in `Dockerfile` (Core 0.31.2). It was not deployed to Cloudflare.
+Two runs with `wrangler dev` 4.175.0, OrbStack and the image pinned in
+`Dockerfile` (Core 0.31.2): the spike on 2026-12-16, and the code in this
+directory on 2026-12-17, with the same results. It was not deployed to
+Cloudflare: Containers need the Workers Paid plan.
 
 | Check | Result |
 |---|---|
