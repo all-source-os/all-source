@@ -30,6 +30,12 @@ fn task(id: &str, status: TaskStatus, claimed_by: Option<&str>) -> Task {
         approved_at: None,
         description: None,
         archived: false,
+        task_type_raw: None,
+        level: None,
+        level_raw: None,
+        confidence: None,
+        confidence_raw: None,
+        links: Vec::new(),
     }
 }
 

@@ -61,6 +61,9 @@ pub enum ChronError {
     #[error("unknown task type: {0} (expected task, epic, bug, feature)")]
     InvalidTaskType(String),
 
+    #[error("task row {id} is malformed: {reason}")]
+    MalformedRow { id: String, reason: String },
+
     #[error("sync: {0}")]
     Sync(String),
 

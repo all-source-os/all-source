@@ -29,6 +29,13 @@ use crate::{
     },
 };
 
+/// Prints each distinct read warning the command collected, once, to stderr.
+pub fn print_read_warnings(repo: &CoreTaskRepository) {
+    for w in repo.take_warnings() {
+        eprintln!("warning: {w}");
+    }
+}
+
 /// Collect task IDs for a cascade operation: the target plus all descendants.
 /// Without cascade, returns just the target ID.
 fn collect_cascade_ids(
@@ -346,6 +353,9 @@ pub async fn dispatch(
                 let task = &detail.task;
                 println!("Task: {}", task.id);
                 println!("Type: {}", task.task_type);
+                if let Some(ref raw) = task.task_type_raw {
+                    println!("Stored type: {raw}");
+                }
                 println!("Title: {}", task.title);
                 if let Some(ref desc) = task.description {
                     println!("Description: {desc}");

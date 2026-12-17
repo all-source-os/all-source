@@ -1,22 +1,30 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::{Arc, Mutex},
+};
 
 use allsource_core::embedded::{IngestEvent, Query};
 use serde_json::json;
 
 use super::backend::CoreBackend;
 use crate::domain::{
-    error::{ChronError, CoreError},
+    error::ChronError,
     repository::{TaskDetail, TaskEdit, TaskRepository, TimelineEntry},
     task::{Task, TaskStatus, TaskType},
+    tolerant::{ReadWarning, read_task},
 };
 
 pub struct CoreTaskRepository {
     backend: Arc<CoreBackend>,
+    warnings: Mutex<BTreeSet<ReadWarning>>,
 }
 
 impl CoreTaskRepository {
     pub fn new(backend: Arc<CoreBackend>) -> Self {
-        Self { backend }
+        Self {
+            backend,
+            warnings: Mutex::default(),
+        }
     }
 
     pub fn backend(&self) -> &CoreBackend {
@@ -27,9 +35,30 @@ impl CoreTaskRepository {
         &self.backend
     }
 
+    /// Distinct read warnings since the last take; the CLI drains once per command.
+    pub fn take_warnings(&self) -> Vec<ReadWarning> {
+        std::mem::take(&mut *self.lock_warnings())
+            .into_iter()
+            .collect()
+    }
+
+    /// Distinct read warnings so far, left in place for a long-running view.
+    pub fn warnings(&self) -> Vec<ReadWarning> {
+        self.lock_warnings().iter().cloned().collect()
+    }
+
+    fn lock_warnings(&self) -> std::sync::MutexGuard<'_, BTreeSet<ReadWarning>> {
+        self.warnings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn value_to_task(&self, value: &serde_json::Value) -> Result<Task, ChronError> {
-        serde_json::from_value::<Task>(value.clone())
-            .map_err(|e| CoreError(format!("failed to deserialize task: {e}")).into())
+        let (task, warnings) = read_task(value)?;
+        if !warnings.is_empty() {
+            self.lock_warnings().extend(warnings);
+        }
+        Ok(task)
     }
 
     fn all_tasks_raw(&self) -> Vec<serde_json::Value> {

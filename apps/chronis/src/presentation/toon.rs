@@ -64,6 +64,9 @@ pub fn task_detail(detail: &TaskDetail) -> String {
     // Task fields as key:value lines
     out.push_str(&format!("id:{}\n", escape(&t.id)));
     out.push_str(&format!("type:{}\n", t.task_type));
+    if let Some(ref raw) = t.task_type_raw {
+        out.push_str(&format!("task_type_raw:{}\n", escape(raw)));
+    }
     out.push_str(&format!("title:{}\n", escape(&t.title)));
     if let Some(ref desc) = t.description {
         out.push_str(&format!("description:{}\n", escape(desc)));

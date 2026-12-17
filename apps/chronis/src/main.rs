@@ -57,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
                 let repo = ws.repo();
                 let result =
                     dispatch::dispatch(&cli.command, &repo, &ws.root, &ws.config, cli.toon).await;
+                dispatch::print_read_warnings(&repo);
                 drop(repo);
                 ws.shutdown().await?;
                 result
