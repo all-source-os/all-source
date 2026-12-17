@@ -48,6 +48,10 @@ impl WriterTime {
         }
     }
 
+    pub fn epoch_secs(self) -> i64 {
+        self.0.timestamp()
+    }
+
     /// `None` when the sum leaves chrono's range.
     pub fn checked_add_secs(self, secs: u64) -> Option<WriterTime> {
         let secs = i64::try_from(secs).ok()?;

@@ -10,8 +10,11 @@ use dashmap::DashMap;
 use serde_json::{Value, json};
 
 use crate::domain::{
-    lifecycle::{ClaimRef, LifecycleEvent, LifecycleKind, clamp_lease_secs, replay},
+    lifecycle::{
+        ClaimRef, LifecycleEvent, LifecycleKind, clamp_lease_secs, replay_with_lost_steals,
+    },
     order_key::{ArrivalOrder, Nonce, OrderKey, WriterTime},
+    task::TaskStatus,
 };
 
 /// Projection that aggregates task lifecycle events into queryable task state.
@@ -230,11 +233,20 @@ impl FoldSide {
         let Some(entries) = self.lifecycle.get(entity_id) else {
             return;
         };
-        let claim = replay(entries.iter().map(|l| &l.event));
+        let (claim, lost) = replay_with_lost_steals(entries.iter().map(|l| &l.event));
+        let mut lost: Vec<String> = lost
+            .into_iter()
+            .filter(|thief| {
+                claim.status == TaskStatus::InProgress && claim.holder.as_ref() != Some(thief)
+            })
+            .collect();
+        lost.sort();
+        lost.dedup();
         state["status"] = json!(claim.status.to_string());
         state["claimed_by"] = claim.holder.map_or(Value::Null, Value::String);
         if let Some(row) = state.as_object_mut() {
             let optional = [
+                ("steals_lost", (!lost.is_empty()).then(|| json!(lost))),
                 ("claim_id", claim.claim_id.map(|n| json!(n.to_string()))),
                 ("lease_secs", claim.lease_secs.map(|s| json!(s))),
                 (

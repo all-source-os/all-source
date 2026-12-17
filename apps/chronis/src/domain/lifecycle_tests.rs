@@ -1,9 +1,10 @@
 use super::{
-    ClaimRef, ClaimState, LifecycleEvent, LifecycleKind, clamp_lease_secs, is_stale, replay,
+    ClaimRef, ClaimState, LifecycleEvent, LifecycleKind, claim_staleness, clamp_lease_secs,
+    is_stale, lease_expiry, replay, replay_with_lost_steals,
 };
 use crate::domain::{
     order_key::{ArrivalOrder, Nonce, OrderKey, WriterTime},
-    task::TaskStatus,
+    task::{Task, TaskStatus},
 };
 
 fn t(sec: u32) -> WriterTime {
@@ -384,4 +385,47 @@ fn lifecycle_is_stale_overflow_reads_not_stale() {
     let far = t(3000);
     assert!(!is_stale(t(0), u64::MAX, far));
     assert!(!is_stale(t(0), u64::MAX / 2, far));
+}
+
+// lost steals and the stale column
+
+#[test]
+fn lifecycle_second_steal_of_one_claim_is_reported_lost() {
+    let events = [
+        claim(0, 1, "a", Some(60)),
+        release(100, 2, 1, true),
+        steal_claim(100, 3, "b", 2),
+        release(200, 4, 1, true),
+        steal_claim(200, 5, "c", 4),
+    ];
+    let (state, lost) = replay_with_lost_steals(&events);
+    assert_eq!(state, held("b", 3, Some(60), 100));
+    assert_eq!(lost, ["c"]);
+    assert_eq!(
+        replay_with_lost_steals(&events[..3]).1,
+        Vec::<String>::new()
+    );
+}
+
+fn task_row(status: TaskStatus, lease: Option<u64>, renewed: u32) -> Task {
+    serde_json::from_value(serde_json::json!({
+        "id": "t-1", "title": "t", "priority": "p2",
+        "status": status.to_string(), "blocked_by": [],
+        "lease_secs": lease, "lease_renewed_at": t(renewed).to_string(),
+    }))
+    .expect("task")
+}
+
+#[test]
+fn lifecycle_claim_staleness_and_expiry() {
+    let live = task_row(TaskStatus::InProgress, Some(60), 0);
+    assert_eq!(claim_staleness(&live, t(60)), Some(false));
+    assert_eq!(claim_staleness(&live, t(61)), Some(true));
+    assert_eq!(lease_expiry(&live), Some(t(60)));
+    let unleased = task_row(TaskStatus::InProgress, None, 0);
+    assert_eq!(claim_staleness(&unleased, t(3000)), None);
+    assert_eq!(lease_expiry(&unleased), None);
+    let open = task_row(TaskStatus::Open, Some(60), 0);
+    assert_eq!(claim_staleness(&open, t(3000)), None);
+    assert_eq!(lease_expiry(&open), None);
 }

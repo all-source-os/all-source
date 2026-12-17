@@ -29,6 +29,36 @@ pub enum ChronError {
     #[error("task {id} is already claimed by {holder}; run `cn release {id}` first")]
     AlreadyClaimed { id: String, holder: String },
 
+    #[error("task {id} is held by {holder}, not {caller}; its lease expires at {expiry}")]
+    NotLeaseHolder {
+        id: String,
+        holder: String,
+        caller: String,
+        expiry: String,
+    },
+
+    #[error("task {0} has no leased claim to renew")]
+    NotLeased(String),
+
+    #[error(
+        "the claim on {id} by {holder} is live until {expiry} (caller clock {now}); wait until it is stale, or `cn release {id} --force --reason <text>`"
+    )]
+    NotStale {
+        id: String,
+        holder: String,
+        expiry: String,
+        now: String,
+    },
+
+    #[error("task {id} is {status}, not claimed: nothing to steal; use `cn claim {id}`")]
+    StealNotClaimed { id: String, status: String },
+
+    #[error("steal of {id} did not apply: the claim is held by {holder}")]
+    StealLost { id: String, holder: String },
+
+    #[error("releasing {0} with --force needs a non-empty --reason <text>")]
+    ForceNeedsReason(String),
+
     #[error(
         "lease {0}s is out of range: use 0 (unleased) or 60 to 604800 seconds (--lease or [claims] lease_secs)"
     )]

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     error::ChronError,
+    order_key::WriterTime,
     task::{Priority, Task, TaskType},
 };
 
@@ -25,6 +26,14 @@ impl TaskEdit {
             && self.priority.is_none()
             && self.task_type.is_none()
     }
+}
+
+pub struct StealRequest<'a> {
+    pub agent_id: &'a str,
+    pub lease_secs: u64,
+    pub holder: &'a str,
+    pub claim_id: &'a str,
+    pub expiry: WriterTime,
 }
 
 /// Timeline entry for a task event.
@@ -78,6 +87,26 @@ pub trait TaskRepository: Send + Sync {
         agent_id: &str,
         reason: Option<&str>,
     ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
+
+    /// The writer clock staleness and stamping read.
+    fn now(&self) -> WriterTime;
+
+    /// Writes `workflow.lease.renewed` naming `claim_id`. The caller has
+    /// checked that `agent_id` holds that claim.
+    fn renew_task(
+        &self,
+        id: &str,
+        agent_id: &str,
+        claim_id: &str,
+    ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
+
+    /// Writes the steal pair (ADR-024 §5) and returns the new claim's nonce.
+    /// The caller has checked that the claim `claim_id` of `holder` is stale.
+    fn steal_task(
+        &self,
+        id: &str,
+        steal: &StealRequest<'_>,
+    ) -> impl std::future::Future<Output = Result<String, ChronError>> + Send;
 
     fn complete_task(
         &self,

@@ -7,11 +7,13 @@ use crate::{
         add_dependency, approve_task, archive_task, claim_task, complete_task, create_task,
         edit_task,
         filter_tasks::{self, ArchivedScope, ClaimState, TaskFilter},
-        get_task, list_tasks, migrate_beads, release_task, remove_dependency, reparent_task,
-        sync_http,
+        get_task, list_tasks, migrate_beads, release_task, remove_dependency, renew_task,
+        reparent_task, sync_http,
     },
     domain::{
         error::ChronError,
+        lifecycle::{claim_staleness, lease_expiry},
+        order_key::WriterTime,
         repository::{TaskEdit, TaskRepository},
     },
     infrastructure::{
@@ -33,6 +35,16 @@ use crate::{
 pub fn print_read_warnings(repo: &CoreTaskRepository) {
     for w in repo.take_warnings() {
         eprintln!("warning: {w}");
+    }
+}
+
+/// Warns the caller, once per shown record, that a steal of theirs did not apply.
+fn warn_lost_steals(repo: &CoreTaskRepository, shown: impl Fn(&str) -> bool) {
+    let agent = crate::infrastructure::agent_id();
+    for (id, holder) in repo.lost_steals(&agent) {
+        if shown(&id) {
+            eprintln!("warning: {}", ChronError::StealLost { id, holder });
+        }
     }
 }
 
@@ -320,6 +332,7 @@ pub async fn dispatch(
                 blocked_by: args.blocked_by.clone(),
                 no_blockers: args.no_blockers,
                 archived,
+                stale_at: args.stale.then(|| repo.now()),
             };
 
             // The filter resolves ancestry and blocker-done state, so it needs
@@ -335,15 +348,18 @@ pub async fn dispatch(
             } else {
                 OutputFormat::Table
             });
+            let now = repo.now();
             match format {
-                OutputFormat::Toon => print!("{}", toon::tasks(&tasks)),
+                OutputFormat::Toon => print!("{}", toon::tasks_at(&tasks, now)),
                 OutputFormat::Json => print_task_json(&tasks),
                 OutputFormat::Tsv => print_task_tsv(&tasks),
-                OutputFormat::Table => print_task_table(&tasks),
+                OutputFormat::Table => print_task_table(&tasks, now),
             }
+            warn_lost_steals(repo, |id| tasks.iter().any(|t| t.id == id));
         }
         Command::Show(args) => {
             let detail = get_task::get_task(repo, &args.id).await?;
+            warn_lost_steals(repo, |id| id == args.id);
             if toon_mode {
                 print!("{}", toon::task_detail(&detail));
                 let children = repo.children_of(&args.id)?;
@@ -368,6 +384,23 @@ pub async fn dispatch(
                 if let Some(ref claimed) = task.claimed_by {
                     println!("Claimed by: {claimed}");
                 }
+                if let Some(ref claim_id) = task.claim_id {
+                    println!("Claim id: {claim_id}");
+                }
+                if let Some(secs) = task.lease_secs {
+                    println!("Lease: {secs}s");
+                }
+                if let Some(renewed) = task.lease_renewed_at {
+                    println!("Lease renewed: {}", WriterTime::from_datetime(renewed));
+                }
+                if let Some(expiry) = lease_expiry(task) {
+                    let stale = if claim_staleness(task, repo.now()) == Some(true) {
+                        " (stale)"
+                    } else {
+                        ""
+                    };
+                    println!("Lease expires: {expiry}{stale}");
+                }
                 if !task.blocked_by.is_empty() {
                     println!("Blocked by: {}", task.blocked_by.join(", "));
                 }
@@ -390,12 +423,50 @@ pub async fn dispatch(
                 }
             }
         }
-        Command::Ready => {
-            let tasks = list_tasks::ready_tasks(repo)?;
-            if toon_mode {
-                print!("{}", toon::tasks(&tasks));
+        Command::Ready(args) => {
+            let tasks = if args.stale {
+                list_tasks::ready_with_stale(repo)?
             } else {
-                print_task_table(&tasks);
+                list_tasks::ready_tasks(repo)?
+            };
+            let now = repo.now();
+            if toon_mode {
+                print!("{}", toon::tasks_at(&tasks, now));
+            } else {
+                print_task_table(&tasks, now);
+            }
+        }
+        Command::Claim(args) if args.steal => {
+            let lease_secs = claim_task::resolve_lease_secs(args.lease, config.claim_lease_secs())?;
+            let agent = crate::infrastructure::agent_id();
+            let from = claim_task::steal_task(repo, &args.id, &agent, lease_secs).await?;
+            if toon_mode {
+                print!("{}", toon::stolen(&args.id, &from));
+            } else {
+                let at = repo
+                    .get_task(&args.id)?
+                    .lease_renewed_at
+                    .map(|at| WriterTime::from_datetime(at).to_string())
+                    .unwrap_or_default();
+                println!(
+                    "Stole task {} from {from} (agent: {agent}, at {at})",
+                    args.id
+                );
+            }
+        }
+        Command::Renew(args) => {
+            let agent = crate::infrastructure::agent_id();
+            let ids = collect_cascade_ids(repo, &args.id, args.cascade)?;
+            let tasks = ids
+                .iter()
+                .map(|id| repo.get_task(id))
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, expiry) in renew_task::renew_tasks(repo, &args.id, &tasks, &agent).await? {
+                if toon_mode {
+                    print!("{}", toon::renewed(&id, expiry));
+                } else {
+                    println!("Renewed task {id}; lease expires at {expiry}");
+                }
             }
         }
         Command::Claim(args) => {
@@ -432,7 +503,8 @@ pub async fn dispatch(
         }
         Command::Release(args) => {
             let agent = crate::infrastructure::agent_id();
-            release_task::release_task(repo, &args.id, &agent, args.reason.as_deref()).await?;
+            release_task::release_task(repo, &args.id, &agent, args.reason.as_deref(), args.force)
+                .await?;
             if toon_mode {
                 print!("{}", toon::action("released", &args.id));
             } else {

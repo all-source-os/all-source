@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use super::{
     error::ChronError,
     order_key::{Nonce, OrderKey, WriterTime},
-    task::TaskStatus,
+    task::{Task, TaskStatus},
 };
 
 pub const LEASE_MIN_SECS: u64 = 60;
@@ -36,6 +36,26 @@ pub fn is_stale(lease_renewed_at: WriterTime, lease_secs: u64, now: WriterTime) 
         && lease_renewed_at
             .checked_add_secs(lease_secs)
             .is_some_and(|expiry| expiry < now)
+}
+
+/// When a task's current leased claim expires; `None` when it is not
+/// in progress, unleased, or the expiry overflows.
+pub fn lease_expiry(task: &Task) -> Option<WriterTime> {
+    if task.status != TaskStatus::InProgress {
+        return None;
+    }
+    let secs = task.lease_secs.filter(|s| *s != 0)?;
+    WriterTime::from_datetime(task.lease_renewed_at?).checked_add_secs(secs)
+}
+
+/// The `stale` column: `None` (`-`) for an unclaimed or unleased record.
+pub fn claim_staleness(task: &Task, now: WriterTime) -> Option<bool> {
+    if task.status != TaskStatus::InProgress {
+        return None;
+    }
+    let secs = task.lease_secs.filter(|s| *s != 0)?;
+    let renewed = WriterTime::from_datetime(task.lease_renewed_at?);
+    Some(is_stale(renewed, secs, now))
 }
 
 /// A nonce a lifecycle payload names: a claim id or a steal's `pair`.
@@ -96,10 +116,18 @@ impl ClaimState {
 /// Replays one record's lifecycle in order-key order from `open`. Each rule
 /// reads only the state built from events earlier in the order.
 pub fn replay<'a>(events: impl IntoIterator<Item = &'a LifecycleEvent>) -> ClaimState {
+    replay_with_lost_steals(events).0
+}
+
+/// As [`replay`], plus the holder of every steal claim that did not apply.
+pub fn replay_with_lost_steals<'a>(
+    events: impl IntoIterator<Item = &'a LifecycleEvent>,
+) -> (ClaimState, Vec<String>) {
     let mut ordered: Vec<&LifecycleEvent> = events.into_iter().collect();
     ordered.sort_by_key(|e| e.key);
 
     let mut state = ClaimState::open();
+    let mut lost = Vec::new();
     let mut applied_releases: HashSet<Nonce> = HashSet::new();
     for event in ordered {
         match &event.kind {
@@ -121,6 +149,10 @@ pub fn replay<'a>(events: impl IntoIterator<Item = &'a LifecycleEvent>) -> Claim
                         lease_secs: *lease_secs,
                         lease_renewed_at: event.key.at(),
                     };
+                } else if !matches!(pair, ClaimRef::Absent)
+                    && let Some(holder) = holder
+                {
+                    lost.push(holder.clone());
                 }
             }
             LifecycleKind::Released { claim_id, steal } => {
@@ -158,7 +190,7 @@ pub fn replay<'a>(events: impl IntoIterator<Item = &'a LifecycleEvent>) -> Claim
             }
         }
     }
-    state
+    (state, lost)
 }
 
 fn stale_at(state: &ClaimState, now: Option<WriterTime>) -> bool {

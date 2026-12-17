@@ -8,7 +8,11 @@
 
 use std::collections::HashSet;
 
-use crate::domain::task::{Priority, Task, TaskStatus, TaskType};
+use crate::domain::{
+    lifecycle::claim_staleness,
+    order_key::WriterTime,
+    task::{Priority, Task, TaskStatus, TaskType},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ClaimState {
@@ -44,6 +48,8 @@ pub struct TaskFilter {
     pub blocked_by: Option<String>,
     pub no_blockers: bool,
     pub archived: ArchivedScope,
+    /// Only claims stale at this clock (`cn list --stale`).
+    pub stale_at: Option<WriterTime>,
 }
 
 /// Apply the filter to the full task universe and return the matches in the
@@ -96,6 +102,11 @@ pub fn apply(universe: &[Task], filter: &TaskFilter) -> Vec<Task> {
         })
         .filter(|t| {
             !filter.no_blockers || t.blocked_by.iter().all(|b| done_ids.contains(b.as_str()))
+        })
+        .filter(|t| {
+            filter
+                .stale_at
+                .is_none_or(|now| claim_staleness(t, now) == Some(true))
         })
         .cloned()
         .collect()

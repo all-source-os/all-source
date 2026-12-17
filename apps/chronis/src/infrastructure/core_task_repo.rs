@@ -4,15 +4,15 @@ use std::{
 };
 
 use allsource_core::embedded::{IngestEvent, Query};
-use chrono::Utc;
 use serde_json::json;
 
 use super::{backend::CoreBackend, id::new_nonce};
 use crate::domain::{
+    clock::{Clock, SystemClock},
     error::ChronError,
     lifecycle::check_lease_secs,
     order_key::WriterTime,
-    repository::{TaskDetail, TaskEdit, TaskRepository, TimelineEntry},
+    repository::{StealRequest, TaskDetail, TaskEdit, TaskRepository, TimelineEntry},
     task::{Task, TaskStatus, TaskType},
     tolerant::{ReadWarning, read_task},
 };
@@ -20,14 +20,38 @@ use crate::domain::{
 pub struct CoreTaskRepository {
     backend: Arc<CoreBackend>,
     warnings: Mutex<BTreeSet<ReadWarning>>,
+    clock: Arc<dyn Clock>,
 }
 
 impl CoreTaskRepository {
     pub fn new(backend: Arc<CoreBackend>) -> Self {
+        Self::with_clock(backend, Arc::new(SystemClock))
+    }
+
+    pub fn with_clock(backend: Arc<CoreBackend>, clock: Arc<dyn Clock>) -> Self {
         Self {
             backend,
             warnings: Mutex::default(),
+            clock,
         }
+    }
+
+    /// `(task id, holder)` for every in-progress record where a steal by
+    /// `agent` did not apply and someone else holds the claim (ADR-024 §5).
+    pub fn lost_steals(&self, agent: &str) -> Vec<(String, String)> {
+        self.all_tasks_raw()
+            .iter()
+            .filter(|row| {
+                row["steals_lost"]
+                    .as_array()
+                    .is_some_and(|lost| lost.iter().any(|h| h.as_str() == Some(agent)))
+            })
+            .filter_map(|row| {
+                let id = row["id"].as_str()?;
+                let holder = row["claimed_by"].as_str()?;
+                Some((id.to_string(), holder.to_string()))
+            })
+            .collect()
     }
 
     pub fn backend(&self) -> &CoreBackend {
@@ -88,8 +112,14 @@ impl CoreTaskRepository {
         &self,
         entity_id: &str,
         event_type: &str,
-        mut payload: serde_json::Value,
+        payload: serde_json::Value,
     ) -> Result<(), ChronError> {
+        let at = self.next_at(entity_id).await?;
+        self.ingest_at(entity_id, event_type, payload, at, &new_nonce().to_string())
+            .await
+    }
+
+    async fn next_at(&self, entity_id: &str) -> Result<WriterTime, ChronError> {
         let greatest_seen = self
             .backend
             .query(Query::new().entity_id(entity_id))
@@ -98,9 +128,19 @@ impl CoreTaskRepository {
             .filter_map(|ev| ev.payload.get("at")?.as_str())
             .filter_map(|at| WriterTime::parse(at).ok())
             .max();
-        let at = WriterTime::next(WriterTime::from_datetime(Utc::now()), greatest_seen);
+        Ok(WriterTime::next(self.clock.now(), greatest_seen))
+    }
+
+    async fn ingest_at(
+        &self,
+        entity_id: &str,
+        event_type: &str,
+        mut payload: serde_json::Value,
+        at: WriterTime,
+        nonce: &str,
+    ) -> Result<(), ChronError> {
         payload["at"] = json!(at.to_string());
-        payload["nonce"] = json!(new_nonce().to_string());
+        payload["nonce"] = json!(nonce);
 
         self.backend
             .ingest(IngestEvent {
@@ -280,6 +320,53 @@ impl TaskRepository for CoreTaskRepository {
         }
 
         self.ingest_stamped(id, "workflow.released", payload).await
+    }
+
+    fn now(&self) -> WriterTime {
+        self.clock.now()
+    }
+
+    async fn renew_task(&self, id: &str, agent_id: &str, claim_id: &str) -> Result<(), ChronError> {
+        self.ingest_stamped(
+            id,
+            "workflow.lease.renewed",
+            json!({ "agent_id": agent_id, "claim_id": claim_id }),
+        )
+        .await
+    }
+
+    async fn steal_task(&self, id: &str, steal: &StealRequest<'_>) -> Result<String, ChronError> {
+        let release_at = self.next_at(id).await?;
+        let release_nonce = new_nonce().to_string();
+        self.ingest_at(
+            id,
+            "workflow.released",
+            json!({
+                "agent_id": steal.agent_id,
+                "released_from": steal.holder,
+                "claim_id": steal.claim_id,
+                "steal": true,
+                "reason": format!("lease expired at {}", steal.expiry),
+            }),
+            release_at,
+            &release_nonce,
+        )
+        .await?;
+
+        let mut claim = json!({ "agent_id": steal.agent_id, "pair": release_nonce });
+        if steal.lease_secs != 0 {
+            claim["lease_secs"] = json!(steal.lease_secs);
+        }
+        let claim_nonce = new_nonce().to_string();
+        self.ingest_at(
+            id,
+            "workflow.claimed",
+            claim,
+            WriterTime::next(release_at, Some(release_at)),
+            &claim_nonce,
+        )
+        .await?;
+        Ok(claim_nonce)
     }
 
     async fn complete_task(&self, id: &str, reason: Option<&str>) -> Result<(), ChronError> {

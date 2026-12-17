@@ -2,8 +2,9 @@ use std::{collections::HashSet, path::Path, sync::Arc};
 
 use allsource_core::embedded::{Config, EmbeddedCore, IngestEvent, Query};
 use chronis::{
-    application::claim_task::{DEFAULT_LEASE_SECS, resolve_lease_secs},
+    application::claim_task::{DEFAULT_LEASE_SECS, resolve_lease_secs, steal_task},
     domain::{
+        clock::FixedClock,
         error::ChronError,
         order_key::{Nonce, WriterTime},
         repository::{TaskEdit, TaskRepository},
@@ -349,6 +350,29 @@ async fn claim_then_plain_release_leaves_task_open() {
         .unwrap();
     assert_eq!(claimed["nonce"], json!(claim_id));
     assert_eq!(released["claim_id"], json!(claim_id));
+}
+
+#[tokio::test]
+async fn steal_judges_staleness_at_the_injected_clock() {
+    let repo = setup().await;
+    create(&repo, "t-0001", TaskType::Task, None).await;
+    repo.claim_task("t-0001", "holder", Some(60)).await.unwrap();
+
+    let err = steal_task(&*repo, "t-0001", "thief", 600)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ChronError::NotStale { .. }), "{err}");
+
+    let later = WriterTime::from_datetime(chrono::Utc::now() + chrono::Duration::seconds(120));
+    let thief =
+        CoreTaskRepository::with_clock(Arc::clone(repo.backend_arc()), Arc::new(FixedClock(later)));
+    assert_eq!(
+        steal_task(&thief, "t-0001", "thief", 600).await.unwrap(),
+        "holder"
+    );
+    let task = repo.get_task("t-0001").unwrap();
+    assert_eq!(task.claimed_by.as_deref(), Some("thief"));
+    assert_eq!(task.lease_secs, Some(600));
 }
 
 #[tokio::test]

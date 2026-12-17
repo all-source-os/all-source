@@ -8,6 +8,9 @@
 //! Dependency IDs retain their comma-separated subformat.
 
 use crate::domain::{
+    clock::{Clock, SystemClock},
+    lifecycle::{claim_staleness, lease_expiry},
+    order_key::WriterTime,
     repository::{TaskDetail, TimelineEntry},
     task::Task,
 };
@@ -23,10 +26,25 @@ fn escape_action_field(s: &str) -> String {
     escape(s).replace(':', "\\:")
 }
 
+/// `yes`/`no` for a leased claim, `-` for an unclaimed or unleased record.
+pub fn stale_cell(task: &Task, now: WriterTime) -> &'static str {
+    match claim_staleness(task, now) {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "-",
+    }
+}
+
+/// Encode a list of tasks as TOON, judging staleness at the system clock.
+pub fn tasks(tasks: &[Task]) -> String {
+    tasks_at(tasks, SystemClock.now())
+}
+
 /// Encode a list of tasks as TOON.
 #[cfg_attr(feature = "hotpath", hotpath::measure)]
-pub fn tasks(tasks: &[Task]) -> String {
-    let mut out = String::from("[id|type|title|pri|status|claimed|blocked_by|parent|archived]\n");
+pub fn tasks_at(tasks: &[Task], now: WriterTime) -> String {
+    let mut out =
+        String::from("[id|type|title|pri|status|claimed|blocked_by|parent|archived|stale]\n");
     for t in tasks {
         let claimed = t.claimed_by.as_deref().unwrap_or("");
         let blocked = if t.blocked_by.is_empty() {
@@ -40,7 +58,7 @@ pub fn tasks(tasks: &[Task]) -> String {
         };
         let parent = t.parent.as_deref().unwrap_or("");
         out.push_str(&format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
             escape(&t.id),
             t.task_type,
             escape(&t.title),
@@ -50,6 +68,7 @@ pub fn tasks(tasks: &[Task]) -> String {
             blocked,
             escape(parent),
             t.archived,
+            stale_cell(t, now),
         ));
     }
     out
@@ -78,6 +97,21 @@ pub fn task_detail(detail: &TaskDetail) -> String {
     }
     if let Some(ref claimed) = t.claimed_by {
         out.push_str(&format!("claimed_by:{}\n", escape(claimed)));
+    }
+    if let Some(ref claim_id) = t.claim_id {
+        out.push_str(&format!("claim_id:{}\n", escape(claim_id)));
+    }
+    if let Some(secs) = t.lease_secs {
+        out.push_str(&format!("lease_secs:{secs}\n"));
+    }
+    if let Some(renewed) = t.lease_renewed_at {
+        out.push_str(&format!(
+            "lease_renewed_at:{}\n",
+            WriterTime::from_datetime(renewed)
+        ));
+    }
+    if let Some(expiry) = lease_expiry(t) {
+        out.push_str(&format!("lease_expires_at:{expiry}\n"));
     }
     if !t.blocked_by.is_empty() {
         let blocked = t
@@ -134,6 +168,20 @@ pub fn timeline(entries: &[TimelineEntry]) -> String {
 /// Encode a single action result as TOON key:value.
 pub fn action(verb: &str, id: &str) -> String {
     format!("ok:{}:{}\n", escape_action_field(verb), escape(id))
+}
+
+/// `ok:renewed:<id>:<expiry epoch secs>`.
+pub fn renewed(id: &str, expiry: WriterTime) -> String {
+    format!(
+        "ok:renewed:{}:{}\n",
+        escape_action_field(id),
+        expiry.epoch_secs()
+    )
+}
+
+/// `ok:stolen:<id>:<previous holder>`.
+pub fn stolen(id: &str, holder: &str) -> String {
+    format!("ok:stolen:{}:{}\n", escape_action_field(id), escape(holder))
 }
 
 /// Encode a create result.

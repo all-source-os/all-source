@@ -86,10 +86,10 @@ cn list --toon
 ```
 
 ```
-[id|type|title|pri|status|claimed|blocked_by|parent|archived]
-t-abc1|task|Design auth module|p0|open||||false
-t-abc2|bug|Fix login redirect|p1|in-progress|agent-1|||false
-t-abc3|task|Write integration tests|p2|done|agent-2|||false
+[id|type|title|pri|status|claimed|blocked_by|parent|archived|stale]
+t-abc1|task|Design auth module|p0|open||||false|-
+t-abc2|bug|Fix login redirect|p1|in-progress|agent-1|||false|no
+t-abc3|task|Write integration tests|p2|done|agent-2|||false|-
 ```
 
 **~60 tokens.** Same information, ~50% fewer tokens. Every field is positional, pipe-delimited, with a header row. LLMs parse this natively.

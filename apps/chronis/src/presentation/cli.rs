@@ -28,10 +28,11 @@ use crate::domain::task::{Priority, TaskStatus, TaskType};
           cn list [filters]        List tasks (--status, --priority, --type, --claimed-by,\n  \
                                    --unclaimed, --parent [--depth all], --no-blockers,\n  \
                                    --archived, --all, --format toon|json|tsv|table)\n  \
-          cn ready                 Open + unblocked tasks\n  \
+          cn ready                 Open + unblocked tasks (--stale appends expired claims)\n  \
           cn show <id>             Task detail + event timeline\n  \
-          cn claim <id>            Claim task (--cascade for epics)\n  \
-          cn release <id>          Release a claimed task back to open (--reason)\n  \
+          cn claim <id>            Claim task (--cascade, --lease <secs>, --steal)\n  \
+          cn renew <id>            Renew your claim's lease (--cascade)\n  \
+          cn release <id>          Release a claimed task back to open (--reason, --force)\n  \
           cn done <id>             Complete task (--reason, --cascade)\n  \
           cn approve <id>          Approve task\n  \
           cn archive [ids..]       Archive tasks (--all-done, --done-before <days>)\n  \
@@ -79,11 +80,14 @@ pub enum Command {
 
     /// Show tasks that are ready to work on (open + unblocked)
     #[command(visible_alias = "r")]
-    Ready,
+    Ready(ReadyArgs),
 
     /// Claim a task
     #[command(visible_alias = "c")]
     Claim(ClaimArgs),
+
+    /// Renew the lease on a claim you hold
+    Renew(RenewArgs),
 
     /// Release a claimed task back to the pool
     Release(ReleaseArgs),
@@ -324,6 +328,10 @@ pub struct ListArgs {
     #[arg(long)]
     pub all: bool,
 
+    /// Only claims whose lease has expired
+    #[arg(long)]
+    pub stale: bool,
+
     /// Output format (overrides the global --toon flag)
     #[arg(long, value_enum)]
     pub format: Option<OutputFormat>,
@@ -347,6 +355,27 @@ pub struct ClaimArgs {
     /// Lease in seconds: 0 (unleased) or 60 to 604800. Default: [claims] lease_secs, else 7200
     #[arg(long)]
     pub lease: Option<u64>,
+
+    /// Take over an in-progress claim whose lease has expired
+    #[arg(long, conflicts_with = "cascade")]
+    pub steal: bool,
+}
+
+#[derive(clap::Args)]
+pub struct RenewArgs {
+    /// Task ID
+    pub id: String,
+
+    /// Also renew every in-progress descendant you hold
+    #[arg(long)]
+    pub cascade: bool,
+}
+
+#[derive(clap::Args)]
+pub struct ReadyArgs {
+    /// Append claims whose lease has expired after the ready rows
+    #[arg(long)]
+    pub stale: bool,
 }
 
 #[derive(clap::Args)]
@@ -354,9 +383,13 @@ pub struct ReleaseArgs {
     /// Task ID
     pub id: String,
 
-    /// Why the claim is being released (e.g. "session died")
+    /// Why the claim is being released (e.g. "session died"); required with --force
     #[arg(long)]
     pub reason: Option<String>,
+
+    /// Release another actor's live leased claim
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(clap::Args)]

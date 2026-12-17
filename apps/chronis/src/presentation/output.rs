@@ -1,6 +1,7 @@
 use tabled::{Table, Tabled, settings::Style};
 
-use crate::domain::task::Task;
+use super::toon::stale_cell;
+use crate::domain::{order_key::WriterTime, task::Task};
 
 #[derive(Tabled)]
 pub struct TaskRow {
@@ -18,10 +19,12 @@ pub struct TaskRow {
     pub claimed: String,
     #[tabled(rename = "Blocked")]
     pub blocked: String,
+    #[tabled(rename = "Stale")]
+    pub stale: String,
 }
 
-impl From<&Task> for TaskRow {
-    fn from(task: &Task) -> Self {
+impl TaskRow {
+    fn new(task: &Task, now: WriterTime) -> Self {
         let title = if task.title.len() > 40 {
             format!("{}...", &task.title[..task.title.floor_char_boundary(37)])
         } else {
@@ -42,16 +45,17 @@ impl From<&Task> for TaskRow {
             status: task.status.to_string(),
             claimed: task.claimed_by.clone().unwrap_or_else(|| "-".to_string()),
             blocked,
+            stale: stale_cell(task, now).to_string(),
         }
     }
 }
 
-pub fn print_task_table(tasks: &[Task]) {
+pub fn print_task_table(tasks: &[Task], now: WriterTime) {
     if tasks.is_empty() {
         println!("No tasks found.");
         return;
     }
-    let rows: Vec<TaskRow> = tasks.iter().map(TaskRow::from).collect();
+    let rows: Vec<TaskRow> = tasks.iter().map(|t| TaskRow::new(t, now)).collect();
     let mut table = Table::new(rows);
     table.with(Style::rounded());
     println!("{table}");

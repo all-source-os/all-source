@@ -16,7 +16,7 @@ use chronis::{
 use serde_json::{Value, json};
 use tempfile::{NamedTempFile, TempDir};
 
-const HEADER: &str = "[id|type|title|pri|status|claimed|blocked_by|parent|archived]";
+const HEADER: &str = "[id|type|title|pri|status|claimed|blocked_by|parent|archived|stale]";
 
 fn decode_fields(line: &str, delimiter: char, max_splits: usize) -> Vec<String> {
     let mut fields = Vec::new();
@@ -88,7 +88,7 @@ fn ordinary_output_remains_byte_compatible() {
     assert_eq!(
         toon::tasks(std::slice::from_ref(&task)),
         format!(
-            "{HEADER}\ntask-a|task|Ordinary task|p2|open|ci-runner|dep-a,dep-b|parent-a|false\n"
+            "{HEADER}\ntask-a|task|Ordinary task|p2|open|ci-runner|dep-a,dep-b|parent-a|false|-\n"
         )
     );
     assert_eq!(
@@ -119,7 +119,7 @@ fn ordinary_output_remains_byte_compatible() {
     assert!(toon::timeline(&[]).is_empty());
     assert_eq!(
         toon::tasks(&[record("")]),
-        format!("{HEADER}\ntask-a|task||p2|open||||false\n")
+        format!("{HEADER}\ntask-a|task||p2|open||||false|-\n")
     );
 }
 
@@ -136,7 +136,7 @@ fn title_escapes_are_injective_and_round_trip() {
                     continue;
                 }
                 let encoded = toon::tasks(&[record(&title)]);
-                assert_eq!(table(&encoded, HEADER, 9)[0][2], title);
+                assert_eq!(table(&encoded, HEADER, 10)[0][2], title);
                 assert!(
                     encodings.insert(encoded),
                     "colliding encoding for {title:?}"
@@ -146,7 +146,7 @@ fn title_escapes_are_injective_and_round_trip() {
     }
     assert_eq!(
         toon::tasks(&[record("\\n|\n\r\\")]),
-        format!("{HEADER}\ntask-a|task|\\\\n\\|\\n\\r\\\\|p2|open||||false\n")
+        format!("{HEADER}\ntask-a|task|\\\\n\\|\\n\\r\\\\|p2|open||||false|-\n")
     );
 }
 
@@ -161,7 +161,7 @@ fn every_string_value_uses_same_escape_contract_without_mutating_state() {
     task.done_reason = Some(value.into());
     task.blocked_by = vec![value.into(), "dep-b".into()];
     let before = serde_json::to_value(&task).unwrap();
-    let row = table(&toon::tasks(std::slice::from_ref(&task)), HEADER, 9).remove(0);
+    let row = table(&toon::tasks(std::slice::from_ref(&task)), HEADER, 10).remove(0);
     for index in [0, 2, 5, 7] {
         assert_eq!(row[index], value);
     }
@@ -352,7 +352,7 @@ fn cli_lifecycle_preserves_free_text_across_processes_and_rejects_invalid_transi
     cli.fails(&["claim", id], "is already claimed by");
     let before_reads = cli.json();
     let output = cli.ok(&["list"], "ci-runner");
-    let rows = table(&output, HEADER, 9);
+    let rows = table(&output, HEADER, 10);
     assert_eq!(rows.len(), titles.len());
     for (index, title) in titles.iter().enumerate() {
         let row = rows.iter().find(|row| row[0] == ids[index]).unwrap();
@@ -364,13 +364,16 @@ fn cli_lifecycle_preserves_free_text_across_processes_and_rejects_invalid_transi
         assert_eq!(&fields["title"], title);
         assert_eq!(fields["description"], description);
         assert_eq!(fields["status"], row[4]);
-        assert_eq!(fields.len(), if index == 5 { 8 } else { 7 });
+        assert_eq!(fields.len(), if index == 5 { 12 } else { 7 });
         if index == 5 {
             assert_eq!(fields["claimed_by"], agent);
             assert_eq!(shown.matches("\nstatus:").count(), 1);
         }
     }
-    assert!(output.contains(&format!("{}|task|Ordinary task|p2|open||||false\n", ids[0])));
+    assert!(output.contains(&format!(
+        "{}|task|Ordinary task|p2|open||||false|-\n",
+        ids[0]
+    )));
     let stored = before_reads.as_array().unwrap();
     assert_eq!(stored.len(), titles.len());
     for (index, title) in titles.iter().enumerate() {
