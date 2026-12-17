@@ -343,6 +343,10 @@ pub struct ClaimArgs {
     /// Also claim all children (for epics)
     #[arg(long)]
     pub cascade: bool,
+
+    /// Lease in seconds: 0 (unleased) or 60 to 604800. Default: [claims] lease_secs, else 7200
+    #[arg(long)]
+    pub lease: Option<u64>,
 }
 
 #[derive(clap::Args)]

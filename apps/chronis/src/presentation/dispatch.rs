@@ -399,6 +399,7 @@ pub async fn dispatch(
             }
         }
         Command::Claim(args) => {
+            let lease_secs = claim_task::resolve_lease_secs(args.lease, config.claim_lease_secs())?;
             let agent = crate::infrastructure::agent_id();
             let ids = collect_cascade_ids(repo, &args.id, args.cascade)?;
             let tasks = ids
@@ -408,7 +409,7 @@ pub async fn dispatch(
             let plan = claim_task::plan_claim(&args.id, &tasks)?;
 
             for id in &plan.to_claim {
-                claim_task::claim_task(repo, id, &agent).await?;
+                claim_task::claim_task(repo, id, &agent, lease_secs).await?;
                 if toon_mode {
                     print!("{}", toon::action("claimed", id));
                 } else {

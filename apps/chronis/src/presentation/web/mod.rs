@@ -9,12 +9,23 @@ use axum::{
 use state::AppState;
 use std::sync::Arc;
 
-pub async fn run(repo: CoreTaskRepository, port: u16, open_browser: bool) -> anyhow::Result<()> {
+pub async fn run(
+    repo: CoreTaskRepository,
+    configured_lease_secs: Option<u64>,
+    port: u16,
+    open_browser: bool,
+) -> anyhow::Result<()> {
+    let app = router(Arc::new(repo), configured_lease_secs);
+    serve(app, port, open_browser).await
+}
+
+pub fn router(repo: Arc<CoreTaskRepository>, configured_lease_secs: Option<u64>) -> Router {
     let state = AppState {
-        repo: Arc::new(repo),
+        repo,
+        configured_lease_secs,
     };
 
-    let app = Router::new()
+    Router::new()
         // Pages
         .route("/", get(handlers::index))
         .route("/kanban", get(handlers::kanban_page))
@@ -44,8 +55,10 @@ pub async fn run(repo: CoreTaskRepository, port: u16, open_browser: bool) -> any
         .route("/partials/kanban", get(handlers::partial_kanban))
         .route("/partials/graph", get(handlers::partial_graph))
         .route("/partials/tree", get(handlers::partial_tree))
-        .with_state(state);
+        .with_state(state)
+}
 
+async fn serve(app: Router, port: u16, open_browser: bool) -> anyhow::Result<()> {
     // Loopback, not 0.0.0.0. A wildcard bind COEXISTS with an existing bind to
     // the specific 127.0.0.1:<port> — BSD dispatches each connection to the most
     // specific listener — so the viewer would start, report success, and never

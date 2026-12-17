@@ -1,15 +1,25 @@
 use crate::domain::{
     error::ChronError,
+    lifecycle::check_lease_secs,
     repository::TaskRepository,
     task::{Task, TaskStatus},
 };
+
+pub const DEFAULT_LEASE_SECS: u64 = 7200;
+
+/// `--lease`, else `[claims] lease_secs`, else 7200; the chosen value must sit in
+/// the ADR-024 §6 bounds. 0 is an unleased claim.
+pub fn resolve_lease_secs(flag: Option<u64>, configured: Option<u64>) -> Result<u64, ChronError> {
+    check_lease_secs(flag.or(configured).unwrap_or(DEFAULT_LEASE_SECS))
+}
 
 pub async fn claim_task(
     repo: &impl TaskRepository,
     id: &str,
     agent_id: &str,
+    lease_secs: u64,
 ) -> Result<(), ChronError> {
-    repo.claim_task(id, agent_id).await
+    repo.claim_task(id, agent_id, Some(lease_secs)).await
 }
 
 /// A cascade member that will not be claimed, and why.

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::error::AppError;
 use crate::{
+    application::claim_task,
     domain::{repository::TaskRepository, task::Task},
     presentation::web::state::AppState,
 };
@@ -39,7 +40,8 @@ pub async fn api_claim(
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     let agent = crate::infrastructure::agent_id();
-    state.repo.claim_task(&id, &agent).await?;
+    let lease_secs = claim_task::resolve_lease_secs(None, state.configured_lease_secs)?;
+    claim_task::claim_task(state.repo.as_ref(), &id, &agent, lease_secs).await?;
     Ok((StatusCode::OK, [("HX-Trigger", "refresh")], "OK"))
 }
 

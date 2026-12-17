@@ -4,11 +4,14 @@ use std::{
 };
 
 use allsource_core::embedded::{IngestEvent, Query};
+use chrono::Utc;
 use serde_json::json;
 
-use super::backend::CoreBackend;
+use super::{backend::CoreBackend, id::new_nonce};
 use crate::domain::{
     error::ChronError,
+    lifecycle::check_lease_secs,
+    order_key::WriterTime,
     repository::{TaskDetail, TaskEdit, TaskRepository, TimelineEntry},
     task::{Task, TaskStatus, TaskType},
     tolerant::{ReadWarning, read_task},
@@ -76,6 +79,38 @@ impl CoreTaskRepository {
             .filter(|t| t["archived"].as_bool().unwrap_or(false))
             .collect();
         filtered.iter().map(|v| self.value_to_task(v)).collect()
+    }
+
+    /// Ingests `payload` stamped with `at` and `nonce` (ADR-024 §1). `at` is the
+    /// HLC over the greatest `at` among this record's events in the local store,
+    /// which covers every event type, unlike the projection row.
+    async fn ingest_stamped(
+        &self,
+        entity_id: &str,
+        event_type: &str,
+        mut payload: serde_json::Value,
+    ) -> Result<(), ChronError> {
+        let greatest_seen = self
+            .backend
+            .query(Query::new().entity_id(entity_id))
+            .await?
+            .iter()
+            .filter_map(|ev| ev.payload.get("at")?.as_str())
+            .filter_map(|at| WriterTime::parse(at).ok())
+            .max();
+        let at = WriterTime::next(WriterTime::from_datetime(Utc::now()), greatest_seen);
+        payload["at"] = json!(at.to_string());
+        payload["nonce"] = json!(new_nonce().to_string());
+
+        self.backend
+            .ingest(IngestEvent {
+                entity_id,
+                event_type,
+                payload,
+                metadata: None,
+                tenant_id: None,
+            })
+            .await
     }
 
     pub fn list_tasks_all(&self, status: Option<&str>) -> Result<Vec<Task>, ChronError> {
@@ -186,32 +221,23 @@ impl TaskRepository for CoreTaskRepository {
             payload["description"] = json!(desc);
         }
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "task.created",
-                payload,
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
+        self.ingest_stamped(id, "task.created", payload).await?;
 
         for dep in blocked_by {
-            self.backend
-                .ingest(IngestEvent {
-                    entity_id: id,
-                    event_type: "task.dependency.added",
-                    payload: json!({ "depends_on": dep }),
-                    metadata: None,
-                    tenant_id: None,
-                })
+            self.ingest_stamped(id, "task.dependency.added", json!({ "depends_on": dep }))
                 .await?;
         }
 
         Ok(())
     }
 
-    async fn claim_task(&self, id: &str, agent_id: &str) -> Result<(), ChronError> {
+    async fn claim_task(
+        &self,
+        id: &str,
+        agent_id: &str,
+        lease_secs: Option<u64>,
+    ) -> Result<(), ChronError> {
+        let lease_secs = check_lease_secs(lease_secs.unwrap_or(0))?;
         let task = self.get_task(id)?;
         if task.status != TaskStatus::Open {
             return Err(ChronError::InvalidTransition {
@@ -221,17 +247,13 @@ impl TaskRepository for CoreTaskRepository {
             });
         }
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "workflow.claimed",
-                payload: json!({ "agent_id": agent_id }),
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        // An unleased claim carries no `lease_secs`, the same shape the fold reads
+        // from a 0.9.3 claim.
+        let mut payload = json!({ "agent_id": agent_id });
+        if lease_secs != 0 {
+            payload["lease_secs"] = json!(lease_secs);
+        }
+        self.ingest_stamped(id, "workflow.claimed", payload).await
     }
 
     async fn release_task(
@@ -249,21 +271,15 @@ impl TaskRepository for CoreTaskRepository {
         if let Some(holder) = task.claimed_by {
             payload["released_from"] = json!(holder);
         }
+        // A 0.9.3 claim has no claim id; its release then takes the 0.9.3 rule.
+        if let Some(claim_id) = task.claim_id {
+            payload["claim_id"] = json!(claim_id);
+        }
         if let Some(reason) = reason {
             payload["reason"] = json!(reason);
         }
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "workflow.released",
-                payload,
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(id, "workflow.released", payload).await
     }
 
     async fn complete_task(&self, id: &str, reason: Option<&str>) -> Result<(), ChronError> {
@@ -277,17 +293,8 @@ impl TaskRepository for CoreTaskRepository {
             payload["reason"] = json!(reason);
         }
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "workflow.step.completed",
-                payload,
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(id, "workflow.step.completed", payload)
+            .await
     }
 
     async fn edit_task(&self, id: &str, edit: &TaskEdit) -> Result<(), ChronError> {
@@ -311,17 +318,7 @@ impl TaskRepository for CoreTaskRepository {
             payload["task_type"] = json!(task_type.to_string());
         }
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "task.updated",
-                payload,
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(id, "task.updated", payload).await
     }
 
     async fn reparent_task(&self, id: &str, new_parent: Option<&str>) -> Result<(), ChronError> {
@@ -329,17 +326,8 @@ impl TaskRepository for CoreTaskRepository {
 
         // `None` serializes to a present-and-null `parent`, which the
         // projection reads as "clear it" rather than "leave it alone".
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "task.updated",
-                payload: json!({ "parent": new_parent }),
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(id, "task.updated", json!({ "parent": new_parent }))
+            .await
     }
 
     async fn approve_task(&self, id: &str) -> Result<(), ChronError> {
@@ -348,82 +336,43 @@ impl TaskRepository for CoreTaskRepository {
             return Err(ChronError::AlreadyDone(id.to_string()));
         }
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "workflow.approval.granted",
-                payload: json!({}),
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(id, "workflow.approval.granted", json!({}))
+            .await
     }
 
     async fn add_dependency(&self, task_id: &str, blocker_id: &str) -> Result<(), ChronError> {
         self.get_task(task_id)?;
         self.get_task(blocker_id)?;
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: task_id,
-                event_type: "task.dependency.added",
-                payload: json!({ "depends_on": blocker_id }),
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(
+            task_id,
+            "task.dependency.added",
+            json!({ "depends_on": blocker_id }),
+        )
+        .await
     }
 
     async fn remove_dependency(&self, task_id: &str, blocker_id: &str) -> Result<(), ChronError> {
         self.get_task(task_id)?;
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: task_id,
-                event_type: "task.dependency.removed",
-                payload: json!({ "depends_on": blocker_id }),
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(
+            task_id,
+            "task.dependency.removed",
+            json!({ "depends_on": blocker_id }),
+        )
+        .await
     }
 
     async fn archive_task(&self, id: &str) -> Result<(), ChronError> {
         self.get_task(id)?;
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "task.archived",
-                payload: json!({}),
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(id, "task.archived", json!({})).await
     }
 
     async fn unarchive_task(&self, id: &str) -> Result<(), ChronError> {
         self.get_task(id)?;
 
-        self.backend
-            .ingest(IngestEvent {
-                entity_id: id,
-                event_type: "task.unarchived",
-                payload: json!({}),
-                metadata: None,
-                tenant_id: None,
-            })
-            .await?;
-
-        Ok(())
+        self.ingest_stamped(id, "task.unarchived", json!({})).await
     }
 
     async fn get_task_detail(&self, id: &str) -> Result<TaskDetail, ChronError> {

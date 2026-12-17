@@ -40,6 +40,13 @@ pub struct SyncConfig {
     pub audience: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClaimsConfig {
+    /// Lease recorded on a claim when `--lease` is not given; bounds-checked at claim time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_secs: Option<u64>,
+}
+
 fn default_instance_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -53,6 +60,8 @@ pub struct ChronisConfig {
     pub instance_id: String,
     #[serde(default)]
     pub sync: Option<SyncConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claims: Option<ClaimsConfig>,
 }
 
 impl ChronisConfig {
@@ -69,6 +78,11 @@ impl ChronisConfig {
     /// The remote Core URL, if configured.
     pub fn remote_url(&self) -> Option<&str> {
         self.sync.as_ref().and_then(|s| s.remote_url.as_deref())
+    }
+
+    /// `[claims] lease_secs`, unchecked.
+    pub fn claim_lease_secs(&self) -> Option<u64> {
+        self.claims.as_ref().and_then(|c| c.lease_secs)
     }
 
     /// The remote Core API key, if configured.
@@ -142,6 +156,7 @@ impl Default for ChronisConfig {
             mode: CoreMode::Embedded,
             instance_id: uuid::Uuid::new_v4().to_string(),
             sync: None,
+            claims: None,
         }
     }
 }

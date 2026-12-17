@@ -17,6 +17,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, msg) = match &self.0 {
             ChronError::TaskNotFound(_) => (StatusCode::NOT_FOUND, self.0.to_string()),
+            ChronError::LeaseOutOfRange(_) => (StatusCode::BAD_REQUEST, self.0.to_string()),
             ChronError::InvalidTransition { .. }
             | ChronError::AlreadyDone(_)
             | ChronError::NotClaimed(_)

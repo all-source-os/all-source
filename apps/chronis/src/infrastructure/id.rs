@@ -1,5 +1,12 @@
 use rand::RngExt;
 
+use crate::domain::order_key::Nonce;
+
+/// A fresh 128-bit writer nonce (ADR-024 §1).
+pub fn new_nonce() -> Nonce {
+    Nonce::from_u128(rand::rng().random::<u128>())
+}
+
 /// Generate a short, human-friendly task ID like `t-a3f1c2`.
 ///
 /// 24 bits of entropy = 6 lowercase-hex chars (`t-xxxxxx`), for ~16.7M

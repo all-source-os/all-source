@@ -39,14 +39,20 @@ async fn main() -> anyhow::Result<()> {
         Command::Tui => {
             let ws = Workspace::open().await?;
             let repo = ws.repo();
-            chronis::presentation::tui::run(repo).await?;
+            chronis::presentation::tui::run(repo, ws.config.claim_lease_secs()).await?;
             // repo is moved into tui::run, no need to drop
             ws.shutdown().await?;
         }
         Command::Serve(args) => {
             let ws = Workspace::open().await?;
             let repo = ws.repo();
-            chronis::presentation::web::run(repo, args.port, args.open).await?;
+            chronis::presentation::web::run(
+                repo,
+                ws.config.claim_lease_secs(),
+                args.port,
+                args.open,
+            )
+            .await?;
             ws.shutdown().await?;
         }
         // Tui and Serve are long-running by design and are deliberately not

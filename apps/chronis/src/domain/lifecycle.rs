@@ -3,12 +3,22 @@
 use std::collections::HashSet;
 
 use super::{
+    error::ChronError,
     order_key::{Nonce, OrderKey, WriterTime},
     task::TaskStatus,
 };
 
 pub const LEASE_MIN_SECS: u64 = 60;
 pub const LEASE_MAX_SECS: u64 = 604_800;
+
+/// Write-side bounds: 0 (unleased) or `60..=604800`; anything else is refused.
+pub fn check_lease_secs(secs: u64) -> Result<u64, ChronError> {
+    if secs == 0 || (LEASE_MIN_SECS..=LEASE_MAX_SECS).contains(&secs) {
+        Ok(secs)
+    } else {
+        Err(ChronError::LeaseOutOfRange(secs))
+    }
+}
 
 /// 0 stays unleased; anything else is pulled into `60..=604800`.
 pub fn clamp_lease_secs(secs: u64) -> u64 {

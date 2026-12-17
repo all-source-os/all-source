@@ -71,7 +71,7 @@ async fn full_lifecycle_create_claim_done() {
     .await
     .unwrap();
 
-    repo.claim_task("t-0001", "agent-1").await.unwrap();
+    repo.claim_task("t-0001", "agent-1", None).await.unwrap();
     let task = repo.get_task("t-0001").unwrap();
     assert_eq!(task.status.to_string(), "in-progress");
     assert_eq!(task.claimed_by.as_deref(), Some("agent-1"));
@@ -88,9 +88,9 @@ async fn claim_non_open_task_fails() {
     repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
         .await
         .unwrap();
-    repo.claim_task("t-0001", "a").await.unwrap();
+    repo.claim_task("t-0001", "a", None).await.unwrap();
 
-    let err = repo.claim_task("t-0001", "b").await.unwrap_err();
+    let err = repo.claim_task("t-0001", "b", None).await.unwrap_err();
     assert!(matches!(err, ChronError::InvalidTransition { .. }));
 }
 
@@ -100,7 +100,9 @@ async fn release_returns_claimed_task_to_pool() {
     repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
         .await
         .unwrap();
-    repo.claim_task("t-0001", "claude:dead0000").await.unwrap();
+    repo.claim_task("t-0001", "claude:dead0000", None)
+        .await
+        .unwrap();
 
     repo.release_task("t-0001", "human", Some("session died"))
         .await
@@ -111,7 +113,9 @@ async fn release_returns_claimed_task_to_pool() {
     assert_eq!(task.claimed_by, None);
     assert!(repo.ready_tasks().unwrap().iter().any(|t| t.id == "t-0001"));
 
-    repo.claim_task("t-0001", "claude:new00000").await.unwrap();
+    repo.claim_task("t-0001", "claude:new00000", None)
+        .await
+        .unwrap();
     let task = repo.get_task("t-0001").unwrap();
     assert_eq!(task.claimed_by.as_deref(), Some("claude:new00000"));
 
@@ -152,7 +156,7 @@ async fn release_done_task_fails() {
     repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
         .await
         .unwrap();
-    repo.claim_task("t-0001", "a").await.unwrap();
+    repo.claim_task("t-0001", "a", None).await.unwrap();
     repo.complete_task("t-0001", None).await.unwrap();
 
     let err = repo
@@ -356,7 +360,7 @@ async fn get_task_returns_timeline() {
     repo.create_task("t-0001", "Task", "p2", &[], TaskType::Task, None, None)
         .await
         .unwrap();
-    repo.claim_task("t-0001", "human").await.unwrap();
+    repo.claim_task("t-0001", "human", None).await.unwrap();
 
     let detail = repo.get_task_detail("t-0001").await.unwrap();
     assert_eq!(detail.task.id, "t-0001");

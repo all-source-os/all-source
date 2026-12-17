@@ -29,6 +29,11 @@ pub enum ChronError {
     #[error("task {id} is already claimed by {holder}; run `cn release {id}` first")]
     AlreadyClaimed { id: String, holder: String },
 
+    #[error(
+        "lease {0}s is out of range: use 0 (unleased) or 60 to 604800 seconds (--lease or [claims] lease_secs)"
+    )]
+    LeaseOutOfRange(u64),
+
     #[error("refusing to re-parent: {0}")]
     ReparentRefused(#[from] crate::domain::hierarchy::ReparentRefusal),
 

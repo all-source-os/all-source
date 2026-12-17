@@ -1,8 +1,11 @@
 use fuzzy_matcher::skim::SkimMatcherV2;
 
-use crate::domain::{
-    repository::{TaskDetail, TaskRepository},
-    task::{Task, TaskStatus},
+use crate::{
+    application::claim_task::{claim_task, resolve_lease_secs},
+    domain::{
+        repository::{TaskDetail, TaskRepository},
+        task::{Task, TaskStatus},
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,13 +59,16 @@ pub struct App<R: TaskRepository> {
     pub status_message: Option<String>,
     pub status_filter: Option<TaskStatus>,
     pub should_quit: bool,
+    /// `[claims] lease_secs`; checked at claim time so a bad value refuses the write.
+    configured_lease_secs: Option<u64>,
     fuzzy_matcher: SkimMatcherV2,
 }
 
 impl<R: TaskRepository> App<R> {
-    pub fn new(repo: R) -> Self {
+    pub fn new(repo: R, configured_lease_secs: Option<u64>) -> Self {
         Self {
             repo,
+            configured_lease_secs,
             tasks: Vec::new(),
             selected_index: 0,
             view: View::Dashboard,
@@ -205,7 +211,11 @@ impl<R: TaskRepository> App<R> {
     pub async fn claim_focused(&mut self) {
         if let Some(id) = self.focused_task_id() {
             let agent = crate::infrastructure::agent_id();
-            match self.repo.claim_task(&id, &agent).await {
+            let claimed = match resolve_lease_secs(None, self.configured_lease_secs) {
+                Ok(lease_secs) => claim_task(&self.repo, &id, &agent, lease_secs).await,
+                Err(e) => Err(e),
+            };
+            match claimed {
                 Ok(()) => {
                     self.status_message = Some(format!("Claimed {id}"));
                     self.refresh();

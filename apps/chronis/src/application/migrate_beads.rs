@@ -128,10 +128,10 @@ pub async fn migrate_beads(
         match issue.status.as_str() {
             "open" => {} // no transition needed
             "in_progress" | "in-progress" | "inprogress" => {
-                repo.claim_task(&id, "migrated").await?;
+                repo.claim_task(&id, "migrated", None).await?;
             }
             "closed" | "done" => {
-                repo.claim_task(&id, "migrated").await?;
+                repo.claim_task(&id, "migrated", None).await?;
                 repo.complete_task(&id, issue.close_reason.as_deref())
                     .await?;
             }

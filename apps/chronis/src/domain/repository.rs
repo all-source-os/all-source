@@ -60,10 +60,13 @@ pub trait TaskRepository: Send + Sync {
 
     fn children_of(&self, parent_id: &str) -> Result<Vec<Task>, ChronError>;
 
+    /// `lease_secs` `None` or `Some(0)` records an unleased claim; any other
+    /// value outside 60..=604800 is refused with `LeaseOutOfRange`.
     fn claim_task(
         &self,
         id: &str,
         agent_id: &str,
+        lease_secs: Option<u64>,
     ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
 
     /// Hand a claimed task back to the pool. `agent_id` is the releasing

@@ -17,7 +17,10 @@ use tokio::sync::mpsc;
 /// embedded single-process writes and remote writes surface live without
 /// polling. A fallback tick every 5s handles the rare case where the
 /// subscription drops (e.g. remote backend during reconnect backoff).
-pub async fn run(repo: CoreTaskRepository) -> anyhow::Result<()> {
+pub async fn run(
+    repo: CoreTaskRepository,
+    configured_lease_secs: Option<u64>,
+) -> anyhow::Result<()> {
     // Install panic hook that restores terminal before printing panic
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -27,7 +30,7 @@ pub async fn run(repo: CoreTaskRepository) -> anyhow::Result<()> {
 
     let mut terminal = ratatui::init();
     let backend: Arc<CoreBackend> = Arc::clone(repo.backend_arc());
-    let mut app = App::new(repo);
+    let mut app = App::new(repo, configured_lease_secs);
     app.refresh();
 
     // Channel merges keystrokes, change notifications, and fallback ticks
