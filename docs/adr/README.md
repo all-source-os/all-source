@@ -29,6 +29,7 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [021](021-views-folded-by-query-service.md) | Views Folded by the Query Service, Stored in Core | Accepted | 2026-10-27 | unreleased |
 | [022](022-tenant-self-serve-client-keys.md) | Tenant Self-Serve for Registered Client Keys | Proposed | 2026-12-11 | unreleased |
 | [023](023-hosted-event-search.md) | Hosted Event Search Through the Gateway and the SDKs | Accepted | 2026-12-15 | 2026-12-16 (Core, control plane v153, allsource-embed; TS SDK 0.32.0) |
+| [024](024-chronis-roadmap-goals-bets-leases.md) | Chronis Roadmap: Goals, Bets, Confidence, Links and Leased Claims | Proposed | 2026-12-17 | unreleased |
 
 ## Format
 
