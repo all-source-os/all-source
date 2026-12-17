@@ -2,6 +2,7 @@
   "name": "allsource-on-cloudflare-containers",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  "ai": { "binding": "AI" },
   "containers": [{ "class_name": "AllSourceCore", "image": "./Dockerfile", "max_instances": 2 }],
   "durable_objects": {
     "bindings": [{ "name": "CORE", "class_name": "AllSourceCore" }]

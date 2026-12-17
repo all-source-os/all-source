@@ -396,30 +396,38 @@ a Durable Object, with a Worker in front that checks the key and sets the
 tenant, the gateway's job
 ([example](https://github.com/all-source-os/all-source/tree/main/docs/articles/examples/allsource-on-cloudflare-containers)).
 Under `wrangler dev`, the unchanged notes MVP passed the write, list, stats
-and `as_of` checks. Two things failed:
+and `as_of` checks. With the image alone, search fell back to keywords and ranked the wrong note
+first. With Core's embedder pointed at Workers AI, the full smoke passed:
 
-- **Semantic ranking.** The image has no embedder configured, so search fell
-  back to keywords and ranked the wrong note first. Core can call any
-  OpenAI-compatible endpoint, Workers AI included, but that wiring was not
-  made to work in this run.
-- **Restart.** Cloudflare documents that "All disk is ephemeral by default".
-  After 3 notes at version 3, destroying the container and reading again
-  returned a 404 and 0 notes: the WAL went with the disk. Running Core here
-  for real needs its WAL replicated to a follower on persistent storage, or
-  shipped to R2 and replayed on start.
+- **Semantic search.** Core calls an OpenAI-compatible embeddings endpoint.
+  The Durable Object intercepts the container's requests to `embed.internal`
+  and answers them from the Workers AI binding (`@cf/baai/bge-small-en-v1.5`,
+  384 dimensions), so the container needs no internet access and no payload
+  text leaves Cloudflare. Ranking and cross-user isolation passed 4 of 4 runs,
+  with notes searchable 2.2–2.5 s after the first search.
+- **Restart, failed.** Cloudflare documents that "All disk is ephemeral by
+  default". After 3 events, destroying the container and reading again
+  returned 0 events: the WAL went with the disk. Core replicates its WAL to
+  followers over TCP, but it has no code that writes the WAL to object
+  storage, so running it here for real needs a follower on persistent storage
+  outside Cloudflare, or new code that ships the WAL to R2 and replays it.
 
-First request to a healthy Core took 9 s (amd64 image, emulated); later cold
-starts took 1–3 s, in line with Cloudflare's documented 1–3 s.
+First request to a healthy Core took 9–12 s from a cold image (amd64,
+emulated); later cold starts took 1–3 s, in line with Cloudflare's documented
+1–3 s.
 
 **Route B: Core embedded in a Durable Object as WebAssembly.** Core has an
 embedded build (`--no-default-features`) that runs in-process. Compiled for
-`wasm32-unknown-unknown`, it fails in the `libmimalloc-sys` build script, and
-past the allocator it relies on `tokio::task::spawn_blocking` and `std::fs`,
-which Workers do not provide. That is a port, not a setting.
+`wasm32-unknown-unknown`, it hits three dependency blockers before reaching
+Core's own code: `mimalloc` fails in its build script, `fs4` (file locks)
+pulls in `errno`, which rejects the target, and Tokio's `full` feature pulls in
+`mio`, which "is unsupported" on this target. Past those, Core writes its WAL
+and Parquet files with `std::fs`, which a Worker does not provide. That is a
+port, not a setting.
 
 So today the answer to "can AllSource run on Cloudflare" is: as a container,
-yes, with keyword search and data that lasts only as long as the container,
-until the WAL leaves the container.
+yes, with hybrid search through Workers AI, and data that lasts only as long
+as the container until the WAL leaves it.
 
 
 ## Side by side
@@ -467,8 +475,8 @@ They also compose. A Durable Object can hold a live session while every
 decision it makes is appended to AllSource as an event, so the session stays
 on the edge and the record stays in a log you can query and replay. If the
 whole stack has to live in one Cloudflare account, Core can run there as a
-container; budget for the WAL replication and the embedder wiring that run
-did not have.
+container with Workers AI embeddings; budget for getting the WAL off the
+container, which that run did not have.
 
 
 ## Limits of this comparison
@@ -482,11 +490,12 @@ did not have.
   tenants: the smoke script passed twice, and the cross-tenant checks above
   passed. Earlier, against a self-hosted debug build with `--features
   prime-full`, it passed 5 of 5 runs and the restart check passed once.
-- **AllSource on Cloudflare was run once, locally** with `wrangler dev`
+- **AllSource on Cloudflare was run only locally**, on 2026-12-16 and 17, with `wrangler dev`
   4.175.0 and Docker on Apple Silicon (amd64 emulated), Core 0.31.2. It was
   not deployed to Cloudflare, so edge cold starts, container limits under load
-  and pricing were not measured. The WebAssembly route stopped at the first
-  compile error; later blockers are read from the code, not compiled.
+  and pricing were not measured. The WebAssembly route was compiled past three
+  dependency blockers by gating each off in a scratch copy; the `std::fs`
+  blocker is read from the code, not compiled.
 - **Indexing-lag numbers are a handful of samples**: one fresh Vectorize
   index, and on AllSource two tenants with ten events each. They show the
   order of magnitude, not a steady-state latency; Cloudflare documents "a few
