@@ -424,6 +424,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Reuse verified archive hydration (2026-10-08)](research/2026-10-08-strict-hydration-version-index.md): conditional writes after a strict archive read.
 - [Memory-failure design-partner research (2026-10-19)](research/2026-10-19-memory-failure-design-partners.md): public evidence for 30 projects, qualification and prior-contact checks.
 - [Latest-state reads (2026-10-27)](research/2026-10-27-latest-state-reads.md): why consumers pull history for current state, and the snapshot-plus-tail target.
+- [Agentic roadmaps on Chronis (2026-12-17)](research/2026-12-17-agentic-roadmap-landscape.md): Chronis's model and remote mode, how it is used across 44 local stores and `cos`, eleven community tools compared, the layer above the epic that none solves, and ten additions with their confidence.
 
 ---
 
