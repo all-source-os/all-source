@@ -461,6 +461,9 @@ mod tree_tests {
             confidence: None,
             confidence_raw: None,
             links: Vec::new(),
+            claim_id: None,
+            lease_secs: None,
+            lease_renewed_at: None,
         }
     }
 

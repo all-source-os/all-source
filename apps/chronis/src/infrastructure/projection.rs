@@ -9,13 +9,17 @@ use std::{
 use dashmap::DashMap;
 use serde_json::{Value, json};
 
-use crate::domain::order_key::{ArrivalOrder, OrderKey, WriterTime};
+use crate::domain::{
+    lifecycle::{ClaimRef, LifecycleEvent, LifecycleKind, clamp_lease_secs, replay},
+    order_key::{ArrivalOrder, Nonce, OrderKey, WriterTime},
+};
 
 /// Projection that aggregates task lifecycle events into queryable task state.
 ///
 /// Handles: task.created, task.updated, task.link.added, task.link.removed,
-/// task.dependency.added, task.dependency.removed, workflow.claimed (first-write-wins),
-/// workflow.released, workflow.step.completed, workflow.approval.requested,
+/// task.dependency.added, task.dependency.removed, workflow.claimed,
+/// workflow.released, workflow.lease.renewed, workflow.step.completed (replayed
+/// per record in order-key order, ADR-024 §5), workflow.approval.requested,
 /// workflow.approval.granted
 pub struct TaskProjection {
     states: DashMap<String, Value>,
@@ -62,7 +66,15 @@ struct FoldSide {
     fields: HashMap<String, HashMap<&'static str, (OrderKey, Value)>>,
     /// Per entity, per target: the greatest order key and the kind it set; `None` = removed.
     links: HashMap<String, BTreeMap<String, (OrderKey, Option<String>)>>,
+    /// Per entity: every claim lifecycle event, replayed whole on each arrival.
+    lifecycle: HashMap<String, Vec<Lifecycle>>,
     warnings: Vec<FoldWarning>,
+}
+
+struct Lifecycle {
+    event: LifecycleEvent,
+    /// `workflow.step.completed` only: its `reason` and `done_at`.
+    completion: Option<(Option<Value>, String)>,
 }
 
 impl FoldSide {
@@ -111,6 +123,141 @@ impl FoldSide {
         let targets = self.links.entry(entity_id.to_string()).or_default();
         if targets.get(target).is_none_or(|(held, _)| key > *held) {
             targets.insert(target.to_string(), (key, kind));
+        }
+    }
+
+    fn fold_lifecycle(
+        &mut self,
+        entity_id: &str,
+        event_type: &str,
+        payload: &Value,
+        key: OrderKey,
+        record_time: &str,
+    ) {
+        let kind = match event_type {
+            "workflow.claimed" => {
+                let holder = match payload.get("agent_id") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(agent)) => Some(agent.clone()),
+                    Some(_) => {
+                        self.warn(entity_id, event_type, "agent_id");
+                        None
+                    }
+                };
+                LifecycleKind::Claimed {
+                    holder,
+                    lease_secs: self.lease_secs(entity_id, event_type, payload),
+                    pair: self.claim_ref(entity_id, event_type, payload, "pair"),
+                }
+            }
+            "workflow.released" => {
+                let steal = match payload.get("steal") {
+                    None => false,
+                    Some(Value::Bool(steal)) => *steal,
+                    // Read as a steal so it still needs the claim to be stale.
+                    Some(_) => {
+                        self.warn(entity_id, event_type, "steal");
+                        true
+                    }
+                };
+                LifecycleKind::Released {
+                    claim_id: self.claim_ref(entity_id, event_type, payload, "claim_id"),
+                    steal,
+                }
+            }
+            "workflow.lease.renewed" => LifecycleKind::Renewed {
+                claim_id: self.claim_ref(entity_id, event_type, payload, "claim_id"),
+            },
+            _ => LifecycleKind::Completed,
+        };
+        let completion = matches!(kind, LifecycleKind::Completed).then(|| {
+            let done_at = key
+                .at()
+                .map_or_else(|| record_time.to_string(), |at| at.to_string());
+            (payload.get("reason").cloned(), done_at)
+        });
+        let nonce = if key.is_inferred() {
+            None
+        } else {
+            payload
+                .get("nonce")
+                .and_then(Value::as_str)
+                .and_then(|n| Nonce::parse(n).ok())
+        };
+        self.lifecycle
+            .entry(entity_id.to_string())
+            .or_default()
+            .push(Lifecycle {
+                event: LifecycleEvent { key, nonce, kind },
+                completion,
+            });
+    }
+
+    /// Absent reads as unleased; a non-integer is dropped with a warning.
+    fn lease_secs(&mut self, entity_id: &str, event_type: &str, payload: &Value) -> Option<u64> {
+        let raw = payload.get("lease_secs")?;
+        if let Some(secs) = raw.as_u64() {
+            Some(clamp_lease_secs(secs))
+        } else if raw.as_i64().is_some() {
+            Some(0)
+        } else {
+            self.warn(entity_id, event_type, "lease_secs");
+            None
+        }
+    }
+
+    fn claim_ref(
+        &mut self,
+        entity_id: &str,
+        event_type: &str,
+        payload: &Value,
+        field: &'static str,
+    ) -> ClaimRef {
+        match payload.get(field) {
+            None => ClaimRef::Absent,
+            Some(raw) => match raw.as_str().and_then(|s| Nonce::parse(s).ok()) {
+                Some(nonce) => ClaimRef::Id(nonce),
+                None => {
+                    self.warn(entity_id, event_type, field);
+                    ClaimRef::Invalid
+                }
+            },
+        }
+    }
+
+    /// Writes the replayed claim state and the latest completion onto the row.
+    fn render_lifecycle(&self, entity_id: &str, state: &mut Value) {
+        let Some(entries) = self.lifecycle.get(entity_id) else {
+            return;
+        };
+        let claim = replay(entries.iter().map(|l| &l.event));
+        state["status"] = json!(claim.status.to_string());
+        state["claimed_by"] = claim.holder.map_or(Value::Null, Value::String);
+        if let Some(row) = state.as_object_mut() {
+            let optional = [
+                ("claim_id", claim.claim_id.map(|n| json!(n.to_string()))),
+                ("lease_secs", claim.lease_secs.map(|s| json!(s))),
+                (
+                    "lease_renewed_at",
+                    claim.lease_renewed_at.map(|at| json!(at.to_string())),
+                ),
+            ];
+            for (field, value) in optional {
+                match value {
+                    Some(value) => row.insert(field.to_string(), value),
+                    None => row.remove(field),
+                };
+            }
+        }
+
+        let mut completions: Vec<&Lifecycle> =
+            entries.iter().filter(|l| l.completion.is_some()).collect();
+        completions.sort_by_key(|l| l.event.key);
+        for (reason, done_at) in completions.iter().filter_map(|l| l.completion.as_ref()) {
+            if let Some(reason) = reason {
+                state["done_reason"] = reason.clone();
+            }
+            state["done_at"] = json!(done_at);
         }
     }
 
@@ -200,6 +347,7 @@ impl Projection for TaskProjection {
                     "created_at": created_at,
                 });
                 side.render(&entity_id, &mut state);
+                side.render_lifecycle(&entity_id, &mut state);
                 self.states.insert(entity_id, state);
             }
             "task.updated" => {
@@ -232,36 +380,14 @@ impl Projection for TaskProjection {
                     arr.retain(|v| v != dep_id);
                 }
             }
-            "workflow.claimed" => {
+            "workflow.claimed"
+            | "workflow.released"
+            | "workflow.lease.renewed"
+            | "workflow.step.completed" => {
+                let record_time = event.timestamp().to_rfc3339();
+                side.fold_lifecycle(&entity_id, event_type, payload, key, &record_time);
                 if let Some(mut state) = self.states.get_mut(&entity_id) {
-                    // First-write-wins: only accept claim if still open
-                    let status = state.get("status").and_then(|s| s.as_str()).unwrap_or("");
-                    if status == "open" {
-                        state["status"] = json!("in-progress");
-                        if let Some(agent) = payload.get("agent_id") {
-                            state["claimed_by"] = agent.clone();
-                        }
-                    }
-                }
-            }
-            "workflow.released" => {
-                if let Some(mut state) = self.states.get_mut(&entity_id) {
-                    // Only an in-progress task goes back to the pool; a
-                    // release replayed after `done` must not reopen it.
-                    let status = state.get("status").and_then(|s| s.as_str()).unwrap_or("");
-                    if status == "in-progress" {
-                        state["status"] = json!("open");
-                        state["claimed_by"] = json!(null);
-                    }
-                }
-            }
-            "workflow.step.completed" => {
-                if let Some(mut state) = self.states.get_mut(&entity_id) {
-                    state["status"] = json!("done");
-                    if let Some(reason) = payload.get("reason") {
-                        state["done_reason"] = reason.clone();
-                    }
-                    state["done_at"] = json!(event.timestamp().to_rfc3339());
+                    side.render_lifecycle(&entity_id, &mut state);
                 }
             }
             "workflow.approval.requested" => {

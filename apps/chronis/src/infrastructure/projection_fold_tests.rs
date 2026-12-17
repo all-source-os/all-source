@@ -355,3 +355,138 @@ fn clear_resets_the_side_state() {
     }
     assert_eq!(row(&proj)["title"], json!("Early"));
 }
+
+fn claimed(sec: u32, agent: &str, extra: Value) -> Event {
+    let mut payload = json!({"agent_id": agent});
+    if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
+        p.extend(e.clone());
+    }
+    event("workflow.claimed", stamped(sec, payload))
+}
+
+#[test]
+fn lifecycle_claim_writes_claim_id_lease_and_renewal_on_the_row() {
+    let proj = fold(&[created(1), claimed(2, "a", json!({"lease_secs": 3600}))]);
+    let r = row(&proj);
+    assert_eq!(r["status"], json!("in-progress"));
+    assert_eq!(r["claimed_by"], json!("a"));
+    assert_eq!(r["claim_id"], json!(nonce(2)));
+    assert_eq!(r["lease_secs"], json!(3600));
+    assert_eq!(r["lease_renewed_at"], json!(at(2)));
+    let (task, _) = read_task(&r).expect("reads");
+    assert_eq!(task.claim_id.as_deref(), Some(nonce(2).as_str()));
+    assert_eq!(task.lease_secs, Some(3600));
+    assert_eq!(
+        task.lease_renewed_at
+            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        Some(at(2))
+    );
+}
+
+#[test]
+fn lifecycle_release_clears_claim_fields_off_the_row() {
+    let release = event(
+        "workflow.released",
+        stamped(3, json!({"agent_id": "a", "claim_id": nonce(2)})),
+    );
+    let r = row(&fold(&[
+        created(1),
+        claimed(2, "a", json!({"lease_secs": 60})),
+        release,
+    ]));
+    assert_eq!(r["status"], json!("open"));
+    assert_eq!(r["claimed_by"], Value::Null);
+    for field in ["claim_id", "lease_secs", "lease_renewed_at"] {
+        assert!(r.get(field).is_none(), "{field} left on the row: {r}");
+    }
+}
+
+#[test]
+fn lifecycle_lease_is_clamped_in_the_fold() {
+    for (raw, want) in [
+        (json!(0), json!(0)),
+        (json!(5), json!(60)),
+        (json!(999_999_999), json!(604_800)),
+        (json!(-5), json!(0)),
+    ] {
+        let proj = fold(&[created(1), claimed(2, "a", json!({"lease_secs": raw}))]);
+        assert_eq!(row(&proj)["lease_secs"], want, "raw {raw}");
+        assert!(proj.fold_warnings().is_empty());
+    }
+}
+
+#[test]
+fn lifecycle_non_integer_lease_is_dropped_with_a_warning() {
+    for raw in [json!("3600"), json!(3600.5), json!(null)] {
+        let proj = fold(&[created(1), claimed(2, "a", json!({"lease_secs": raw}))]);
+        let r = row(&proj);
+        assert_eq!(r["status"], json!("in-progress"));
+        assert!(r.get("lease_secs").is_none(), "raw {raw}: {r}");
+        assert_eq!(
+            proj.fold_warnings(),
+            vec![FoldWarning {
+                entity_id: ID.to_string(),
+                event_type: "workflow.claimed".to_string(),
+                field: "lease_secs",
+            }]
+        );
+        read_task(&r).expect("row still reads");
+    }
+}
+
+#[test]
+fn lifecycle_events_before_created_apply_once_the_row_exists() {
+    let r = row(&fold(&[claimed(2, "a", json!({})), created(1)]));
+    assert_eq!(r["status"], json!("in-progress"));
+    assert_eq!(r["claimed_by"], json!("a"));
+}
+
+#[test]
+fn lifecycle_renewal_moves_lease_renewed_at() {
+    let renew = event(
+        "workflow.lease.renewed",
+        stamped(9, json!({"agent_id": "a", "claim_id": nonce(2)})),
+    );
+    let r = row(&fold(&[
+        created(1),
+        renew,
+        claimed(2, "a", json!({"lease_secs": 60})),
+    ]));
+    assert_eq!(r["lease_renewed_at"], json!(at(9)));
+}
+
+#[test]
+fn lifecycle_completion_uses_writer_time_for_done_at_and_keeps_reason() {
+    let complete = event(
+        "workflow.step.completed",
+        stamped(4, json!({"reason": "shipped"})),
+    );
+    let r = row(&fold(&[
+        created(1),
+        claimed(2, "a", json!({"lease_secs": 60})),
+        complete,
+    ]));
+    assert_eq!(r["status"], json!("done"));
+    assert_eq!(r["claimed_by"], json!("a"));
+    assert!(r.get("lease_secs").is_none());
+    assert_eq!(r["done_reason"], json!("shipped"));
+    let (task, _) = read_task(&r).expect("reads");
+    assert_eq!(
+        task.done_at
+            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        Some(at(4))
+    );
+    assert_eq!(task.claim_id, None);
+}
+
+#[test]
+fn lifecycle_ill_typed_claim_id_matches_nothing_and_warns() {
+    let release = event(
+        "workflow.released",
+        stamped(3, json!({"agent_id": "a", "claim_id": 7})),
+    );
+    let proj = fold(&[created(1), claimed(2, "a", json!({})), release]);
+    assert_eq!(row(&proj)["status"], json!("in-progress"));
+    assert_eq!(proj.fold_warnings().len(), 1);
+    assert_eq!(proj.fold_warnings()[0].field, "claim_id");
+}

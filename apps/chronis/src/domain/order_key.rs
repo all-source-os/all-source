@@ -47,6 +47,13 @@ impl WriterTime {
             None => now,
         }
     }
+
+    /// `None` when the sum leaves chrono's range.
+    pub fn checked_add_secs(self, secs: u64) -> Option<WriterTime> {
+        let secs = i64::try_from(secs).ok()?;
+        let delta = chrono::TimeDelta::try_seconds(secs)?;
+        self.0.checked_add_signed(delta).map(Self)
+    }
 }
 
 impl fmt::Display for WriterTime {

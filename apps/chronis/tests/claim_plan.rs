@@ -36,6 +36,9 @@ fn task(id: &str, status: TaskStatus, claimed_by: Option<&str>) -> Task {
         confidence: None,
         confidence_raw: None,
         links: Vec::new(),
+        claim_id: None,
+        lease_secs: None,
+        lease_renewed_at: None,
     }
 }
 

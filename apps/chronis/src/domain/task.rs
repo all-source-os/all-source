@@ -252,4 +252,11 @@ pub struct Task {
     pub confidence_raw: Option<String>,
     #[serde(default)]
     pub links: Vec<Link>,
+    /// Nonce of the `workflow.claimed` that started the current claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_renewed_at: Option<DateTime<Utc>>,
 }

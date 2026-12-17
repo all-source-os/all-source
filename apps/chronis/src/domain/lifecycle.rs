@@ -1,0 +1,163 @@
+//! Claim lifecycle replay and lease staleness (ADR-024 §5, §6).
+
+use std::collections::HashSet;
+
+use super::{
+    order_key::{Nonce, OrderKey, WriterTime},
+    task::TaskStatus,
+};
+
+pub const LEASE_MIN_SECS: u64 = 60;
+pub const LEASE_MAX_SECS: u64 = 604_800;
+
+/// 0 stays unleased; anything else is pulled into `60..=604800`.
+pub fn clamp_lease_secs(secs: u64) -> u64 {
+    if secs == 0 {
+        0
+    } else {
+        secs.clamp(LEASE_MIN_SECS, LEASE_MAX_SECS)
+    }
+}
+
+/// A leased claim is stale when its renewal plus its lease is earlier than `now`.
+/// An unleased claim never is, and neither is one whose expiry overflows.
+pub fn is_stale(lease_renewed_at: WriterTime, lease_secs: u64, now: WriterTime) -> bool {
+    lease_secs != 0
+        && lease_renewed_at
+            .checked_add_secs(lease_secs)
+            .is_some_and(|expiry| expiry < now)
+}
+
+/// A nonce a lifecycle payload names: a claim id or a steal's `pair`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimRef {
+    Absent,
+    Id(Nonce),
+    /// Present but not a nonce: it matches nothing.
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LifecycleKind {
+    Claimed {
+        holder: Option<String>,
+        lease_secs: Option<u64>,
+        pair: ClaimRef,
+    },
+    Released {
+        claim_id: ClaimRef,
+        steal: bool,
+    },
+    Renewed {
+        claim_id: ClaimRef,
+    },
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LifecycleEvent {
+    pub key: OrderKey,
+    /// The event's own nonce; `None` for an event written by 0.9.3.
+    pub nonce: Option<Nonce>,
+    pub kind: LifecycleKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimState {
+    pub status: TaskStatus,
+    pub holder: Option<String>,
+    pub claim_id: Option<Nonce>,
+    pub lease_secs: Option<u64>,
+    pub lease_renewed_at: Option<WriterTime>,
+}
+
+impl ClaimState {
+    pub fn open() -> Self {
+        Self {
+            status: TaskStatus::Open,
+            holder: None,
+            claim_id: None,
+            lease_secs: None,
+            lease_renewed_at: None,
+        }
+    }
+}
+
+/// Replays one record's lifecycle in order-key order from `open`. Each rule
+/// reads only the state built from events earlier in the order.
+pub fn replay<'a>(events: impl IntoIterator<Item = &'a LifecycleEvent>) -> ClaimState {
+    let mut ordered: Vec<&LifecycleEvent> = events.into_iter().collect();
+    ordered.sort_by_key(|e| e.key);
+
+    let mut state = ClaimState::open();
+    let mut applied_releases: HashSet<Nonce> = HashSet::new();
+    for event in ordered {
+        match &event.kind {
+            LifecycleKind::Claimed {
+                holder,
+                lease_secs,
+                pair,
+            } => {
+                let paired = match pair {
+                    ClaimRef::Absent => true,
+                    ClaimRef::Id(release) => applied_releases.contains(release),
+                    ClaimRef::Invalid => false,
+                };
+                if state.status == TaskStatus::Open && paired {
+                    state = ClaimState {
+                        status: TaskStatus::InProgress,
+                        holder: holder.clone(),
+                        claim_id: event.nonce,
+                        lease_secs: *lease_secs,
+                        lease_renewed_at: event.key.at(),
+                    };
+                }
+            }
+            LifecycleKind::Released { claim_id, steal } => {
+                if state.status != TaskStatus::InProgress {
+                    continue;
+                }
+                let applies = match claim_id {
+                    ClaimRef::Absent => true,
+                    ClaimRef::Id(id) => {
+                        state.claim_id == Some(*id) && (!steal || stale_at(&state, event.key.at()))
+                    }
+                    ClaimRef::Invalid => false,
+                };
+                if applies {
+                    state = ClaimState::open();
+                    if let Some(nonce) = event.nonce {
+                        applied_releases.insert(nonce);
+                    }
+                }
+            }
+            LifecycleKind::Renewed { claim_id } => {
+                if let (ClaimRef::Id(id), Some(at)) = (claim_id, event.key.at())
+                    && state.claim_id == Some(*id)
+                {
+                    state.lease_renewed_at = state.lease_renewed_at.max(Some(at));
+                }
+            }
+            // The holder stays on a done row, as in 0.9.3; claim id and lease go.
+            LifecycleKind::Completed => {
+                state = ClaimState {
+                    status: TaskStatus::Done,
+                    holder: state.holder.take(),
+                    ..ClaimState::open()
+                };
+            }
+        }
+    }
+    state
+}
+
+fn stale_at(state: &ClaimState, now: Option<WriterTime>) -> bool {
+    match (state.lease_renewed_at, state.lease_secs, now) {
+        (Some(renewed), Some(lease), Some(now)) => is_stale(renewed, lease, now),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "lifecycle_tests.rs"]
+mod tests;
