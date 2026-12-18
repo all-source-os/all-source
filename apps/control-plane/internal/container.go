@@ -236,8 +236,11 @@ type ContainerConfig struct {
 	StripeSuccessURL      string
 	StripeCancelURL       string
 	EmailClient           clients.EmailClient
-	KeySigner             usecases.KeySignerFunc
-	CDPClient             clients.CDPClient
+	// Growth is the ADR-027 outbox; nil disables the milestone sweep and
+	// the trial_expired milestone.
+	Growth    *usecases.GrowthOutbox
+	KeySigner usecases.KeySignerFunc
+	CDPClient clients.CDPClient
 	// JWTSecret is the shared HMAC secret. The fleet-recovery guard reuses it to
 	// mint/verify dry-run confirm tokens (no new secret, no DB).
 	JWTSecret string
@@ -629,8 +632,11 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	}
 	// Trial-expiry sweep (prompt 048): suspend self-service trials whose 14-day
 	// window elapsed without converting to a paid plan. Reversible + audited.
-	expireTrialsUC := usecases.NewExpireTrialsUseCase(tenantRepo, auditRepo, cfg.CoreClient)
+	expireTrialsUC := usecases.NewExpireTrialsUseCase(tenantRepo, auditRepo, cfg.CoreClient).WithGrowth(cfg.Growth)
 	scheduler.SetExpireTrialsUseCase(expireTrialsUC)
+	if feed, ok := clients.AsCoreFeed(cfg.CoreClient); ok && cfg.Growth.Enabled() {
+		scheduler.SetGrowthMilestonesUseCase(usecases.NewTrackGrowthMilestonesUseCase(feed, tenantRepo, cfg.Growth))
+	}
 	// Proactive-comms efficiency reconciler (prompt 050): recompute the funnel +
 	// causal-lift projection on a tick and persist it for the admin panel.
 	scheduler.SetCommsEfficiencyUseCase(commsEfficiencyUC)

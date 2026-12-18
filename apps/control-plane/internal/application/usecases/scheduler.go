@@ -35,6 +35,7 @@ type OperationScheduler struct {
 	syncSubsUC            *SyncSubscriptionsUseCase
 	expireTrialsUC        *ExpireTrialsUseCase
 	commsEfficiencyUC     *CommsEfficiencyUseCase
+	growthMilestonesUC    *TrackGrowthMilestonesUseCase
 	tasks                 []ScheduledTask
 	cancel                context.CancelFunc
 	wg                    sync.WaitGroup
@@ -77,6 +78,9 @@ func NewOperationScheduler(
 			// 15 min: it's an operator read-model, not hot-path; the API also computes
 			// live on demand, so staleness between ticks is cosmetic.
 			{Name: "comms_efficiency", Interval: 15 * time.Minute, Enabled: true},
+			// ADR-027 milestone sweep over tenant metadata; with the 5-minute usage
+			// sync it bounds milestone lag at about 15 minutes.
+			{Name: "growth_milestones", Interval: 10 * time.Minute, Enabled: true},
 		},
 	}
 }
@@ -127,6 +131,12 @@ func (s *OperationScheduler) SetExpireTrialsUseCase(uc *ExpireTrialsUseCase) {
 // Must be called before Start if comms_efficiency is enabled.
 func (s *OperationScheduler) SetCommsEfficiencyUseCase(uc *CommsEfficiencyUseCase) {
 	s.commsEfficiencyUC = uc
+}
+
+// SetGrowthMilestonesUseCase sets the ADR-027 milestone sweep. Unset, the
+// growth_milestones task does nothing.
+func (s *OperationScheduler) SetGrowthMilestonesUseCase(uc *TrackGrowthMilestonesUseCase) {
+	s.growthMilestonesUC = uc
 }
 
 // Start begins running scheduled tasks in the background.
@@ -190,6 +200,8 @@ func (s *OperationScheduler) executeTask(ctx context.Context, task ScheduledTask
 		s.executeTrialExpiry(ctx)
 	case "comms_efficiency":
 		s.executeCommsEfficiency(ctx)
+	case "growth_milestones":
+		s.growthMilestonesUC.Execute(ctx)
 	default:
 		log.Printf("Unknown scheduled task: %s", task.Name)
 	}

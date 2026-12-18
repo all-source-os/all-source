@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/allsource/control-plane/internal/domain/entities"
+	"github.com/allsource/control-plane/internal/domain/growth"
 	"github.com/allsource/control-plane/internal/domain/repositories"
 	"github.com/allsource/control-plane/internal/infrastructure/clients"
 )
@@ -35,6 +36,7 @@ type ExpireTrialsUseCase struct {
 	tenantRepo repositories.TenantRepository
 	auditRepo  repositories.AuditRepository
 	coreClient clients.CoreClient
+	growth     *GrowthOutbox
 
 	// now is injected so tests get deterministic timestamps. Defaults to
 	// time.Now when nil.
@@ -60,6 +62,12 @@ func NewExpireTrialsUseCase(
 // timestamps.
 func (uc *ExpireTrialsUseCase) WithClock(now func() time.Time) *ExpireTrialsUseCase {
 	uc.now = now
+	return uc
+}
+
+// WithGrowth makes each suspension also append growth.milestone.trial_expired.
+func (uc *ExpireTrialsUseCase) WithGrowth(outbox *GrowthOutbox) *ExpireTrialsUseCase {
+	uc.growth = outbox
 	return uc
 }
 
@@ -147,6 +155,14 @@ func (uc *ExpireTrialsUseCase) evaluate(ctx context.Context, t *entities.Tenant,
 		}); evErr != nil {
 			log.Printf("ExpireTrials: failed to write billing.trial.expired event for %s: %v", t.ID, evErr)
 		}
+	}
+	// Only this sweep's own decision is a trial expiry; an admin suspension never is.
+	if uc.growth.Enabled() {
+		uc.growth.Append(ctx, t.ID, growth.EventTrialExpired, map[string]any{
+			"aid":          uc.growth.AID(t.ID),
+			"occurred_at":  now.UTC().Format(time.RFC3339),
+			"traffic_role": uc.growth.TrafficRole(t.ID, false),
+		})
 	}
 
 	// Audit event (non-critical), mirrors SuspendTenantUseCase.

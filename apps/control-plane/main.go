@@ -328,9 +328,11 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 			return nil, fmt.Errorf("stripe checkout requires pricing, webhook secret, and HTTPS frontend URL")
 		}
 	}
+	growthOutbox := growthOutboxFromEnv(coreClient)
 	// Initialize Clean Architecture container (Core-backed repos, no PostgreSQL)
 	containerCfg := internal.ContainerConfig{
 		CoreClient:            coreClient,
+		Growth:                growthOutbox,
 		LSClient:              lsClient,
 		RegionalStores:        regionalStores,
 		StripeCatalogs:        stripeCatalogs,
@@ -484,7 +486,7 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 		delegation:      delegation,
 		turnstile:       NewTurnstileVerifier(),
 		extractionGate:  x402.NewCoreQuotaChecker(coreClient),
-		growth:          growthOutboxFromEnv(coreClient),
+		growth:          growthOutbox,
 	}
 
 	cp.egressExchange = cp.exchangeEgress
