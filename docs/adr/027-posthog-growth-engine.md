@@ -137,11 +137,13 @@ result (where posthog-js puts person properties,
 `@posthog/types/dist/capture.d.ts:16-24`), and `properties.$set` and
 `properties.$set_once` when present; every
 string value that parses as an absolute `http:` or `https:` URL becomes
-`origin + pathname`. `mask_personal_data_properties: true` is also set. The same
-scrub runs over posthog-js's persisted person properties (such as
-`$initial_person_info`) after each capture and before every flag reload,
-because the `/flags` request sends them without passing through
-`before_send`. Then it
+`origin + pathname`. `mask_personal_data_properties: true` is also set. The
+`/flags` request sends posthog-js's persisted properties without passing
+through `before_send`, so the same scrub also walks every property in the
+posthog-js persistence store (not a fixed key list, at any depth) in
+`before_send`, on consent grant, and after `identify` and `reset`; flags
+stay disabled until consent is granted, so no `/flags` request precedes the
+first scrub. Then it
 adds `bet`, `tracking_schema`, `traffic_role`, `analytics_test` (as today) and
 the attribution fields.
 
@@ -261,17 +263,29 @@ existing erasure procedure.
 **Backfill.** A one-shot `growth-backfill` subcommand of the control plane
 writes `growth.signup` with `backfilled: true`, `occurred_at` = the tenant's
 creation time and `events_baseline: 0` for every tenant that existed before
-the release, is a customer signup, and is not the growth, GEO, `system` or a
-demo tenant. A tenant is a customer signup when any of these holds:
+the release and is a customer signup. Every rule below is one predicate in
+code, shared with the signup paths that already recognise the same ids.
 
-- it has `metadata.email` (onboard tenants, `onboard.go:98`);
-- its id is a registered workspace: `ws-` plus 32 hex characters
-  (`workspaceIDPattern`, `oauth_workspace.go:24`), or `email-` plus an auth
-  user id without `-at-`, the rule `owner_invitations.go:105` already uses to
-  recognise a creator-owned workspace (OAuth and email signups, which store no
-  email, `oauth_workspace.go:207-214`);
-- it has `metadata.agent_type` (self-registered agents,
-  `internal/application/usecases/register_agent.go:85-89`).
+| Class | Matches when | `method` |
+|---|---|---|
+| Onboard | `metadata.email` present (`onboard.go:98`) | `onboard` |
+| Registered OAuth workspace | id matches `workspaceIDPattern`, `ws-` plus 32 hex (`oauth_workspace.go:24`) | omitted (provider not recoverable) |
+| Registered email workspace | id is `email-` plus an id matching `authUserIDPattern` and contains no `-at-`, the predicate at `owner_invitations.go:105` | `email` |
+| Legacy OAuth or email workspace | id is an email slug containing `-at-` (`TenantSlug(email)`, the scheme before 2026-09-27, still served by `oauth_workspace.go:44-58`) and `metadata.subscription` is present | omitted |
+| Self-registered agent | `metadata.agent_type` present (`internal/application/usecases/register_agent.go:85-89`) | `agent_register` |
+| Anonymous agent trial | id is `trial-` plus 16 hex and `metadata.is_trial` is true (`internal/application/usecases/register_trial_agent.go:140,159-166`) | `agent_trial` |
+
+Excluded before any rule is read: the growth, GEO and `system` tenants, Core's
+default tenant, and any tenant with `metadata.is_demo` (the demo start handler
+uses the same email-slug scheme). A matched tenant gets `traffic_role: test`
+when its id is in `GROWTH_TEST_TENANTS` or its `metadata.email` ends in a
+domain listed in `GROWTH_TEST_EMAIL_DOMAINS` (default `test.all-source.xyz`,
+the domain the production smoke scripts sign up with,
+`tooling/scripts/smoke-test-auth-billing.sh:54`, `tooling/scripts/verify-x402-flow.sh:56`);
+the same rule sets `traffic_role` on live signups. `--dry-run` prints the
+count and the ids per class, and the excluded ids per reason, so the owner
+reviews the set before the real run. A trial later claimed by a workspace
+counts as two signups; the claim links them in Core, not in PostHog.
 
 The sweep then records their milestones, carrying
 `backfilled: true`. Insights exclude `backfilled = true` from time-based
