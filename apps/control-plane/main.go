@@ -130,6 +130,8 @@ type ControlPlane struct {
 	signing    *signingGateway
 	queryMeter *queryUsageMeter
 	turnstile  *TurnstileVerifier
+	// growth is the ADR-027 outbox; nil when disabled.
+	growth *usecases.GrowthOutbox
 
 	// extractionGate hard-gates the hosted Hound doc-extraction proxy
 	// (ProxyExtraction) on the tenant's per-tier extraction-token allowance.
@@ -482,6 +484,7 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 		delegation:      delegation,
 		turnstile:       NewTurnstileVerifier(),
 		extractionGate:  x402.NewCoreQuotaChecker(coreClient),
+		growth:          growthOutboxFromEnv(coreClient),
 	}
 
 	cp.egressExchange = cp.exchangeEgress
@@ -857,6 +860,7 @@ func (cp *ControlPlane) setupRoutes() {
 	// comes from the caller's JWT (auth_tenant_id), so a tenant only ever sees and
 	// dismisses its own notices. PermissionRead is the self-serve gate (any tenant
 	// member), exactly like the billing reads above.
+	api.GET("/growth/analytics-id", RequirePermission(entities.PermissionRead), cp.GrowthAnalyticsIDHandler)
 	api.GET("/notices", RequirePermission(entities.PermissionRead), cp.container.CommsHandler.TenantNotices)
 	api.POST("/notices/:id/dismiss", RequirePermission(entities.PermissionRead), cp.container.CommsHandler.DismissNotice)
 
@@ -915,6 +919,7 @@ func (cp *ControlPlane) setupRoutes() {
 	admin.PUT("/tenants/:id/plan", MaxBodySize(4*1024), cp.operatorSetTenantPlan)
 	admin.POST("/tenants/:id/suspend", cp.container.AdminTenantHandler.SuspendTenant)
 	admin.POST("/tenants/:id/unsuspend", cp.container.AdminTenantHandler.UnsuspendTenant)
+	admin.POST("/tenants/:id/growth-erasure", cp.GrowthErasureHandler)
 	// Reap demo-litter: delete the tenants Core flagged is_demo (the side-effect
 	// of the old status probe). Cohort, token-gated — ?dry_run=true previews the
 	// matched list + count + a confirm_token; apply requires the echoed token.
