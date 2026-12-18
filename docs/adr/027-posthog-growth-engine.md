@@ -137,7 +137,11 @@ result (where posthog-js puts person properties,
 `@posthog/types/dist/capture.d.ts:16-24`), and `properties.$set` and
 `properties.$set_once` when present; every
 string value that parses as an absolute `http:` or `https:` URL becomes
-`origin + pathname`. `mask_personal_data_properties: true` is also set. Then it
+`origin + pathname`. `mask_personal_data_properties: true` is also set. The same
+scrub runs over posthog-js's persisted person properties (such as
+`$initial_person_info`) after each capture and before every flag reload,
+because the `/flags` request sends them without passing through
+`before_send`. Then it
 adds `bet`, `tracking_schema`, `traffic_role`, `analytics_test` (as today) and
 the attribution fields.
 
@@ -257,8 +261,19 @@ existing erasure procedure.
 **Backfill.** A one-shot `growth-backfill` subcommand of the control plane
 writes `growth.signup` with `backfilled: true`, `occurred_at` = the tenant's
 creation time and `events_baseline: 0` for every tenant that existed before
-the release, has `metadata.email`, and is not the growth, GEO, `system` or a
-demo tenant. The sweep then records their milestones, carrying
+the release, is a customer signup, and is not the growth, GEO, `system` or a
+demo tenant. A tenant is a customer signup when any of these holds:
+
+- it has `metadata.email` (onboard tenants, `onboard.go:98`);
+- its id is a registered workspace: `ws-` plus 32 hex characters
+  (`workspaceIDPattern`, `oauth_workspace.go:24`), or `email-` plus an auth
+  user id without `-at-`, the rule `owner_invitations.go:105` already uses to
+  recognise a creator-owned workspace (OAuth and email signups, which store no
+  email, `oauth_workspace.go:207-214`);
+- it has `metadata.agent_type` (self-registered agents,
+  `internal/application/usecases/register_agent.go:85-89`).
+
+The sweep then records their milestones, carrying
 `backfilled: true`. Insights exclude `backfilled = true` from time-based
 funnels.
 
@@ -437,6 +452,7 @@ blocked.
 | `PUT /read-models/growth_forwarder` | Core, growth tenant | yes, CAS-superseded | duplicate or skipped forwarding |
 | POST `/batch/` | PostHog EU | per-person delete | owner's analytics; privacy if a forbidden field leaks |
 | Browser capture, identify, flag calls, survey answers | PostHog EU | per-person delete | visitor privacy |
+| `/flags` request body (persisted person properties) | PostHog EU | per-person delete | visitor privacy if a persisted URL keeps its query |
 | Session recording upload | PostHog EU | per-recording delete | visitor privacy if a secret is unmasked |
 | PostHog opt-out flag in localStorage | visitor browser | clear site data | none |
 | sessionStorage `allsource.attribution.v1` | visitor browser | tab close | none |
@@ -460,6 +476,7 @@ blocked.
 | `TOOL_CALL(core.put_cursor)` | Execution | revision CAS | **yes** |
 | `TOOL_CALL(posthog.batch)` | Execution | uuid-deduplicated | **yes** |
 | `TOOL_CALL(posthog.capture)` (browser) | Execution | scrubbed in `before_send` | **yes** |
+| `TOOL_CALL(posthog.flags)` (browser) | Execution | consent-gated, persisted URLs scrubbed | **yes** |
 | `TOOL_CALL(posthog.identify)` | Execution | consent-gated | **yes** |
 | `TOOL_CALL(posthog.survey_sent)` | Execution | consent-gated, choice-only | **yes** |
 | `TOOL_CALL(posthog.record_session)` | Execution | consent- and route-gated, constant mask | **yes** |
@@ -558,7 +575,7 @@ enum, already cleared upstream.
   reads from the page, tenant metadata (partly written from billing webhooks),
   growth feed results read by the sweep and the forwarder, PostHog survey
   definitions, the DOM recorded by replay.
-- **Sinks:** the seven `TOOL_CALL` rows above.
+- **Sinks:** the eight `TOOL_CALL` rows above.
 
 ### VERIFY before every sink
 
@@ -568,6 +585,7 @@ enum, already cleared upstream.
 | `core.put_cursor` | revision CAS + reset rule | `expected_revision` is the revision read in step 1 of the same tick; `reset` is true exactly when the checkpoint's epoch differs from the stored one |
 | `posthog.batch` | `VERIFY(growth_event_shape)` on each mapped event, erased-aid filter | properties rebuilt from the allowlist; a failing event is skipped and logged; the erased set was fully read for the current epoch before the batch, and erased aids are never sent |
 | `posthog.capture` | `VERIFY(urls_scrubbed)` in `before_send` | every absolute URL in `properties`, the top-level `$set` and `$set_once`, and `properties.$set`/`$set_once` reduced to origin+path, both modes |
+| `posthog.flags` | `VERIFY(consent_granted)` + `VERIFY(urls_scrubbed)` over persisted properties | flags stay disabled until consent is `granted`; persisted person properties are scrubbed before each reload |
 | `posthog.identify` | `VERIFY(consent_granted)` | `readAnalyticsConsent() === "granted"` at call time and the id matches the aid pattern |
 | `posthog.survey_sent` | `VERIFY(consent_granted)` + `VERIFY(survey_answer_in_choices)` | consent granted; question type in the three allowed; each value in the question's choices or the integer scale |
 | `posthog.record_session` | `VERIFY(consent_granted)` + route check | consent granted and `pathname` is one of the two onboarding routes; the mask config is a constant |
