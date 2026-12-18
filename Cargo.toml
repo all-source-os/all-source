@@ -83,7 +83,7 @@ ctrlc = "3.5"
 # Storage & Concurrency
 dashmap = "6.2"
 datafusion = "55.1"
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 
 # Optional features
 fastembed = { version = "7" }
