@@ -8,6 +8,14 @@ const posthog = vi.hoisted(() => ({
   opt_out_capturing: vi.fn(),
   clear_opt_in_out_capturing: vi.fn(),
   reloadFeatureFlags: vi.fn(),
+  set_config: vi.fn(),
+  persistence: {
+    props: {} as Record<string, unknown>,
+    register: vi.fn((props: Record<string, unknown>) => {
+      Object.assign(posthog.persistence.props, props);
+      return true;
+    }),
+  },
   get_explicit_consent_status: vi.fn(() => "pending"),
   sessionRecordingStarted: vi.fn(() => false),
   startSessionRecording: vi.fn(),
@@ -49,6 +57,7 @@ describe("PostHog consent modes", () => {
       cookieless_mode: "on_reject",
       opt_out_capturing_by_default: true,
       person_profiles: "identified_only",
+      advanced_disable_feature_flags: true,
       advanced_disable_feature_flags_on_first_load: true,
       disable_surveys_automatic_display: true,
       disable_session_recording: true,
@@ -68,6 +77,7 @@ describe("PostHog consent modes", () => {
   it("opts out when the visitor declines", async () => {
     await initProductAnalytics();
     writeAnalyticsConsent("denied");
+    expect(posthog.set_config).toHaveBeenLastCalledWith({ advanced_disable_feature_flags: true });
     expect(posthog.opt_out_capturing).toHaveBeenCalledTimes(1);
     expect(posthog.opt_in_capturing).not.toHaveBeenCalled();
     expect(posthog.reloadFeatureFlags).not.toHaveBeenCalled();
@@ -78,6 +88,10 @@ describe("PostHog consent modes", () => {
     writeAnalyticsConsent("granted");
     expect(posthog.opt_in_capturing).toHaveBeenCalledTimes(1);
     expect(posthog.reloadFeatureFlags).toHaveBeenCalledTimes(1);
+    expect(posthog.set_config).toHaveBeenLastCalledWith({ advanced_disable_feature_flags: false });
+    expect(posthog.set_config.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      posthog.reloadFeatureFlags.mock.invocationCallOrder[0] ?? 0
+    );
     expect(posthog.opt_in_capturing.mock.invocationCallOrder[0]).toBeLessThan(
       posthog.reloadFeatureFlags.mock.invocationCallOrder[0] ?? 0
     );
@@ -96,6 +110,33 @@ describe("PostHog consent modes", () => {
       posthog.startSessionRecording.mock.invocationCallOrder[0] ?? 0
     );
     window.history.pushState({}, "", "/");
+  });
+
+  it("scrubs the persisted person properties /flags sends before reloading flags", async () => {
+    posthog.persistence.props = {
+      $initial_person_info: { r: "https://news.test/a?ref=x", u: "https://w.test/v?token=1" },
+      $stored_person_properties: { $current_url: "https://w.test/v?token=1" },
+    };
+    await initProductAnalytics();
+    writeAnalyticsConsent("granted");
+    expect(posthog.persistence.props).toEqual({
+      $initial_person_info: { r: "https://news.test/a", u: "https://w.test/v" },
+      $stored_person_properties: { $current_url: "https://w.test/v" },
+    });
+    expect(posthog.persistence.register.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      posthog.reloadFeatureFlags.mock.invocationCallOrder.at(-1) ?? 0
+    );
+  });
+
+  it("scrubs persisted person properties on every capture", async () => {
+    await initProductAnalytics();
+    posthog.persistence.props = {
+      $initial_person_info: { r: "$direct", u: "https://w.test/v?t=1" },
+    };
+    initConfig().before_send({ event: "$pageview", properties: {} });
+    expect(posthog.persistence.props).toEqual({
+      $initial_person_info: { r: "$direct", u: "https://w.test/v" },
+    });
   });
 
   it("applies a stored grant at start-up", async () => {

@@ -16,6 +16,7 @@ const posthog = vi.hoisted(() => ({
   opt_out_capturing: vi.fn(),
   clear_opt_in_out_capturing: vi.fn(),
   reloadFeatureFlags: vi.fn(),
+  set_config: vi.fn(),
   get_explicit_consent_status: vi.fn(() => "granted"),
   get_distinct_id: vi.fn(() => "anon-1"),
   get_property: vi.fn((_key: string): unknown => "anonymous"),

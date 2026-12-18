@@ -132,13 +132,37 @@ export function scrubUrls<T extends ScrubbableEvent>(event: T): T {
   return event;
 }
 
+/**
+ * posthog-js sends these persisted person properties with every /flags
+ * request, outside before_send, so their URLs are reduced in place.
+ */
+const PERSISTED_URL_KEYS = ["$initial_person_info", "$stored_person_properties"];
+
+function scrubPersistedUrls(posthog: PostHogClient | null | undefined): void {
+  const persistence = posthog?.persistence;
+  if (!persistence) return;
+  const changes: Record<string, unknown> = {};
+  for (const key of PERSISTED_URL_KEYS) {
+    const value = persistence.props[key];
+    if (!value || typeof value !== "object") continue;
+    const before = JSON.stringify(value);
+    const scrubbed = scrubValue(JSON.parse(before), 4);
+    if (JSON.stringify(scrubbed) !== before) changes[key] = scrubbed;
+  }
+  if (Object.keys(changes).length > 0) persistence.register(changes);
+}
+
 /** Moves posthog-js to the mode the stored analytics choice allows. */
 export function applyAnalyticsConsent(
   posthog: PostHogClient,
   consent: AnalyticsConsent | null
 ): void {
+  // A captured $set makes posthog-js reload flags on its own, so /flags stays
+  // switched off entirely until the visitor allows analytics.
+  posthog.set_config({ advanced_disable_feature_flags: consent !== "granted" });
   if (consent === "granted") {
     if (posthog.get_explicit_consent_status() !== "granted") posthog.opt_in_capturing();
+    scrubPersistedUrls(posthog);
     posthog.reloadFeatureFlags();
   } else if (consent === "denied") {
     if (posthog.get_explicit_consent_status() !== "denied") posthog.opt_out_capturing();
@@ -209,6 +233,7 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
       api_host: apiHost,
       autocapture: false,
       capture_exceptions: false,
+      advanced_disable_feature_flags: true,
       advanced_disable_feature_flags_on_first_load: true,
       before_send: (event) => {
         if (!event?.properties) return event;
@@ -227,6 +252,7 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
           if (value) event.properties[property] = value;
           else delete event.properties[property];
         }
+        scrubPersistedUrls(analyticsState()?.client);
         return scrubUrls(event);
       },
       capture_pageleave: true,

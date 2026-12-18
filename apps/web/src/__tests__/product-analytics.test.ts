@@ -3,7 +3,11 @@ import { cleanAnalyticsUrl, initProductAnalytics, isAnalyticsTest } from "@/lib/
 
 const posthogInit = vi.hoisted(() => vi.fn());
 vi.mock("posthog-js", () => ({
-  posthog: { init: posthogInit, get_explicit_consent_status: () => "pending" },
+  posthog: {
+    init: posthogInit,
+    get_explicit_consent_status: () => "pending",
+    set_config: () => {},
+  },
 }));
 
 describe("exception tracking", () => {
