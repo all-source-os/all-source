@@ -6,7 +6,7 @@ use std::{
 use allsource_core::embedded::{IngestEvent, Query};
 use serde_json::json;
 
-use super::{backend::CoreBackend, id::new_nonce};
+use super::{backend::CoreBackend, id::new_nonce, projection::FoldWarning};
 use crate::domain::{
     clock::{Clock, SystemClock},
     error::ChronError,
@@ -72,9 +72,9 @@ impl CoreTaskRepository {
             .collect()
     }
 
-    /// Distinct read warnings so far, left in place for a long-running view.
-    pub fn warnings(&self) -> Vec<ReadWarning> {
-        self.lock_warnings().iter().cloned().collect()
+    /// Each distinct field the task fold dropped; not drained, the fold keeps them.
+    pub fn fold_warnings(&self) -> Vec<FoldWarning> {
+        self.backend.fold_warnings()
     }
 
     fn lock_warnings(&self) -> std::sync::MutexGuard<'_, BTreeSet<ReadWarning>> {
@@ -468,6 +468,16 @@ impl TaskRepository for CoreTaskRepository {
         self.get_task(id)?;
 
         self.ingest_stamped(id, "task.unarchived", json!({})).await
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        let mut all: Vec<String> = self
+            .lock_warnings()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        all.extend(self.fold_warnings().iter().map(ToString::to_string));
+        all
     }
 
     async fn add_link(

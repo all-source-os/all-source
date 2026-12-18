@@ -10,7 +10,10 @@ use super::{
     app::{App, InputMode, View},
     views::{dashboard, graph, kanban},
 };
-use crate::domain::{repository::TaskRepository, task::TaskStatus};
+use crate::{
+    domain::{repository::TaskRepository, task::TaskStatus},
+    presentation::term::sanitize,
+};
 
 pub fn render<R: TaskRepository>(f: &mut Frame, app: &App<R>) {
     let is_searching = app.input_mode == InputMode::Search || !app.search_query.is_empty();
@@ -45,7 +48,7 @@ pub fn render<R: TaskRepository>(f: &mut Frame, app: &App<R>) {
         .filter(|t| t.status == TaskStatus::Done)
         .count();
 
-    let title = Line::from(vec![
+    let mut title = Line::from(vec![
         Span::styled(
             " chronis",
             Style::default()
@@ -65,6 +68,14 @@ pub fn render<R: TaskRepository>(f: &mut Frame, app: &App<R>) {
         Span::styled(" | ", Style::default().fg(Color::DarkGray)),
         Span::styled(format!("{done} done"), Style::default().fg(Color::DarkGray)),
     ]);
+    if let Some(first) = app.warnings.first() {
+        let n = app.warnings.len();
+        let plural = if n == 1 { "" } else { "s" };
+        title.push_span(Span::styled(
+            format!("  ! {n} warning{plural}: {}", sanitize(first)),
+            Style::default().fg(Color::Red),
+        ));
+    }
     f.render_widget(Paragraph::new(title), chunks[0]);
 
     // Search bar

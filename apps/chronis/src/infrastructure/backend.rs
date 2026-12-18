@@ -3,7 +3,10 @@ use std::sync::Arc;
 use allsource_core::embedded::{EmbeddedCore, IngestEvent, Query};
 use tokio::sync::broadcast;
 
-use super::http_core_client::{HttpCoreClient, RemoteEvent};
+use super::{
+    http_core_client::{HttpCoreClient, RemoteEvent},
+    projection::{FoldWarning, TaskProjection},
+};
 use crate::domain::error::{ChronError, CoreError};
 
 /// A lightweight signal that something changed in the underlying Core.
@@ -27,6 +30,8 @@ pub enum CoreBackend {
     Embedded {
         core: Arc<EmbeddedCore>,
         change_tx: broadcast::Sender<ChangeEvent>,
+        /// The registered task projection, kept for its fold warnings.
+        tasks: Option<Arc<TaskProjection>>,
     },
     /// Remote mode: writes go to the HTTP client, reads use a local
     /// in-memory EmbeddedCore that caches events for projections.
@@ -35,6 +40,8 @@ pub enum CoreBackend {
         local: Arc<EmbeddedCore>,
         /// Broadcast of change notifications fed by the WS client task.
         change_tx: broadcast::Sender<ChangeEvent>,
+        /// The task projection registered on `local`, kept for its fold warnings.
+        tasks: Option<Arc<TaskProjection>>,
     },
 }
 
@@ -69,7 +76,11 @@ impl CoreBackend {
             }
         });
 
-        Self::Embedded { core, change_tx }
+        Self::Embedded {
+            core,
+            change_tx,
+            tasks: None,
+        }
     }
 
     pub fn new_remote(client: HttpCoreClient, local: Arc<EmbeddedCore>) -> Self {
@@ -78,6 +89,28 @@ impl CoreBackend {
             client,
             local,
             change_tx,
+            tasks: None,
+        }
+    }
+
+    /// Keeps the task projection registered on this backend's Core, so its
+    /// fold warnings reach the readers.
+    #[must_use]
+    pub fn with_task_projection(mut self, projection: Arc<TaskProjection>) -> Self {
+        match &mut self {
+            Self::Embedded { tasks, .. } | Self::Remote { tasks, .. } => *tasks = Some(projection),
+        }
+        self
+    }
+
+    /// Each distinct field the task projection dropped (ADR-024 §2); empty
+    /// when no projection handle was kept.
+    pub fn fold_warnings(&self) -> Vec<FoldWarning> {
+        match self {
+            Self::Embedded { tasks, .. } | Self::Remote { tasks, .. } => tasks
+                .as_ref()
+                .map(|t| t.fold_warnings())
+                .unwrap_or_default(),
         }
     }
 
@@ -175,7 +208,9 @@ impl CoreBackend {
         &self,
     ) -> Option<(broadcast::Sender<ChangeEvent>, Arc<EmbeddedCore>)> {
         match self {
-            Self::Embedded { core, change_tx } => Some((change_tx.clone(), Arc::clone(core))),
+            Self::Embedded {
+                core, change_tx, ..
+            } => Some((change_tx.clone(), Arc::clone(core))),
             _ => None,
         }
     }

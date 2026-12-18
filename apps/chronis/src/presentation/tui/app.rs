@@ -58,6 +58,8 @@ pub struct App<R: TaskRepository> {
     pub detail: Option<TaskDetail>,
     pub status_message: Option<String>,
     pub status_filter: Option<TaskStatus>,
+    /// Read and fold warnings as of the last refresh.
+    pub warnings: Vec<String>,
     pub should_quit: bool,
     /// `[claims] lease_secs`; checked at claim time so a bad value refuses the write.
     configured_lease_secs: Option<u64>,
@@ -79,6 +81,7 @@ impl<R: TaskRepository> App<R> {
             detail: None,
             status_message: None,
             status_filter: None,
+            warnings: Vec::new(),
             should_quit: false,
             fuzzy_matcher: SkimMatcherV2::default(),
         }
@@ -98,6 +101,7 @@ impl<R: TaskRepository> App<R> {
                 self.status_message = Some(format!("Error: {e}"));
             }
         }
+        self.warnings = self.repo.warnings();
     }
 
     pub fn filtered_tasks(&self) -> Vec<&Task> {

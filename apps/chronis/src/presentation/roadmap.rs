@@ -151,7 +151,7 @@ fn json_node(node: &RoadmapNode) -> Value {
     Value::Object(m)
 }
 
-/// `warnings` are the read warnings the command collected.
+/// `warnings` are the read and fold warnings the command saw.
 pub fn json(tree: &RoadmapTree, warnings: &[String]) -> Value {
     let unanchored: Vec<Value> = tree
         .unanchored

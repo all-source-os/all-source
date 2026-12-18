@@ -490,3 +490,30 @@ fn lifecycle_ill_typed_claim_id_matches_nothing_and_warns() {
     assert_eq!(proj.fold_warnings().len(), 1);
     assert_eq!(proj.fold_warnings()[0].field, "claim_id");
 }
+
+#[test]
+fn fold_warnings_dedupe_by_entity_event_and_field_and_clear_resets() {
+    let bad = || event("task.link.added", stamped(2, json!({"target": 5})));
+    let proj = fold(&[created(1), bad(), bad(), bad()]);
+    assert_eq!(
+        proj.fold_warnings(),
+        vec![FoldWarning {
+            entity_id: ID.to_string(),
+            event_type: "task.link.added".to_string(),
+            field: "target",
+        }]
+    );
+    proj.process(&event("task.link.removed", json!({"target": 5})))
+        .expect("process");
+    assert_eq!(proj.fold_warnings().len(), 2);
+    assert!(
+        proj.fold_warnings()[0]
+            .to_string()
+            .contains("t-fold: task.link.added")
+    );
+
+    proj.clear();
+    assert!(proj.fold_warnings().is_empty());
+    proj.process(&bad()).expect("process");
+    assert_eq!(proj.fold_warnings().len(), 1);
+}

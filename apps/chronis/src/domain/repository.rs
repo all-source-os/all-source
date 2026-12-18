@@ -238,4 +238,10 @@ pub trait TaskRepository: Send + Sync {
         &self,
         id: &str,
     ) -> impl std::future::Future<Output = Result<(), ChronError>> + Send;
+
+    /// Distinct read and fold warnings so far, rendered, left in place for a
+    /// long-running view (ADR-024 §3).
+    fn warnings(&self) -> Vec<String> {
+        Vec::new()
+    }
 }

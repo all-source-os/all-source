@@ -33,11 +33,32 @@ pub async fn partial_stats(State(state): State<AppState>) -> Result<Html<String>
         .filter(|t| t.status == TaskStatus::Done)
         .count();
 
-    Ok(Html(format!(
+    let mut html = format!(
         r#"<span class="stat"><span class="stat-dot open"></span>{open} open</span>
 <span class="stat"><span class="stat-dot progress"></span>{progress} in-progress</span>
 <span class="stat"><span class="stat-dot done"></span>{done} done</span>"#
-    )))
+    );
+    html.push_str(&warnings_html(&state.repo.warnings()));
+    Ok(Html(html))
+}
+
+/// A collapsed count of read and fold warnings; empty when there are none.
+fn warnings_html(warnings: &[String]) -> String {
+    if warnings.is_empty() {
+        return String::new();
+    }
+    let n = warnings.len();
+    let plural = if n == 1 { "" } else { "s" };
+    let mut html = format!(
+        "\n<details class=\"stat-warn\"><summary>&#9888; {n} warning{plural}</summary><ul>"
+    );
+    for w in warnings {
+        html.push_str("<li>");
+        html.push_str(&html_escape(w));
+        html.push_str("</li>");
+    }
+    html.push_str("</ul></details>");
+    html
 }
 
 pub async fn partial_task_list(State(state): State<AppState>) -> Result<Html<String>, AppError> {

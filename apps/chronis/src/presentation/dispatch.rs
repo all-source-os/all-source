@@ -34,9 +34,12 @@ use crate::{
     },
 };
 
-/// Prints each distinct read warning the command collected, once, to stderr.
+/// Prints each distinct read and fold warning the command saw, once, to stderr.
 pub fn print_read_warnings(repo: &CoreTaskRepository) {
     for w in repo.take_warnings() {
+        errln!("warning: {w}");
+    }
+    for w in repo.fold_warnings() {
         errln!("warning: {w}");
     }
 }
@@ -708,9 +711,7 @@ pub async fn dispatch(
             match format {
                 RoadmapFormat::Toon => print!("{}", render_roadmap::toon(&tree)),
                 RoadmapFormat::Json => {
-                    let warnings: Vec<String> =
-                        repo.warnings().iter().map(ToString::to_string).collect();
-                    let value = render_roadmap::json(&tree, &warnings);
+                    let value = render_roadmap::json(&tree, &repo.warnings());
                     match serde_json::to_string_pretty(&value) {
                         Ok(s) => println!("{s}"),
                         Err(e) => errln!("error: failed to serialize the roadmap: {e}"),

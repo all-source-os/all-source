@@ -2,7 +2,8 @@ use allsource_core::{
     application::services::projection::Projection, domain::entities::Event, error::Result,
 };
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fmt,
     sync::{Mutex, MutexGuard},
 };
 
@@ -37,11 +38,21 @@ impl Default for TaskProjection {
 }
 
 /// A payload field the fold dropped because it was missing or ill-typed (ADR-024 §2).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FoldWarning {
     pub entity_id: String,
     pub event_type: String,
     pub field: &'static str,
+}
+
+impl fmt::Display for FoldWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}: {} field {} missing or ill-typed; the fold dropped it",
+            self.entity_id, self.event_type, self.field
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -76,7 +87,8 @@ struct FoldSide {
     placements: HashMap<String, Vec<(OrderKey, PlacementEvent)>>,
     /// Per entity: every write of parent, level or confidence, for placement drift.
     snapshot_writes: HashMap<String, Vec<FieldWrite>>,
-    warnings: Vec<FoldWarning>,
+    /// A set, so a long-running reader replaying the same bad event stays bounded.
+    warnings: BTreeSet<FoldWarning>,
 }
 
 struct Lifecycle {
@@ -87,7 +99,7 @@ struct Lifecycle {
 
 impl FoldSide {
     fn warn(&mut self, entity_id: &str, event_type: &str, field: &'static str) {
-        self.warnings.push(FoldWarning {
+        self.warnings.insert(FoldWarning {
             entity_id: entity_id.to_string(),
             event_type: event_type.to_string(),
             field,
@@ -394,9 +406,9 @@ impl TaskProjection {
         }
     }
 
-    /// Every field the fold dropped since the last `clear`, in arrival order.
+    /// Each distinct field the fold dropped since the last `clear`, sorted.
     pub fn fold_warnings(&self) -> Vec<FoldWarning> {
-        self.lock_side().warnings.clone()
+        self.lock_side().warnings.iter().cloned().collect()
     }
 
     fn lock_side(&self) -> MutexGuard<'_, FoldSide> {

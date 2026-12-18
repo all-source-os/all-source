@@ -81,6 +81,14 @@ header nav a:hover, header nav a.active {
 .stat-dot.open { background: var(--green); }
 .stat-dot.progress { background: var(--yellow); }
 .stat-dot.done { background: var(--text-dim); }
+.stat-warn { position: relative; color: var(--yellow); }
+.stat-warn summary { cursor: pointer; }
+.stat-warn ul {
+  position: absolute; right: 0; z-index: 10;
+  margin: 4px 0 0; padding: 6px 10px 6px 22px;
+  background: var(--bg); border: 1px solid var(--yellow);
+  white-space: nowrap;
+}
 
 /* Toolbar */
 .toolbar {

@@ -76,14 +76,14 @@ impl Workspace {
                     .hydrate_all_from_storage()
                     .map_err(|e| CoreError(e.to_string()))?;
 
+                let tasks = Arc::new(TaskProjection::new());
                 core.inner()
                     .register_projection_with_backfill(
-                        &(Arc::new(TaskProjection::new())
-                            as Arc<dyn allsource_core::application::Projection>),
+                        &(Arc::clone(&tasks) as Arc<dyn allsource_core::application::Projection>),
                     )
                     .map_err(|e| CoreError(e.to_string()))?;
 
-                let backend = CoreBackend::new_embedded(core);
+                let backend = CoreBackend::new_embedded(core).with_task_projection(tasks);
 
                 // Spawn the WAL-tail task so changes from another chronis
                 // process sharing this `.chronis/` directory show up live.
@@ -116,11 +116,11 @@ impl Workspace {
                     .map_err(|e| CoreError(e.to_string()))?;
                 let local = Arc::new(local);
 
+                let tasks = Arc::new(TaskProjection::new());
                 local
                     .inner()
                     .register_projection_with_backfill(
-                        &(Arc::new(TaskProjection::new())
-                            as Arc<dyn allsource_core::application::Projection>),
+                        &(Arc::clone(&tasks) as Arc<dyn allsource_core::application::Projection>),
                     )
                     .map_err(|e| CoreError(e.to_string()))?;
 
@@ -139,7 +139,8 @@ impl Workspace {
                         .map_err(|e| CoreError(e.to_string()))?;
                 }
 
-                let backend = CoreBackend::new_remote(client, Arc::clone(&local));
+                let backend =
+                    CoreBackend::new_remote(client, Arc::clone(&local)).with_task_projection(tasks);
 
                 // Spawn the WebSocket live-stream client so subscribers see
                 // events arrive in real time without HTTP polling.
