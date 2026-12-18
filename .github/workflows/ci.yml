@@ -144,6 +144,7 @@ jobs:
       prime: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.prime == 'true' }}
       better-auth: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.better-auth == 'true' }}
       sdks: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.sdks == 'true' }}
+      chronis: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.chronis == 'true' }}
       allsource-mcp: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.allsource-mcp == 'true' }}
       allsource-inspect: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.allsource-inspect == 'true' }}
       workflows: ${{ steps.base.outputs.force == 'true' || steps.filter.outputs.workflows == 'true' }}
@@ -207,6 +208,10 @@ jobs:
               - 'crates/better-auth-allsource/**'
             sdks:
               - 'sdks/**'
+            chronis:
+              - 'apps/chronis/**'
+              - 'apps/core/**'
+              - 'sdks/rust/**'
             allsource-mcp:
               - 'tooling/allsource-mcp/**'
               - 'apps/core/**'
@@ -897,6 +902,77 @@ jobs:
           python -m pytest
 
   # ============================================================================
+  # chronis (standalone crate, embeds Core). The compat step proves cn 0.9.3
+  # still lists, readies and shows a store this build writes (ADR-024).
+  # ============================================================================
+  chronis-quality:
+    name: chronis Quality Gates
+    needs: [workflow-lint, workflow-validate, changes]
+    if: needs.changes.outputs.chronis == 'true' || needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CN_COMPAT_CACHE: ${{ github.workspace }}/.cn-compat
+    defaults:
+      run:
+        working-directory: apps/chronis
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # The repo root's rust-toolchain.toml pins the nightly every cargo step
+      # below runs on; see rust-quality. Never add `+nightly` to a step.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/chronis -> target"
+          cache-on-failure: true
+
+      - name: Check formatting
+        timeout-minutes: 5
+        run: timeout -k 15 285 cargo fmt --check
+
+      - name: Build tests
+        timeout-minutes: 5
+        run: timeout -k 15 285 cargo test --locked --no-run
+
+      - name: Run Clippy
+        timeout-minutes: 5
+        run: timeout -k 15 285 cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests
+        timeout-minutes: 5
+        run: timeout -k 15 285 cargo test --locked
+
+      - name: Build cn
+        timeout-minutes: 5
+        run: timeout -k 15 285 cargo build --locked --bin cn
+
+      # The 0.9.3 binary never changes, so its cache key never needs to.
+      - name: Restore cn 0.9.3
+        id: cn-old
+        uses: actions/cache@v6
+        with:
+          path: .cn-compat/chronis-0.9.3
+          key: chronis-cn-0.9.3-${{ runner.os }}
+
+      - name: Install cn 0.9.3
+        if: steps.cn-old.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        run: timeout -k 15 285 scripts/compat-0.9.3.sh --install-only
+
+      - name: cn 0.9.3 reads this build's store
+        timeout-minutes: 5
+        run: timeout -k 15 285 scripts/compat-0.9.3.sh target/debug/cn
+
+  # ============================================================================
   # allsource-mcp (standalone crate, embeds Core)
   # ============================================================================
   allsource-mcp-quality:
@@ -1228,6 +1304,7 @@ jobs:
       - prime-quality
       - better-auth-quality
       - sdk-quality
+      - chronis-quality
       - allsource-mcp-quality
       - allsource-inspect-quality
       - go-quality
@@ -1280,6 +1357,7 @@ jobs:
             check_job "Prime MCP Quality" "${{ needs.prime-quality.result }}" "${{ needs.changes.outputs.prime == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "better-auth-allsource Quality" "${{ needs.better-auth-quality.result }}" "${{ needs.changes.outputs.better-auth == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "SDK Quality" "${{ needs.sdk-quality.result }}" "${{ needs.changes.outputs.sdks == 'true' || needs.changes.outputs.workflows == 'true' }}"
+            check_job "chronis Quality" "${{ needs.chronis-quality.result }}" "${{ needs.changes.outputs.chronis == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "allsource-mcp Quality" "${{ needs.allsource-mcp-quality.result }}" "${{ needs.changes.outputs.allsource-mcp == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "allsource-inspect Quality" "${{ needs.allsource-inspect-quality.result }}" "${{ needs.changes.outputs.allsource-inspect == 'true' || needs.changes.outputs.workflows == 'true' }}"
             check_job "Go Quality" "${{ needs.go-quality.result }}" "${{ needs.changes.outputs.go == 'true' || needs.changes.outputs.workflows == 'true' }}"
