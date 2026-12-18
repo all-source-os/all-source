@@ -14,6 +14,7 @@ use crate::{
             hlc::{HlcTimestamp, HybridLogicalClock},
         },
         persistence::{
+            archive_copies::remove_identical_archive_copies,
             backup::{BackupConfig, BackupManager, BackupMetadata},
             compaction::CompactionConfig,
             wal::WALConfig,
@@ -71,6 +72,8 @@ pub struct EmbeddedCore {
     resolver: Option<Arc<CrdtResolver>>,
     /// Background interval-based fsync task handle.
     sync_handle: Option<tokio::task::JoinHandle<()>>,
+    /// Background checkpoint task handle: flushes Parquet and retires the WAL.
+    checkpoint_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl EmbeddedCore {
@@ -105,6 +108,24 @@ impl EmbeddedCore {
         // WAL reads "No tasks found" — the chronis 0.7.1 regression that looked
         // like the store had been nuked when nothing was actually lost. Fail loud
         // on a read error rather than silently presenting an empty store.
+        //
+        // Stores written by 0.31.2 and earlier hold whole batches twice (see
+        // `archive_copies`), so the copies go first: hydration would read them
+        // only to discard every row.
+        if !config.read_only()
+            && let Some(storage) = store.parquet_storage()
+        {
+            let root = storage.read().storage_dir().to_path_buf();
+            match remove_identical_archive_copies(&root) {
+                Ok(0) => {}
+                Ok(removed) => {
+                    tracing::info!(removed, "embedded boot: removed repeated archive files");
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "embedded boot: could not remove repeated archive files");
+                }
+            }
+        }
         if let Err(e) = store.hydrate_all_from_storage() {
             tracing::error!(error = %e, "embedded boot: Parquet hydration failed");
             return Err(e);
@@ -178,12 +199,42 @@ impl EmbeddedCore {
             None
         };
 
+        // Retire the WAL as the session goes. A WAL still holding events at the
+        // next open is replayed into Parquet there, which writes every batch it
+        // holds a second time when those batches were already flushed.
+        //
+        // The task holds the store weakly: a core dropped without `shutdown`
+        // must still free its store, and the task ends with it.
+        let checkpoint_handle = (store.wal().is_some()
+            && !config.read_only()
+            && config.parquet_flush_interval_secs() > 0)
+            .then(|| {
+                let store = Arc::downgrade(&store);
+                let interval = std::time::Duration::from_secs(config.parquet_flush_interval_secs());
+                tokio::spawn(async move {
+                    let mut ticker = tokio::time::interval(interval);
+                    ticker.tick().await; // first tick completes immediately
+                    loop {
+                        ticker.tick().await;
+                        let Some(store) = store.upgrade() else {
+                            return;
+                        };
+                        match tokio::task::spawn_blocking(move || store.checkpoint()).await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(e)) => tracing::warn!("Background checkpoint failed: {e}"),
+                            Err(e) => tracing::warn!("Background checkpoint task panicked: {e}"),
+                        }
+                    }
+                })
+            });
+
         Ok(Self {
             store,
             config,
             hlc,
             resolver,
             sync_handle,
+            checkpoint_handle,
         })
     }
 
@@ -1032,11 +1083,14 @@ impl EmbeddedCore {
 
     /// Flush WAL and Parquet storage, then shut down cleanly.
     ///
-    /// Aborts the background fsync task (if running) and performs a final
-    /// sync before flushing storage.
+    /// Aborts the background fsync and checkpoint tasks (if running), performs
+    /// a final sync, then checkpoints: Parquet is flushed and the WAL segments
+    /// it now covers are retired, so the next open has nothing to replay.
     pub async fn shutdown(&self) -> Result<()> {
-        // Stop background fsync task
-        if let Some(handle) = &self.sync_handle {
+        for handle in [&self.sync_handle, &self.checkpoint_handle]
+            .into_iter()
+            .flatten()
+        {
             handle.abort();
         }
 
@@ -1050,11 +1104,17 @@ impl EmbeddedCore {
         }
 
         let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || store.flush_storage())
-            .await
-            .map_err(|e| {
-                crate::error::AllSourceError::InvalidInput(format!("spawn_blocking failed: {e}"))
-            })?
+        tokio::task::spawn_blocking(move || {
+            if store.wal().is_some() {
+                store.checkpoint()
+            } else {
+                store.flush_storage()
+            }
+        })
+        .await
+        .map_err(|e| {
+            crate::error::AllSourceError::InvalidInput(format!("spawn_blocking failed: {e}"))
+        })?
     }
 
     fn effective_tenant_id(&self, explicit: Option<&str>) -> String {
