@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -144,6 +145,32 @@ type ControlPlane struct {
 }
 
 // NewControlPlane creates a new control plane instance with full middleware stack.
+// signServiceToken signs the service-to-service JWT the control plane
+// presents to Core: a long-lived admin of tenant "system", which Core treats
+// as the service principal. Core validates it with the same shared secret.
+func signServiceToken(jwtSecret string) (string, error) {
+	if jwtSecret == "" {
+		return "", errors.New("JWT_SECRET not set")
+	}
+	serviceClaims := &Claims{
+		UserID:   "control-plane",
+		Username: "control-plane",
+		TenantID: "system",
+		Role:     entities.RoleAdmin,
+		StandardClaims: jwt.StandardClaims{
+			ExpiresAt: time.Now().Add(365 * 24 * time.Hour).Unix(),
+			IssuedAt:  time.Now().Unix(),
+			Issuer:    "allsource",
+			Subject:   "control-plane",
+		},
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, serviceClaims).SignedString([]byte(jwtSecret))
+	if err != nil {
+		return "", fmt.Errorf("failed to sign service JWT: %w", err)
+	}
+	return token, nil
+}
+
 func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 	// Determine core service URL
 	coreURL := os.Getenv("CORE_SERVICE_URL")
@@ -197,23 +224,9 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 	authClient.assertionAudience = assertionAudienceFromEnv()
 	log.Printf("Client assertion audience: %s", authClient.assertionAudience) //nolint:gosec // G706: operator-controlled env.
 
-	// Sign a service-to-service JWT so the resty client can authenticate with Core.
-	// Uses a long-lived token with admin role — Core validates with the same shared secret.
-	serviceClaims := &Claims{
-		UserID:   "control-plane",
-		Username: "control-plane",
-		TenantID: "system",
-		Role:     entities.RoleAdmin,
-		StandardClaims: jwt.StandardClaims{
-			ExpiresAt: time.Now().Add(365 * 24 * time.Hour).Unix(),
-			IssuedAt:  time.Now().Unix(),
-			Issuer:    "allsource",
-			Subject:   "control-plane",
-		},
-	}
-	serviceToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, serviceClaims).SignedString([]byte(jwtSecret))
+	serviceToken, err := signServiceToken(jwtSecret)
 	if err != nil {
-		return nil, fmt.Errorf("failed to sign service JWT: %w", err)
+		return nil, err
 	}
 	client.SetAuthToken(serviceToken)
 	// coreURL comes from operator-controlled env config, not user input.
@@ -1376,6 +1389,10 @@ func main() {
 	// Load .env from repo root (two levels up from apps/control-plane/).
 	// Silently ignored in production where real env vars are set.
 	godotenv.Load("../../.env") //nolint:errcheck // best-effort .env load
+
+	if len(os.Args) > 1 && os.Args[1] == growthBackfillCommand {
+		os.Exit(runGrowthBackfill(context.Background(), os.Args[2:]))
+	}
 
 	startTime = time.Now()
 

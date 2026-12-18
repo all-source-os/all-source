@@ -143,12 +143,15 @@ func (o *GrowthOutbox) RecordSignup(ctx context.Context, s GrowthSignup) GrowthA
 	}
 	payload := map[string]any{
 		"aid":             o.AID(s.TenantID),
-		"method":          s.Method,
 		"plan_tier":       tier,
 		"events_baseline": s.EventsBaseline,
 		"occurred_at":     occurred.UTC().Format(time.RFC3339),
 		"traffic_role":    o.TrafficRole(s.TenantID, s.AnalyticsTest),
 		"backfilled":      s.Backfilled,
+	}
+	// A backfilled signup has no known method; the schema makes it optional.
+	if s.Method != "" {
+		payload["method"] = s.Method
 	}
 	if len(s.Attribution) > 0 {
 		payload["attribution"] = s.Attribution
