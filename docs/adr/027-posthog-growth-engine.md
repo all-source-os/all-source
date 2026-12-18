@@ -132,7 +132,10 @@ page load. The first Plan test settles it against 1.434.2; if it needs a reload,
 the consent handler performs one same-path navigation.
 
 **URL scrubbing.** `before_send` runs `scrubUrls` on every event in both modes:
-it walks `properties`, `properties.$set` and `properties.$set_once`, and every
+it walks `properties`, the top-level `$set` and `$set_once` of the capture
+result (where posthog-js puts person properties,
+`@posthog/types/dist/capture.d.ts:16-24`), and `properties.$set` and
+`properties.$set_once` when present; every
 string value that parses as an absolute `http:` or `https:` URL becomes
 `origin + pathname`. `mask_personal_data_properties: true` is also set. Then it
 adds `bet`, `tracking_schema`, `traffic_role`, `analytics_test` (as today) and
@@ -141,8 +144,11 @@ the attribution fields.
 **Identify.** The control plane gains an authenticated
 `GET /api/v1/growth/analytics-id` returning `{analytics_id}` for the caller's
 tenant, so `GROWTH_ID_SECRET` lives in one service. The web session route
-(`apps/web/src/app/api/auth/session/route.ts:56-57`) fetches it beside
-`/api/auth/me` and `/api/tenant` and returns it. An `AnalyticsIdentity` client
+(`apps/web/src/app/api/auth/session/route.ts:56-57`) fetches `/api/auth/me` and
+`/api/tenant` from the Query Service (`:9-16`); it fetches the analytics id from
+the control plane at `CONTROL_PLANE_INTERNAL_URL`, the base the auth proxy
+already uses (`apps/web/src/app/api/v1/auth/[...path]/route.ts:17`), with the
+same bearer, and returns it. An `AnalyticsIdentity` client
 component, mounted in the dashboard layout and on `/onboarding`, reads the
 session and calls `identifyAnalytics(aid, {plan_tier})`. That function calls
 `posthog.identify` only when consent is `granted`; when the stored identity
@@ -168,8 +174,10 @@ The signup requests gain optional `attribution` and `analytics_test` fields:
   validates and stores in a short-lived httpOnly `oauth_attribution` cookie,
   beside the `redirect_to` and `invite_token` cookies it already sets
   (`oauth.go:209-218`), and reads back in the callback;
-- `POST /api/v1/onboard/start` and `POST /api/v1/agents/anonymous-trial`
-  bodies, for programmatic callers.
+- `POST /api/v1/onboard/start`, `POST /api/v1/agents/anonymous-trial` and the
+  agent self-registration request (`RegisterAgentUseCase`,
+  `internal/application/usecases/register_agent.go:72-95`) bodies, for
+  programmatic callers.
 
 The web sends the campaign fields and `ai_referral` only when consent is
 `granted`; it always sends `discovery_source` when the visitor answered the
@@ -196,7 +204,7 @@ the tenant exists):
   "expected_version": 0,
   "payload": {
     "aid": "<aid>",
-    "method": "onboard | email | oauth_github | oauth_google | agent_trial",
+    "method": "onboard | email | oauth_github | oauth_google | agent_trial | agent_register",
     "plan_tier": "trial",
     "events_baseline": 7,
     "attribution": { "...validated fields..." },
@@ -208,7 +216,8 @@ the tenant exists):
 ```
 
 `events_baseline` is the number of sample events actually ingested
-(`ingestedCount` in `onboard.go`), 0 for paths that seed none. `traffic_role`
+(`ingestedCount` in `onboard.go`), 0 for paths that seed none. Method
+`agent_register` covers self-registered agents. `traffic_role`
 is `test` when the request's `analytics_test` was true, the control plane's
 environment is not production, or the tenant id is in `GROWTH_TEST_TENANTS`.
 `expected_version: 0` turns a retried signup into a 409, read as already
@@ -240,8 +249,9 @@ query path.
 
 **Erasure.** An erasure request appends `growth.erased` on entity
 `growth-erased:<aid>`. The sweep drops the aid from its index and writes
-nothing more for it; the forwarder skips every event of an erased aid, so a
-replay does not restore it to PostHog. The PostHog person is deleted by the
+nothing more for it. The forwarder skips every event of an erased aid, and it
+learns the erased set before it forwards anything (§4), so a replay from any
+position never restores an erased aid to PostHog. The PostHog person is deleted by the
 existing erasure procedure.
 
 **Backfill.** A one-shot `growth-backfill` subcommand of the control plane
@@ -257,13 +267,21 @@ funnels.
 `growthForwarder` runs as a goroutine owned by the control plane's lifecycle,
 modelled on `heartbeatEmitter.run` (`heartbeat.go:219`), every 60 seconds:
 
+0. **Erased set first.** At startup, and again whenever the feed's epoch
+   changes, read the whole `prefixes=growth.erased` feed of the growth tenant
+   from position 0 to its head into an in-memory set of aids. No event is
+   forwarded until this read completes. Between full reads, `growth.erased`
+   events met in step 2 are added to the set before their batch is mapped.
 1. Read the read model `growth_forwarder` in the growth tenant: row `cursor`
-   holds `{epoch, position}`, and the response gives its `revision`.
+   holds `{epoch, position}`, and the response gives its `revision`. A missing
+   model means start at position 0 with `expected_revision: 0`.
 2. `GET /api/v1/event-feed?tenant_id=<growth>&prefixes=growth.signup,growth.milestone.,growth.erased&epoch=&position=&limit=100`.
-   On `409 version_conflict` (new feed generation) restart from position 0 of
-   the new epoch; PostHog deduplicates the resend.
-3. Skip the batch's events whose aid has a `growth.erased` (an in-memory set,
-   filled from the same feed). Map each remaining event to a PostHog event built
+   On `409 version_conflict` (a new feed generation, which Core can mint on its
+   own after a restart or eviction) rebuild the erased set (step 0), restart
+   from position 0 of the new epoch and mark the next commit as a reset;
+   PostHog deduplicates the resend. The next position is the last element of
+   the response's `positions`.
+3. Skip the batch's events whose aid is in the erased set. Map each remaining event to a PostHog event built
    from the allowlist, never by copying the payload: `event` = `signup` or the
    milestone name, `distinct_id` = `payload.aid`, `uuid` = the Core event id,
    `timestamp` = `payload.occurred_at`, properties `bet`, `tracking_schema`,
@@ -274,7 +292,11 @@ modelled on `heartbeatEmitter.run` (`heartbeat.go:219`), every 60 seconds:
 4. When the batch is non-empty, `POST https://eu.i.posthog.com/batch/` with
    `api_key` = `POSTHOG_PROJECT_TOKEN`, 10 second timeout.
 5. On 2xx, `PUT /api/v1/read-models/growth_forwarder` with
-   `expected_revision`, the new checkpoint and `changes: {cursor: {...}}`. On a
+   `expected_revision`, the new checkpoint, `changes: {cursor: {...}}`, and
+   `reset: true` on the first commit after an epoch restart (Core refuses a
+   regressing checkpoint without it, `apps/core/src/store_read_model.rs:634-643`).
+   A 400 on the PUT is logged and the tick ends; the next tick retries with
+   the same reset flag. On a
    PostHog failure, log and leave the cursor. A `409` on the PUT means another
    forwarder advanced it; this one re-reads on the next tick. An empty batch
    writes nothing.
@@ -459,7 +481,7 @@ Bindings, closed schemas:
         "required": ["aid", "occurred_at"],
         "properties": {
           "aid": { "type": "string", "pattern": "^t_[a-z2-7]{26}$" },
-          "method": { "enum": ["onboard", "email", "oauth_github", "oauth_google", "agent_trial"] },
+          "method": { "enum": ["onboard", "email", "oauth_github", "oauth_google", "agent_trial", "agent_register"] },
           "plan_tier": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
           "events_baseline": { "type": "integer", "minimum": 0 },
           "attribution": { "$ref": "docs/contracts/growth-attribution/attribution.json" },
@@ -482,6 +504,7 @@ Bindings, closed schemas:
     "required": ["expected_revision", "checkpoint", "ready", "changes"],
     "properties": {
       "expected_revision": { "type": "integer", "minimum": 0 },
+      "reset": { "type": "boolean" },
       "checkpoint": { "type": "object", "additionalProperties": false, "required": ["epoch", "position"], "properties": { "epoch": { "type": "integer" }, "position": { "type": "integer" } } },
       "ready": { "const": true },
       "changes": { "type": "object", "additionalProperties": false, "required": ["cursor"], "properties": { "cursor": { "type": "object", "additionalProperties": false, "properties": { "epoch": { "type": "integer" }, "position": { "type": "integer" } } } } }
@@ -541,10 +564,10 @@ enum, already cleared upstream.
 
 | Sink | Cleared by | Check |
 |---|---|---|
-| `core.append_growth` | `VERIFY(attribution_in_contract)` + `VERIFY(growth_event_shape)` | each attribution value is in the contract or dropped; payload keys are exactly the schema's; `aid` matches `^t_[a-z2-7]{26}$`; no string value equals the tenant id or contains `@` |
-| `core.put_cursor` | revision CAS | `expected_revision` is the revision read in step 1 of the same tick |
-| `posthog.batch` | `VERIFY(growth_event_shape)` on each mapped event, erased-aid filter | properties rebuilt from the allowlist; a failing event is skipped and logged; erased aids never sent |
-| `posthog.capture` | `VERIFY(urls_scrubbed)` in `before_send` | every absolute URL in `properties`, `$set`, `$set_once` reduced to origin+path, both modes |
+| `core.append_growth` | `VERIFY(attribution_in_contract)` + `VERIFY(growth_event_shape)` | each attribution value is in the contract or dropped; payload keys are exactly the schema's; `aid` matches `^t_[a-z2-7]{26}$`; no string value equals the tenant id or contains `@`; the request's `tenant_id` equals `GROWTH_TENANT_ID` |
+| `core.put_cursor` | revision CAS + reset rule | `expected_revision` is the revision read in step 1 of the same tick; `reset` is true exactly when the checkpoint's epoch differs from the stored one |
+| `posthog.batch` | `VERIFY(growth_event_shape)` on each mapped event, erased-aid filter | properties rebuilt from the allowlist; a failing event is skipped and logged; the erased set was fully read for the current epoch before the batch, and erased aids are never sent |
+| `posthog.capture` | `VERIFY(urls_scrubbed)` in `before_send` | every absolute URL in `properties`, the top-level `$set` and `$set_once`, and `properties.$set`/`$set_once` reduced to origin+path, both modes |
 | `posthog.identify` | `VERIFY(consent_granted)` | `readAnalyticsConsent() === "granted"` at call time and the id matches the aid pattern |
 | `posthog.survey_sent` | `VERIFY(consent_granted)` + `VERIFY(survey_answer_in_choices)` | consent granted; question type in the three allowed; each value in the question's choices or the integer scale |
 | `posthog.record_session` | `VERIFY(consent_granted)` + route check | consent granted and `pathname` is one of the two onboarding routes; the mask config is a constant |
@@ -558,7 +581,8 @@ enum, already cleared upstream.
 | mapped event fails shape check in forwarder | log with Core event id and failing key | skipped; cursor advances past it |
 | Core append returns 409 | none | treated as already written; enters the sweep index |
 | cursor PUT returns 409 | log line | re-read next tick; PostHog dedupes any resend |
-| feed returns `409 version_conflict` | log with old and new epoch | restart at position 0 of the new epoch |
+| cursor PUT returns 400 (regressing checkpoint without reset) | log with stored and sent epoch | retried next tick with `reset: true`; no events lost, PostHog dedupes the resend |
+| feed returns `409 version_conflict` | log with old and new epoch | rebuild the erased set, restart at position 0 of the new epoch, next commit carries `reset: true` |
 | PostHog 4xx/5xx or timeout | log with status | cursor unchanged; retried next tick |
 | identify, survey or replay attempted without consent | none | call not made |
 | survey question of a disallowed type, or answer outside choices | none | question not rendered; answer not sent |
