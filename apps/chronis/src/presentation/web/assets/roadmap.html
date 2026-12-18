@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>chronis — roadmap</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/htmx.min.js"></script>
+  <script src="/detail-pane.js" defer></script>
+</head>
+<body hx-headers='{"Accept": "text/html"}'>
+  <div class="container">
+    <header>
+      <h1>chronis</h1>
+      <nav>
+        <a href="/">Dashboard</a>
+        <a href="/kanban">Kanban</a>
+        <a href="/graph">Graph</a>
+        <a href="/tree">Tree</a>
+        <a href="/roadmap" class="active">Roadmap</a>
+      </nav>
+      <div class="stats-bar"
+           hx-get="/partials/stats"
+           hx-trigger="load, refresh from:body, every 30s"
+           hx-swap="innerHTML">
+      </div>
+    </header>
+
+    <div class="roadmap-layout">
+      <div class="panel tree-panel"
+           id="roadmap-root"
+           hx-get="/partials/roadmap"
+           hx-trigger="load, refresh from:body, every 30s"
+           hx-swap="innerHTML">
+      </div>
+      <script>
+        (function () {
+          var goal = new URLSearchParams(location.search).get('goal');
+          if (goal) {
+            document.getElementById('roadmap-root')
+              .setAttribute('hx-get', '/partials/roadmap?goal=' + encodeURIComponent(goal));
+          }
+        })();
+      </script>
+
+      <div class="panel" id="detail-pane" tabindex="-1" role="region" aria-label="Task detail">
+        <p class="empty-state">Click a record to see details</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2000);
+    }
+    document.body.addEventListener('htmx:afterRequest', function (e) {
+      const p = e.detail.requestConfig && e.detail.requestConfig.path || '';
+      if (/\/api\/tasks\/.+\/(claim|done|approve)$/.test(p) && e.detail.successful) {
+        showToast('done — refreshing');
+      }
+    });
+    (function () {
+      function connect() {
+        var es = new EventSource('/events/stream');
+        es.onmessage = function () { htmx.trigger(document.body, 'refresh'); };
+        es.onerror = function () { es.close(); setTimeout(connect, 1000); };
+      }
+      connect();
+    })();
+  </script>
+</body>
+</html>

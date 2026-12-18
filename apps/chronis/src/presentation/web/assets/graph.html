@@ -17,6 +17,7 @@
         <a href="/kanban">Kanban</a>
         <a href="/graph" class="active">Graph</a>
         <a href="/tree">Tree</a>
+        <a href="/roadmap">Roadmap</a>
       </nav>
       <div class="stats-bar"
            hx-get="/partials/stats"
@@ -400,8 +401,9 @@
       if (hit) {
         canvas.style.cursor = 'pointer';
         tooltip.hidden = false;
-        tooltip.innerHTML = '<b>' + hit.id + '</b> ' + escapeHtml(hit.title) +
-          '<span class="bg-tip-meta">' + hit.status + ' · ' + hit.priority + ' · ' + hit.type + '</span>';
+        tooltip.innerHTML = '<b>' + escapeHtml(hit.id) + '</b> ' + escapeHtml(hit.title) +
+          '<span class="bg-tip-meta">' + escapeHtml(hit.status) + ' · ' + escapeHtml(hit.priority) +
+          ' · ' + escapeHtml(hit.type) + '</span>';
         var wr = wrap.getBoundingClientRect();
         var tx = p.x + 14, ty = p.y + 14;
         tooltip.style.left = Math.min(tx, wr.width - 260) + 'px';
@@ -452,8 +454,8 @@
     }
 
     function escapeHtml(s) {
-      return String(s).replace(/[&<>"]/g, function (c) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
       });
     }
 

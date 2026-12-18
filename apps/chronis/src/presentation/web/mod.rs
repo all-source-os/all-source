@@ -31,6 +31,7 @@ pub fn router(repo: Arc<CoreTaskRepository>, configured_lease_secs: Option<u64>)
         .route("/kanban", get(handlers::kanban_page))
         .route("/graph", get(handlers::graph_page))
         .route("/tree", get(handlers::tree_page))
+        .route("/roadmap", get(handlers::roadmap_page))
         // Static assets
         .route("/style.css", get(handlers::style_css))
         .route("/htmx.min.js", get(handlers::htmx_js))
@@ -55,6 +56,7 @@ pub fn router(repo: Arc<CoreTaskRepository>, configured_lease_secs: Option<u64>)
         .route("/partials/kanban", get(handlers::partial_kanban))
         .route("/partials/graph", get(handlers::partial_graph))
         .route("/partials/tree", get(handlers::partial_tree))
+        .route("/partials/roadmap", get(handlers::partial_roadmap))
         .with_state(state)
 }
 

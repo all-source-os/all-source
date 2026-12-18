@@ -13,7 +13,7 @@ use crate::{
     },
 };
 
-fn kind(t: &Task) -> String {
+pub(crate) fn kind(t: &Task) -> String {
     t.level
         .map_or_else(|| t.task_type.to_string(), |l| l.to_string())
 }
@@ -30,7 +30,7 @@ fn stale(node: &RoadmapNode) -> &'static str {
     }
 }
 
-fn placement(t: &Task) -> Option<&'static str> {
+pub(crate) fn placement(t: &Task) -> Option<&'static str> {
     (t.level == Some(Level::Bet)).then(|| if is_placed(t) { "placed" } else { "candidate" })
 }
 
@@ -69,7 +69,7 @@ fn toon_rows(node: &RoadmapNode, depth: usize, reason: Option<&str>, out: &mut S
     }
 }
 
-fn reasons(u: &Unanchored) -> String {
+pub(crate) fn reasons(u: &Unanchored) -> String {
     u.reasons
         .iter()
         .map(ToString::to_string)

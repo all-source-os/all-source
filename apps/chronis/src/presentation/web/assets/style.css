@@ -1004,3 +1004,28 @@ th[data-sort-key] {
   max-height: 70vh;
   overflow: auto;
 }
+
+/* ===== Roadmap tab: goals → bets → epics → tasks ===== */
+.roadmap-layout {
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  gap: 16px;
+  align-items: start;
+}
+.roadmap-leaf { cursor: pointer; }
+.roadmap-open { cursor: pointer; }
+.type-goal { background: rgba(158, 206, 106, 0.15); color: var(--green); }
+.type-bet { background: rgba(224, 175, 104, 0.15); color: var(--yellow); }
+.roadmap-chip {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.roadmap-placed { color: var(--green); border-color: rgba(158, 206, 106, 0.4); }
+.roadmap-reason { color: var(--yellow); border-color: rgba(224, 175, 104, 0.4); }
+.roadmap-links { display: inline-flex; flex-wrap: wrap; gap: 6px; font-size: 11px; }
+.roadmap-links a { color: var(--accent); }
+.roadmap-link-text { color: var(--text-dim); font-family: monospace; }

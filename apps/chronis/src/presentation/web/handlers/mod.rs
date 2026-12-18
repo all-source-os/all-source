@@ -2,6 +2,7 @@ mod api;
 mod error;
 pub mod html;
 mod partials;
+mod roadmap;
 mod sse;
 
 use axum::{
@@ -17,6 +18,7 @@ pub use partials::{
     partial_graph, partial_kanban, partial_stats, partial_task_detail, partial_task_list,
     partial_tree,
 };
+pub use roadmap::partial_roadmap;
 pub use sse::events_stream;
 
 // --- Static assets ---
@@ -25,6 +27,7 @@ const INDEX_HTML: &str = include_str!("../assets/index.html");
 const KANBAN_HTML: &str = include_str!("../assets/kanban.html");
 const GRAPH_HTML: &str = include_str!("../assets/graph.html");
 const TREE_HTML: &str = include_str!("../assets/tree.html");
+const ROADMAP_HTML: &str = include_str!("../assets/roadmap.html");
 const STYLE_CSS: &str = include_str!("../assets/style.css");
 
 pub async fn index() -> Html<&'static str> {
@@ -41,6 +44,10 @@ pub async fn graph_page() -> Html<&'static str> {
 
 pub async fn tree_page() -> Html<&'static str> {
     Html(TREE_HTML)
+}
+
+pub async fn roadmap_page() -> Html<&'static str> {
+    Html(ROADMAP_HTML)
 }
 
 pub async fn style_css() -> impl IntoResponse {

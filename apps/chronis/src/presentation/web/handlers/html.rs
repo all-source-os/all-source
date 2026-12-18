@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use crate::domain::task::{Priority, Task, TaskStatus, TaskType};
 
 pub fn html_escape(s: &str) -> String {
@@ -5,6 +7,20 @@ pub fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// `s` as one URL path segment for an attribute: percent-encoded, then escaped.
+pub fn url_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    html_escape(&out)
 }
 
 pub fn type_badge(task_type: TaskType) -> &'static str {
@@ -37,7 +53,8 @@ pub fn task_row_html(task: &Task) -> String {
     } else {
         task.blocked_by.join(", ")
     };
-    let id = &task.id;
+    let id = html_escape(&task.id);
+    let id_url = url_segment(&task.id);
     let title = html_escape(&task.title);
     let status = task.status.to_string();
 
@@ -56,10 +73,10 @@ pub fn task_row_html(task: &Task) -> String {
     s.push_str("\" data-blocked=\"");
     s.push_str(blocked_flag);
     s.push_str("\" hx-get=\"/partials/task-detail/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("\" hx-target=\"#detail-pane\" hx-swap=\"innerHTML\">\n");
     s.push_str("  <td>");
-    s.push_str(id);
+    s.push_str(&id);
     s.push_str("</td>\n  <td>");
     s.push_str(type_badge(task.task_type));
     s.push_str("</td>\n  <td>");
@@ -76,32 +93,33 @@ pub fn task_row_html(task: &Task) -> String {
     s.push_str(&html_escape(&blocked));
     s.push_str("</td>\n  <td class=\"action-group\">\n");
     s.push_str("    <button class=\"btn btn-sm btn-claim\" hx-post=\"/api/tasks/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("/claim\" hx-swap=\"none\">claim</button>\n");
     s.push_str("    <button class=\"btn btn-sm btn-done\" hx-post=\"/api/tasks/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("/done\" hx-swap=\"none\">done</button>\n");
     s.push_str("    <button class=\"btn btn-sm btn-approve\" hx-post=\"/api/tasks/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("/approve\" hx-swap=\"none\">approve</button>\n");
     s.push_str("  </td>\n</tr>");
     s
 }
 
 pub fn kanban_card_html(task: &Task) -> String {
-    let id = &task.id;
+    let id = html_escape(&task.id);
+    let id_url = url_segment(&task.id);
     let title = html_escape(&task.title);
     let claimed = task.claimed_by.as_deref().unwrap_or("");
 
     let mut s = String::new();
     s.push_str("<div class=\"kanban-card\" hx-get=\"/partials/task-detail/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("\" hx-target=\"#detail-pane\" hx-swap=\"innerHTML\">\n");
 
     // Header: ID + type + priority
     s.push_str("  <div class=\"card-header\">");
     s.push_str("<span class=\"card-id\">");
-    s.push_str(id);
+    s.push_str(&id);
     s.push_str("</span> ");
     s.push_str(type_badge(task.task_type));
     s.push(' ');
@@ -142,13 +160,13 @@ pub fn kanban_card_html(task: &Task) -> String {
     // Actions
     s.push_str("  <div class=\"card-actions\">\n");
     s.push_str("    <button class=\"btn btn-sm btn-claim\" hx-post=\"/api/tasks/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("/claim\" hx-swap=\"none\">claim</button>\n");
     s.push_str("    <button class=\"btn btn-sm btn-done\" hx-post=\"/api/tasks/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("/done\" hx-swap=\"none\">done</button>\n");
     s.push_str("    <button class=\"btn btn-sm btn-approve\" hx-post=\"/api/tasks/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("/approve\" hx-swap=\"none\">approve</button>\n");
     s.push_str("  </div>\n</div>");
     s
@@ -180,7 +198,8 @@ pub fn graph_node_html(task: &Task, depth: usize) -> String {
     } else {
         ""
     };
-    let id = &task.id;
+    let id = html_escape(&task.id);
+    let id_url = url_segment(&task.id);
     let title = html_escape(&task.title);
     let pri = task.priority;
     let status = task.status;
@@ -191,14 +210,14 @@ pub fn graph_node_html(task: &Task, depth: usize) -> String {
     s.push(' ');
     s.push_str(node_class);
     s.push_str("\" hx-get=\"/partials/task-detail/");
-    s.push_str(id);
+    s.push_str(&id_url);
     s.push_str("\" hx-target=\"#detail-pane\" hx-swap=\"innerHTML\" style=\"cursor:pointer\">\n");
     s.push_str("  <span class=\"graph-connector\">");
     s.push_str(connector);
     s.push_str("</span><span class=\"graph-icon\">");
     s.push_str(icon);
     s.push_str("</span>\n  <span class=\"graph-id\">");
-    s.push_str(id);
+    s.push_str(&id);
     s.push_str("</span>\n  <span class=\"graph-title\">");
     s.push_str(&title);
     s.push_str("</span>\n  <span style=\"color:#565f89;font-size:12px\">[");
@@ -333,7 +352,7 @@ fn tree_leaf_html(task: &Task) -> String {
         task.task_type,
         task.priority,
         html_escape(&task.title.to_lowercase()),
-        html_escape(&task.id),
+        url_segment(&task.id),
         tree_node_inner_with(task, &blocked),
     )
 }

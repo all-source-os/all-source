@@ -7,7 +7,7 @@ use super::{
     error::AppError,
     html::{
         graph_node_html, html_escape, kanban_card_html, pri_badge, render_markdown_html,
-        task_row_html, tree_html, type_badge,
+        task_row_html, tree_html, type_badge, url_segment,
     },
 };
 use crate::{
@@ -87,7 +87,7 @@ fn dep_entry_html(dep_id: &str, known: Option<&Task>) -> String {
     s.push_str(
         "<li class=\"dep-item\" tabindex=\"0\" role=\"link\" hx-get=\"/partials/task-detail/",
     );
-    s.push_str(dep_id);
+    s.push_str(&url_segment(dep_id));
     s.push_str("\" hx-target=\"#detail-pane\" hx-swap=\"innerHTML\" ");
     // Enter/Space on the focused item triggers the same HTMX get the click does.
     s.push_str(
@@ -268,15 +268,16 @@ pub async fn partial_task_detail(
     }
 
     // Actions
+    let id_url = url_segment(&task.id);
     html.push_str("<div class=\"action-group\" style=\"margin-top: 12px;\">\n");
     html.push_str("  <button class=\"btn btn-claim\" hx-post=\"/api/tasks/");
-    html.push_str(&task.id);
+    html.push_str(&id_url);
     html.push_str("/claim\" hx-swap=\"none\">Claim</button>\n");
     html.push_str("  <button class=\"btn btn-done\" hx-post=\"/api/tasks/");
-    html.push_str(&task.id);
+    html.push_str(&id_url);
     html.push_str("/done\" hx-swap=\"none\">Done</button>\n");
     html.push_str("  <button class=\"btn btn-approve\" hx-post=\"/api/tasks/");
-    html.push_str(&task.id);
+    html.push_str(&id_url);
     html.push_str("/approve\" hx-swap=\"none\">Approve</button>\n");
     html.push_str("</div>\n");
 
