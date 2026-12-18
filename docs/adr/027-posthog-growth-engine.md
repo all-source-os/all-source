@@ -276,8 +276,11 @@ code, shared with the signup paths that already recognise the same ids.
 | Anonymous agent trial | id is `trial-` plus 16 hex and `metadata.is_trial` is true (`internal/application/usecases/register_trial_agent.go:140,159-166`) | `agent_trial` |
 
 Excluded before any rule is read: the growth, GEO and `system` tenants, Core's
-default tenant, and any tenant with `metadata.is_demo` (the demo start handler
-uses the same email-slug scheme). A matched tenant gets `traffic_role: test`
+default tenant (id `default`), and any tenant whose Core-level `is_demo` flag is
+set (`TenantResponse.IsDemo`, a tenant field, not metadata; the demo start
+handler uses the same email-slug scheme). The rules are tried top to bottom
+and the first match sets the class, so an onboard tenant, whose id is also an
+email slug, is classed Onboard and never Legacy. A matched tenant gets `traffic_role: test`
 when its id is in `GROWTH_TEST_TENANTS` or its `metadata.email` ends in a
 domain listed in `GROWTH_TEST_EMAIL_DOMAINS` (default `test.all-source.xyz`,
 the domain the production smoke scripts sign up with,
