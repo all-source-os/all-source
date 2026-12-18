@@ -13,12 +13,21 @@ export type PatternReference = {
   href: string;
 };
 
+export type PatternWorkedExample = {
+  title: string;
+  intro: string;
+  events: string;
+  readModel: string;
+  explanation: string;
+};
+
 export type EventSourcingPattern = {
   slug: string;
   shortTitle: string;
   title: string;
   description: string;
   directAnswer: string;
+  workedExample?: PatternWorkedExample;
   problem: string[];
   decisions: PatternDecision[];
   implementation: string[];
@@ -173,11 +182,26 @@ reload version 19        -> re-evaluate available balance`,
   {
     slug: "projections-read-models",
     shortTitle: "Projections and read models",
-    title: "Event-Sourced Projections and Read Models",
+    title: "Projections and Read Models in Event Sourcing",
     description:
-      "Build disposable, rebuildable event-sourced projections for fast queries, safe migrations, tenant isolation, and production operations.",
+      "Projections and read models in event sourcing: how a projection folds ordered events into a query view, with a worked order example and safe rebuilds.",
     directAnswer:
       "A projection folds ordered events into a query-specific read model. It is derived state, not a second source of truth: operators must be able to discard it, replay source events, and build a replacement without rewriting event history or stopping existing readers.",
+    workedExample: {
+      title: "Worked example: one order, four events, one read model row",
+      intro:
+        "An order screen needs the current total and status of order 1042. The event stream holds what happened; the projection turns it into the one row the screen reads.",
+      events: `stream order-1042
+v1  OrderPlaced    { customer: "c-7", skus: ["A-1", "B-9"], total: 120.00 }
+v2  ItemAdded      { sku: "A-3", price: 30.00 }
+v3  ItemRemoved    { sku: "B-9", price: 20.00 }
+v4  OrderShipped   { carrier: "dhl" }`,
+      readModel: `orders_summary
+order_id  customer  total   status   version
+1042      c-7       130.00  shipped  4`,
+      explanation:
+        "The reducer starts from an empty row, sets customer and total on OrderPlaced, adds 30.00, subtracts 20.00, and marks the order shipped. Storing version 4 lets the projection skip a redelivered event it has already applied. Delete the row, replay v1 to v4, and the same row comes back.",
+    },
     problem: [
       "Event streams optimize durable history, not every screen or report. Replaying thousands of events per request wastes latency and compute, while embedding every query shape into write model couples new product questions to old command paths. Projections turn one history into several purpose-built views.",
       "Rebuildability changes migration design. Instead of mutating a live table in place, deploy projection v2 beside v1, replay history into it, compare results and lag, then move readers. This works only when reducers are deterministic and external enrichment has already been captured as events or stable metadata.",
@@ -709,6 +733,15 @@ export function getEventSourcingPattern(slug: string) {
 export function getPatternWordCount(pattern: EventSourcingPattern) {
   const copy = [
     pattern.directAnswer,
+    ...(pattern.workedExample
+      ? [
+          pattern.workedExample.title,
+          pattern.workedExample.intro,
+          pattern.workedExample.events,
+          pattern.workedExample.readModel,
+          pattern.workedExample.explanation,
+        ]
+      : []),
     ...pattern.problem,
     ...pattern.decisions.flatMap((decision) => [decision.title, decision.detail]),
     ...pattern.implementation,

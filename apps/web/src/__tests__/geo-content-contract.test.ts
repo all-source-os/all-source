@@ -8,6 +8,7 @@ import {
   organizationSchema,
   productVerticalListSchema,
   softwareApplicationSchema,
+  websiteSchema,
 } from "@/lib/structured-data";
 
 const WEB_ROOT = path.resolve(__dirname, "../..");
@@ -32,6 +33,8 @@ describe("GEO canonical product facts", () => {
     const organization = organizationSchema();
     expect(organization.name).toBe("AllSource Event Store");
     expect(organization.alternateName).toContain("AllSource");
+    expect(organization.alternateName).toContain("All Source");
+    expect(websiteSchema().alternateName).toEqual(["All Source", "AllSource"]);
     expect(organization.disambiguatingDescription).toContain("Esri ArcGIS AllSource");
     expect(organization.sameAs).toEqual([
       "https://github.com/all-source-os/all-source",

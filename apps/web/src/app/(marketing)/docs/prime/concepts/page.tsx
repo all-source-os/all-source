@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
@@ -36,8 +37,15 @@ prime.node.deleted  → { } (soft-delete, preserved in history)`}
         <section>
           <h2 className="text-xl font-semibold text-foreground mb-3">Projections</h2>
           <p className="text-muted-foreground leading-relaxed">
-            Projections are materialized views built incrementally from the event stream. Each
-            projection maintains a different index over the same data:
+            Projections are materialized views built incrementally from the event stream (the
+            general pattern is covered in{" "}
+            <Link
+              href="/event-sourcing/patterns/projections-read-models"
+              className="text-foreground underline"
+            >
+              projections and read models
+            </Link>
+            ). Each projection maintains a different index over the same data:
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">

@@ -113,6 +113,42 @@ export default async function EventSourcingPatternPage({ params }: PatternPagePr
 
       <div className="grid gap-14 py-16 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
         <div className="space-y-16">
+          {pattern.workedExample ? (
+            <section aria-labelledby="worked-example-heading">
+              <p className="font-mono text-xs uppercase tracking-[0.2em] text-primary">Example</p>
+              <h2
+                id="worked-example-heading"
+                className="mt-3 text-3xl font-semibold text-foreground"
+              >
+                {pattern.workedExample.title}
+              </h2>
+              <p className="mt-6 text-base leading-8 text-muted-foreground">
+                {pattern.workedExample.intro}
+              </p>
+              <div className="mt-8 grid gap-4 lg:grid-cols-2">
+                <figure className="overflow-hidden border border-border bg-card">
+                  <figcaption className="border-b border-border px-5 py-3 font-mono text-xs uppercase tracking-[0.14em] text-muted-foreground">
+                    Events in stream order
+                  </figcaption>
+                  <pre className="overflow-x-auto p-5 text-sm leading-7 text-foreground">
+                    <code>{pattern.workedExample.events}</code>
+                  </pre>
+                </figure>
+                <figure className="overflow-hidden border border-border bg-card">
+                  <figcaption className="border-b border-border px-5 py-3 font-mono text-xs uppercase tracking-[0.14em] text-muted-foreground">
+                    Read model after the fold
+                  </figcaption>
+                  <pre className="overflow-x-auto p-5 text-sm leading-7 text-foreground">
+                    <code>{pattern.workedExample.readModel}</code>
+                  </pre>
+                </figure>
+              </div>
+              <p className="mt-6 text-base leading-8 text-muted-foreground">
+                {pattern.workedExample.explanation}
+              </p>
+            </section>
+          ) : null}
+
           <section aria-labelledby="problem-heading">
             <p className="font-mono text-xs uppercase tracking-[0.2em] text-primary">Problem</p>
             <h2 id="problem-heading" className="mt-3 text-3xl font-semibold text-foreground">

@@ -7,9 +7,9 @@ import Hero from "@/components/sections/hero";
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
-  title: "From Terminal to Work Delivered | AllSource",
+  title: "All Source (AllSource): Event Store and Agent Memory",
   description:
-    "Build a release harness with agent memory and an event store. Trace checkout from a Git commit through staging and production, then hand the evidence to a fresh agent.",
+    "All Source (AllSource) is an event store with agent memory. Trace a release from a Git commit to production, then hand the evidence to a fresh agent.",
   canonical: "/",
 });
 

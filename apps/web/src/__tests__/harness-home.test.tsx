@@ -6,7 +6,7 @@ import runs from "../../public/examples/checkout-release.json";
 describe("self-service release harness homepage", () => {
   it("takes the referral from the first action to a runnable local project", () => {
     render(<Home />);
-    expect(metadata.title).toBe("From Terminal to Work Delivered | AllSource");
+    expect(metadata.title).toBe("All Source (AllSource): Event Store and Agent Memory");
     expect(metadata.alternates?.canonical).toBe("/");
     const hero = screen.getByRole("region", { name: "From terminal to work delivered." });
     expect(within(hero).getAllByRole("link")[0]).toHaveTextContent("Build your first harness");

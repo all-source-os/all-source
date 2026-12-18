@@ -27,7 +27,7 @@ export function organizationSchema() {
     "@type": "Organization",
     "@id": ORG_ID,
     name: siteConfig.productName,
-    alternateName: [siteConfig.name, "all-source.xyz", "all-source-os"],
+    alternateName: ["All Source", siteConfig.name, "all-source.xyz", "all-source-os"],
     url: siteConfig.url,
     logo: {
       "@type": "ImageObject",
@@ -80,7 +80,7 @@ export function websiteSchema() {
     "@type": "WebSite",
     "@id": WEBSITE_ID,
     name: siteConfig.productName,
-    alternateName: siteConfig.name,
+    alternateName: ["All Source", siteConfig.name],
     url: siteConfig.url,
     description: siteConfig.description,
     inLanguage: "en",

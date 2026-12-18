@@ -5,9 +5,9 @@ import { siteConfig } from "@/lib/config";
 import { cn, constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
-  title: "Blog — Engineering, AI Agents, and Event Sourcing",
+  title: "Event Sourcing and AI Agent Memory Articles | AllSource",
   description:
-    "Technical articles on event sourcing, AI agent memory, time-travel queries, and building with AllSource. Written by the team behind 469K events/sec Rust infrastructure.",
+    "Engineering articles on event sourcing, event store design, AI agent memory, replay and MCP, from the team building the AllSource event store in Rust.",
   canonical: "/blog",
 });
 
