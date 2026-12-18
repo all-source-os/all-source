@@ -1,6 +1,6 @@
 # ADR-025: Off-Site Storage Backups of Hosted Core
 
-**Status:** Proposed
+**Status:** Accepted; built, and off in hosted production (`ALLSOURCE_BACKUP_URL` unset) by owner decision 2026-12-18
 **Date:** 2026-12-16
 **Builds on:** [ADR-002](002-crash-safe-compaction.md) (crash-safe compaction) · [System checkpoints](../runbooks/SYSTEM_CHECKPOINTS.md) · [Scoped erasure report](../reports/2026-11-13-scoped-erasure.md)
 

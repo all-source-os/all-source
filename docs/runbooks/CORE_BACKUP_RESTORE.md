@@ -4,6 +4,10 @@ How hosted Core copies its data directory off Fly, and how an operator brings
 every tenant back from that copy when `allsource-core`, its volume and its Fly
 snapshots are gone. Design: [ADR-025](../adr/025-off-site-core-backup.md).
 
+Off in hosted production by owner decision 2026-12-18: no bucket is configured
+and `ALLSOURCE_BACKUP_URL` is unset, so nothing below runs there until that
+changes.
+
 ## What is backed up
 
 Everything under `ALLSOURCE_DATA_DIR` (`/app/data` on Fly): the data WAL, every
