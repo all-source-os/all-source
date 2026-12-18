@@ -114,6 +114,9 @@ export default function HarnessHome() {
       <nav aria-label="Technical resources" className={styles.resources}>
         <Link href="/what-is-an-event-store">What is an event store?</Link>
         <Link href="/event-sourcing/patterns">Event sourcing patterns</Link>
+        <Link href="/event-sourcing/patterns/projections-read-models">
+          Projections and read models
+        </Link>
         <Link href="/docs">Developer docs</Link>
         <Link href="/blog">Engineering notes</Link>
       </nav>

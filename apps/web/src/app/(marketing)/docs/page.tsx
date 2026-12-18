@@ -21,6 +21,13 @@ const cards = [
     external: false,
   },
   {
+    title: "Projections and Read Models",
+    description:
+      "How a projection folds ordered events into a query view, with a worked example, versioned rebuilds, and side-by-side cutover.",
+    href: "/event-sourcing/patterns/projections-read-models",
+    external: false,
+  },
+  {
     title: "Getting Started",
     description: "Set up AllSource Core, ingest your first events, and query them in minutes.",
     href: "https://github.com/all-source-os/all-source#quick-start",
