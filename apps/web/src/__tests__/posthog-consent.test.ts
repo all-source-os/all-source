@@ -9,6 +9,9 @@ const posthog = vi.hoisted(() => ({
   clear_opt_in_out_capturing: vi.fn(),
   reloadFeatureFlags: vi.fn(),
   get_explicit_consent_status: vi.fn(() => "pending"),
+  sessionRecordingStarted: vi.fn(() => false),
+  startSessionRecording: vi.fn(),
+  stopSessionRecording: vi.fn(),
 }));
 vi.mock("posthog-js", () => ({ posthog }));
 
@@ -50,6 +53,8 @@ describe("PostHog consent modes", () => {
       disable_surveys_automatic_display: true,
       disable_session_recording: true,
       mask_personal_data_properties: true,
+      session_recording: { maskAllInputs: true, blockSelector: ".ph-no-capture" },
+      enable_recording_console_log: false,
     });
   });
 
@@ -76,6 +81,21 @@ describe("PostHog consent modes", () => {
     expect(posthog.opt_in_capturing.mock.invocationCallOrder[0]).toBeLessThan(
       posthog.reloadFeatureFlags.mock.invocationCallOrder[0] ?? 0
     );
+  });
+
+  it("starts replay after opting in on an onboarding route, never elsewhere", async () => {
+    await initProductAnalytics();
+    window.history.pushState({}, "", "/pricing");
+    writeAnalyticsConsent("granted");
+    expect(posthog.startSessionRecording).not.toHaveBeenCalled();
+
+    window.history.pushState({}, "", "/onboarding");
+    writeAnalyticsConsent("granted");
+    expect(posthog.startSessionRecording).toHaveBeenCalledTimes(1);
+    expect(posthog.opt_in_capturing.mock.invocationCallOrder[0]).toBeLessThan(
+      posthog.startSessionRecording.mock.invocationCallOrder[0] ?? 0
+    );
+    window.history.pushState({}, "", "/");
   });
 
   it("applies a stored grant at start-up", async () => {

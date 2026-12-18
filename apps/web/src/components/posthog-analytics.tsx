@@ -2,7 +2,9 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
+import { readAnalyticsConsent } from "@/lib/analytics-consent";
 import { cleanAnalyticsUrl, initProductAnalytics } from "@/lib/product-analytics";
+import { syncSessionReplay } from "@/lib/session-replay";
 
 export function PostHogAnalytics(): null {
   const pathname = usePathname();
@@ -10,6 +12,7 @@ export function PostHogAnalytics(): null {
   useEffect(() => {
     void initProductAnalytics().then((posthog) => {
       if (!posthog) return;
+      syncSessionReplay(posthog, pathname, readAnalyticsConsent());
       posthog.capture("$pageview", {
         $current_url: `${window.location.origin}${pathname}`,
         $referrer: cleanAnalyticsUrl(document.referrer, window.location.origin),

@@ -447,7 +447,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   }, [code]);
 
   return (
-    <div className="relative">
+    <div className="ph-no-capture relative">
       <div className="flex items-center justify-between rounded-t-lg border border-b-0 border-border bg-muted/50 px-4 py-2 text-xs text-muted-foreground">
         <span>{language}</span>
         <button
@@ -570,7 +570,9 @@ function StepSendEvent({
             <Check className="h-5 w-5 text-green-500" />
             <span>
               Event stored. ID:{" "}
-              <code className="font-mono text-green-600 dark:text-green-400">{createdEventId}</code>
+              <code className="ph-no-capture font-mono text-green-600 dark:text-green-400">
+                {createdEventId}
+              </code>
             </span>
           </div>
         )}
@@ -649,7 +651,7 @@ function StepQueryBack({
         </Button>
         {queryResult && (
           <div
-            className="w-full rounded-lg border border-border bg-muted/30 p-4"
+            className="ph-no-capture w-full rounded-lg border border-border bg-muted/30 p-4"
             data-testid="query-result"
           >
             <p className="mb-2 text-sm font-medium text-muted-foreground">

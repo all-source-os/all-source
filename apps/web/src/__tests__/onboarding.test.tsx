@@ -400,3 +400,49 @@ describe("Try It button sends correct GET to /api/v1/events/query", () => {
     });
   });
 });
+
+describe("session replay masking", () => {
+  function expectEveryCodeBlockBlocked() {
+    const blocks = document.querySelectorAll("pre, code");
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const block of blocks) {
+      expect(block.closest(".ph-no-capture")).not.toBeNull();
+    }
+  }
+
+  for (const sdk of ["rust", "go", "typescript", "python"]) {
+    for (const step of ["2", "3", "4"]) {
+      it(`blocks every snippet for ${sdk} step ${step}`, () => {
+        setSearchParams({ sdk, step });
+        render(<OnboardingWizardPage />);
+        expectEveryCodeBlockBlocked();
+      });
+    }
+  }
+
+  it("blocks the created event id and the query result", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            event_id: "evt-456",
+            events: [{ id: "evt-1", event_type: "user.signup", payload: { email: "a@b.c" } }],
+          }),
+      })
+    );
+    setSearchParams({ sdk: "rust", step: "3" });
+    const { unmount } = render(<OnboardingWizardPage />);
+    fireEvent.click(screen.getByTestId("run-it-button"));
+    await waitFor(() => expect(screen.getByText("evt-456")).toBeInTheDocument());
+    expect(screen.getByText("evt-456").closest(".ph-no-capture")).not.toBeNull();
+    unmount();
+
+    setSearchParams({ sdk: "rust", step: "4" });
+    render(<OnboardingWizardPage />);
+    fireEvent.click(screen.getByTestId("try-it-button"));
+    await waitFor(() => expect(screen.getByTestId("query-result")).toBeInTheDocument());
+    expect(screen.getByText(/a@b\.c/).closest(".ph-no-capture")).not.toBeNull();
+  });
+});

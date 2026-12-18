@@ -86,7 +86,7 @@ export function Sidebar({ collapsed, onToggle, onNavigate }: SidebarProps) {
 
       {/* Workspace Selector */}
       {!collapsed && tenant && (
-        <div className="border-b border-border px-4 py-3">
+        <div className="ph-no-capture border-b border-border px-4 py-3">
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-sm font-medium text-primary">
               {tenant.name.charAt(0).toUpperCase()}

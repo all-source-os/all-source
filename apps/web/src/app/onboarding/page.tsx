@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { OnboardingWizard } from "@/app/dashboard/demo/onboarding/page";
+import { OnboardingSurvey } from "@/components/onboarding-survey";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },
@@ -22,7 +23,7 @@ export default function OnboardingPage() {
           </Button>
         </div>
       </header>
-      <main className="px-4 py-10 sm:px-6 sm:py-14">
+      <main className="space-y-10 px-4 py-10 sm:px-6 sm:py-14">
         <Suspense
           fallback={
             <div className="mx-auto h-96 max-w-3xl animate-pulse rounded-xl border border-border bg-card" />
@@ -30,6 +31,7 @@ export default function OnboardingPage() {
         >
           <OnboardingWizard basePath="/onboarding" />
         </Suspense>
+        <OnboardingSurvey />
       </main>
     </div>
   );

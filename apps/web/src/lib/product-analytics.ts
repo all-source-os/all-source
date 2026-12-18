@@ -5,6 +5,7 @@ import {
   type AnalyticsConsent,
   readAnalyticsConsent,
 } from "@/lib/analytics-consent";
+import { REPLAY_RECORDING_CONFIG, syncSessionReplay } from "@/lib/session-replay";
 
 type PostHogClient = typeof import("posthog-js").posthog;
 
@@ -149,8 +150,11 @@ let consentListener: ((event: Event) => void) | null = null;
 
 function listenForConsent(posthog: PostHogClient): void {
   if (consentListener) window.removeEventListener(ANALYTICS_CONSENT_EVENT, consentListener);
-  consentListener = (event: Event) =>
-    applyAnalyticsConsent(posthog, (event as CustomEvent<AnalyticsConsent | null>).detail);
+  consentListener = (event: Event) => {
+    const consent = (event as CustomEvent<AnalyticsConsent | null>).detail;
+    applyAnalyticsConsent(posthog, consent);
+    syncSessionReplay(posthog, window.location.pathname, consent);
+  };
   window.addEventListener(ANALYTICS_CONSENT_EVENT, consentListener);
 }
 
@@ -233,6 +237,7 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
       mask_personal_data_properties: true,
       opt_out_capturing_by_default: true,
       person_profiles: "identified_only",
+      ...REPLAY_RECORDING_CONFIG,
     });
     state.client = posthog;
     state.initialized = true;
