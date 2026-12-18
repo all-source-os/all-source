@@ -15,6 +15,31 @@ function getApiUrl(): string {
   );
 }
 
+const ANALYTICS_ID = /^t_[a-z2-7]{26}$/;
+
+/**
+ * The workspace's pseudonymous PostHog id. Only the control plane holds the
+ * secret it is derived from. Any failure leaves the session anonymous to
+ * analytics; it never fails the session.
+ */
+async function fetchAnalyticsId(token: string): Promise<string | undefined> {
+  try {
+    const controlPlane = process.env.CONTROL_PLANE_INTERNAL_URL || "http://localhost:3901";
+    const response = await fetch(`${controlPlane}/api/v1/growth/analytics-id`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok) return undefined;
+    const body = (await response.json()) as { analytics_id?: unknown };
+    return typeof body.analytics_id === "string" && ANALYTICS_ID.test(body.analytics_id)
+      ? body.analytics_id
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // GET /api/auth/session - Get current user session
 export async function GET(request: NextRequest) {
   const token = request.cookies.get("auth_token")?.value;
@@ -52,9 +77,10 @@ export async function GET(request: NextRequest) {
 
     // These reads are independent. Running them together removes one backend
     // round trip from every cold dashboard load.
-    const [meResponse, tenantResponse] = await Promise.all([
+    const [meResponse, tenantResponse, analyticsId] = await Promise.all([
       fetch(`${apiUrl}/api/auth/me`, requestOptions),
       fetch(`${apiUrl}/api/tenant`, requestOptions),
+      fetchAnalyticsId(token),
     ]);
 
     if (!meResponse.ok) {
@@ -89,6 +115,7 @@ export async function GET(request: NextRequest) {
       data: {
         user: userData.data?.user || userData.data,
         tenant: tenantData?.data || null,
+        ...(analyticsId && { analytics_id: analyticsId }),
       },
     });
   } catch {

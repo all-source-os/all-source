@@ -5,6 +5,7 @@ import { cn } from "@allsource/ui/utils";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { AnalyticsIdentity } from "@/components/analytics-identity";
 import { CommandPalette } from "@/components/dashboard/command-palette";
 import { DemoBanner } from "@/components/dashboard/demo-banner";
 import { EarlyAccessBanner } from "@/components/dashboard/early-access-banner";
@@ -93,6 +94,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   return (
     <TimeTravelProvider>
+      <AnalyticsIdentity />
       <div className="min-h-screen bg-background">
         {/* Sidebar - Desktop */}
         <div className="hidden md:block">

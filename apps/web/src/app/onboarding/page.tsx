@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { OnboardingWizard } from "@/app/dashboard/demo/onboarding/page";
+import { AnalyticsIdentity } from "@/components/analytics-identity";
 import { OnboardingSurvey } from "@/components/onboarding-survey";
 
 export const metadata: Metadata = {
@@ -12,6 +13,7 @@ export const metadata: Metadata = {
 export default function OnboardingPage() {
   return (
     <div className="min-h-screen bg-background">
+      <AnalyticsIdentity />
       <header className="border-b border-border bg-background/95">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2" aria-label="AllSource home">

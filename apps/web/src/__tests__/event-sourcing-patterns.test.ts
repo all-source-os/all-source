@@ -93,7 +93,8 @@ describe("event-store category and event-sourcing pSEO cluster", () => {
   });
 
   it("uses event-store database as primary category and Prime as derived layer", () => {
-    const homepage = source("src/components/sections/hero.tsx");
+    const homepage =
+      source("src/components/sections/hero.tsx") + source("src/components/sections/hero-cta.tsx");
     const rootLayout = source("src/app/layout.tsx");
     const productIdentity = source("src/lib/product-verticals.ts");
     const software = softwareApplicationSchema();

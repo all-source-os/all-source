@@ -256,6 +256,36 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
   return state.initialization;
 }
 
+const ANALYTICS_ID = /^t_[a-z2-7]{26}$/;
+
+/**
+ * Joins a consented visitor to their workspace's analytics id. The raw tenant
+ * id, email and name never reach posthog-js.
+ */
+export async function identifyAnalytics(
+  analyticsId: string,
+  properties: { plan_tier?: string }
+): Promise<void> {
+  if (readAnalyticsConsent() !== "granted" || !ANALYTICS_ID.test(analyticsId)) return;
+  const posthog = await initProductAnalytics();
+  if (!posthog || readAnalyticsConsent() !== "granted") return;
+  if (posthog.get_property("$user_state") === "identified") {
+    if (posthog.get_distinct_id() === analyticsId) return;
+    // reset() also clears posthog-js consent, so opt back in before identifying.
+    posthog.reset();
+    applyAnalyticsConsent(posthog, "granted");
+  }
+  posthog.identify(analyticsId, properties, eventAttribution());
+}
+
+/** Forgets the identified workspace, keeping the visitor's consent choice. */
+export function resetAnalytics(): void {
+  const posthog = analyticsState()?.client;
+  if (!posthog) return;
+  posthog.reset();
+  applyAnalyticsConsent(posthog, readAnalyticsConsent());
+}
+
 export function trackProductEvent(event: string, properties: AnalyticsProperties = {}): void {
   if (typeof window === "undefined") return;
   void initProductAnalytics().then((posthog) => {

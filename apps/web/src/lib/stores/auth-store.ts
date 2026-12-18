@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { Tenant, User } from "@/lib/api/client";
+import { resetAnalytics } from "@/lib/product-analytics";
 
 interface AuthState {
   user: User | null;
@@ -66,11 +67,13 @@ export const useAuthStore = create<AuthState>()(
           error: null,
         }),
 
-      logout: () =>
+      logout: () => {
+        resetAnalytics();
         set({
           ...initialState,
           isLoading: false,
-        }),
+        });
+      },
 
       reset: () => set(initialState),
     }),
