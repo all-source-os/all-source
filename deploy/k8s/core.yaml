@@ -39,7 +39,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: core
-          image: allsource/core:0.31.2
+          image: allsource/core:0.31.3
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
