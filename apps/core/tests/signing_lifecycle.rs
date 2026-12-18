@@ -731,3 +731,30 @@ async fn lock_entries_do_not_outlive_their_writes() {
     }
     assert_eq!(h.service.lock_entries(), 0);
 }
+
+#[tokio::test]
+async fn a_client_swapped_to_approve_cannot_approve_its_own_request() {
+    let h = provisioned().await;
+    let payload = vector_payload();
+    let id = filed(&h, &payload).await;
+
+    let (status, body) = h
+        .admin(
+            "POST",
+            "/api/v1/signing/admin/grants/revoke",
+            &json!({"client_id": REQUESTER.0, "thumbprint": REQUESTER.1, "role": "request"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    h.grant(REQUESTER, "approve").await;
+
+    let (status, body) = h.approve(REQUESTER, &id, &payload).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::FORBIDDEN, "signing_role_required"),
+        "{body}"
+    );
+
+    let (status, body) = h.approve(APPROVER, &id, &payload).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

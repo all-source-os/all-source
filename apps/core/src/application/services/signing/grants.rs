@@ -86,6 +86,13 @@ impl SigningService {
     pub(super) fn fold_grants(&self, events: &[Event]) {
         for event in events {
             let payload = event.payload();
+            if event.event_type_str() == signing_grant_events::ADMIN_JTI_SPENT {
+                if let Some(tenant_id) = payload.get("tenant_id").and_then(Value::as_str) {
+                    self.record_admin_jti(tenant_id, payload);
+                    self.count_event(tenant_id);
+                }
+                continue;
+            }
             let text = |f: &str| payload.get(f).and_then(Value::as_str).map(str::to_string);
             let (Some(tenant_id), Some(client_id), Some(thumbprint), Some(role)) = (
                 text("tenant_id"),
@@ -179,6 +186,17 @@ impl SigningService {
         validate_principal(&principal.client_id, &principal.thumbprint)?;
         let _tenant = self.lock_tenant(tenant_id).await;
         self.refuse_used_admin_jti(tenant_id, &actor.jti)?;
+        let outcome = self.add_grant_locked(tenant_id, principal, role, actor);
+        self.settle_admin_jti(tenant_id, actor, outcome)
+    }
+
+    fn add_grant_locked(
+        &self,
+        tenant_id: &str,
+        principal: &Principal,
+        role: SigningRole,
+        actor: &AdminActor,
+    ) -> SigningResult<GrantView> {
         if let Some(opposite) = role.opposite() {
             let conflict = self.grants.iter().any(|g| {
                 let k = g.key();
@@ -230,12 +248,50 @@ impl SigningService {
             thumbprint: principal.thumbprint.clone(),
             role,
         };
-        if !self.grants.contains_key(&key) {
-            return Ok(());
+        let outcome = if self.grants.contains_key(&key) {
+            self.append_grant_event(signing_grant_events::REVOKED, &key, actor, self.clock.now())
+                .map(|()| {
+                    self.grants.remove(&key);
+                })
+        } else {
+            Ok(())
+        };
+        self.settle_admin_jti(tenant_id, actor, outcome)
+    }
+
+    /// Spends `actor.jti` when the admin call it admitted wrote no event, a
+    /// no-op or a refusal, so the same token cannot apply once the state it
+    /// was refused or ignored against has changed (ADR-026 invariant 3).
+    /// Call with the tenant lock held.
+    pub(super) fn settle_admin_jti<T>(
+        &self,
+        tenant_id: &str,
+        actor: &AdminActor,
+        outcome: SigningResult<T>,
+    ) -> SigningResult<T> {
+        if matches!(outcome, Err(SigningError::Storage(_)))
+            || self.admin_jti_spent(tenant_id, &actor.jti)
+        {
+            return outcome;
         }
-        self.append_grant_event(signing_grant_events::REVOKED, &key, actor, self.clock.now())?;
-        self.grants.remove(&key);
-        Ok(())
+        let entity = format!(
+            "jti-{}",
+            signing_grant_id(tenant_id, "admin_jti", &actor.jti)
+        );
+        self.store.append_system_event(
+            signing_grant_events::ADMIN_JTI_SPENT,
+            system_entity_id_value(SystemDomain::SigningGrant, &entity),
+            json!({
+                "tenant_id": tenant_id,
+                "admin_jti": actor.jti,
+                "by": actor.sub,
+                "at": self.clock.now().to_rfc3339(),
+            }),
+            None,
+        )?;
+        self.mark_admin_jti(tenant_id, &actor.jti);
+        self.count_event(tenant_id);
+        outcome
     }
 
     fn append_grant_event(

@@ -291,7 +291,7 @@ func (cp *ControlPlane) signingRequestHandler(route signingRoute) gin.HandlerFun
 			return
 		}
 		if route.write {
-			if wait, allowed := g.limiter.allow(principal.TenantID, g.now()); !allowed {
+			if wait, allowed := g.limiter.allow(signingLimitKey(principal.TenantID, principal.ClientID), g.now()); !allowed {
 				c.Header("Retry-After", strconv.Itoa(wait))
 				signingError(c, http.StatusTooManyRequests, "signing_rate_limited", "over 60 signing writes per minute")
 				return
@@ -488,7 +488,14 @@ func (cp *ControlPlane) setupSigningRoutes() {
 	cp.router.Any("/api/v1/signing/admin/*path", cp.signingAdminHandler)
 }
 
-// signingRateLimiter allows `limit` writes per tenant per window on this
+// signingLimitKey buckets writes per registered client, so a requester in a
+// loop cannot spend the approver's allowance in the same tenant. Client ids
+// are printable ASCII, so the NUL separator cannot collide.
+func signingLimitKey(tenantID, clientID string) string {
+	return tenantID + "\x00" + clientID
+}
+
+// signingRateLimiter allows `limit` writes per key per window on this
 // machine.
 type signingRateLimiter struct {
 	mu     sync.Mutex
@@ -502,25 +509,25 @@ func newSigningRateLimiter(limit int, window time.Duration) *signingRateLimiter 
 }
 
 // allow records a write, or returns the whole seconds until one is allowed.
-func (l *signingRateLimiter) allow(tenantID string, now time.Time) (int, bool) {
+func (l *signingRateLimiter) allow(key string, now time.Time) (int, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-l.window)
-	kept := l.writes[tenantID][:0]
-	for _, at := range l.writes[tenantID] {
+	kept := l.writes[key][:0]
+	for _, at := range l.writes[key] {
 		if at.After(cutoff) {
 			kept = append(kept, at)
 		}
 	}
 	if len(kept) >= l.limit {
-		l.writes[tenantID] = kept
+		l.writes[key] = kept
 		wait := int(kept[0].Add(l.window).Sub(now).Seconds()) + 1
 		return wait, false
 	}
 	if len(kept) == 0 {
-		delete(l.writes, tenantID)
+		delete(l.writes, key)
 		kept = nil
 	}
-	l.writes[tenantID] = append(kept, now)
+	l.writes[key] = append(kept, now)
 	return 0, true
 }

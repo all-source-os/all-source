@@ -189,6 +189,7 @@ jobs:
               - 'apps/core/**'
               - 'Cargo.lock'
               - 'tooling/tenant-isolation-check/**'
+              - 'sdks/contract/signing/**'
             go:
               - 'apps/control-plane/**'
             web:
@@ -226,6 +227,7 @@ jobs:
               - 'apps/control-plane/**'
               - 'tooling/signing-*/**'
               - 'sdks/rust/**'
+              - 'sdks/contract/signing/**'
 
   # ============================================================================
   # Public web brand contract - logo backdrop must not drift with theme changes

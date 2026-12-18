@@ -337,7 +337,7 @@ impl Harness {
 
 pub fn vector() -> Value {
     serde_json::from_str(include_str!(
-        "../fixtures/signing/longhand_skill_vector.json"
+        "../../../../sdks/contract/signing/longhand_skill_vector.json"
     ))
     .unwrap()
 }

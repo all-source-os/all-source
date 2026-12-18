@@ -619,6 +619,14 @@ impl SigningService {
         let _request = self.lock_request(request_id).await;
         let now = self.clock.now();
         let record = self.owned_request(tenant_id, request_id)?;
+        // Grants keep one client_id from holding both roles at once, but a
+        // client whose role was swapped after it filed would otherwise
+        // approve its own request.
+        if record.requester.client_id == caller.client_id {
+            return Err(SigningError::SigningRoleRequired(
+                "the requesting client may not approve its own request".into(),
+            ));
+        }
         Self::decidable(&record, &input.payload_digest, now)?;
         if payload.len() as u64 != record.payload_size
             || hex::encode(Sha256::digest(&payload)) != record.payload_digest

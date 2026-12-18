@@ -79,7 +79,10 @@ fn actor(jti: &str) -> AdminActor {
 }
 
 fn vector() -> serde_json::Value {
-    serde_json::from_str(include_str!("fixtures/signing/longhand_skill_vector.json")).unwrap()
+    serde_json::from_str(include_str!(
+        "../../../sdks/contract/signing/longhand_skill_vector.json"
+    ))
+    .unwrap()
 }
 
 fn vector_seed_b64() -> String {

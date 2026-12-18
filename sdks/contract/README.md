@@ -229,7 +229,7 @@ They cover the request routes only; admin routes are reached only through
 - `payload`, `signature` and `public_key` are standard base64 with padding
   (RFC 4648 section 4). `payload_digest` is lowercase hex SHA-256 of the
   payload bytes. The payload in `signing_approve` is the canonical manifest
-  of `apps/core/tests/fixtures/signing/longhand_skill_vector.json`, and the
+  of `signing/longhand_skill_vector.json`, and the
   issued `signature` is that vector's signature.
 - `fileSignatureRequest` returns the request and whether it was created:
   `201` is created, `200` is an idempotent hit on a pending request

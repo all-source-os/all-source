@@ -24,7 +24,7 @@ type signingVector struct {
 
 func loadSigningVector(t *testing.T) signingVector {
 	t.Helper()
-	data, err := os.ReadFile("../../apps/core/tests/fixtures/signing/longhand_skill_vector.json")
+	data, err := os.ReadFile("../contract/signing/longhand_skill_vector.json")
 	if err != nil {
 		t.Fatal(err)
 	}

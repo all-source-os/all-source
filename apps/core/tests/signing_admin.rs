@@ -343,3 +343,78 @@ async fn concurrent_replays_of_one_admin_token_land_once() {
     }
     assert_eq!(created, 1);
 }
+
+#[tokio::test]
+async fn an_admin_token_that_changed_nothing_cannot_apply_later() {
+    let h = Harness::new();
+    let absent = serde_json::to_vec(
+        &json!({"client_id": APPROVER.0, "thumbprint": APPROVER.1, "role": "approve"}),
+    )
+    .unwrap();
+    let no_op = h.admin_token("POST", REVOKE, &absent);
+    let (status, _) = h
+        .send("POST", REVOKE, &absent, Some((ADMIN_HEADER, no_op.clone())))
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "revoking a grant not held is a no-op"
+    );
+
+    h.grant(REQUESTER, "request").await;
+    let conflicting = serde_json::to_vec(
+        &json!({"client_id": REQUESTER.0, "thumbprint": REQUESTER.1, "role": "approve"}),
+    )
+    .unwrap();
+    let refused = h.admin_token("POST", GRANTS, &conflicting);
+    let (status, _) = h
+        .send(
+            "POST",
+            GRANTS,
+            &conflicting,
+            Some((ADMIN_HEADER, refused.clone())),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Change the state each token was ignored or refused against.
+    h.grant(APPROVER, "approve").await;
+    let (status, _) = h
+        .admin(
+            "POST",
+            REVOKE,
+            &json!({"client_id": REQUESTER.0, "thumbprint": REQUESTER.1, "role": "request"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let h = h.restart();
+    let (_, value) = h
+        .send("POST", REVOKE, &absent, Some((ADMIN_HEADER, no_op)))
+        .await;
+    assert_eq!(
+        value["error"], "signing_admin_required",
+        "no-op token replayed"
+    );
+    let (_, value) = h
+        .send("POST", GRANTS, &conflicting, Some((ADMIN_HEADER, refused)))
+        .await;
+    assert_eq!(
+        value["error"], "signing_admin_required",
+        "refused token replayed"
+    );
+
+    let (_, listed) = h.admin("GET", GRANTS, &Value::Null).await;
+    let roles: Vec<(&str, &str)> = listed["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            (
+                g["client_id"].as_str().unwrap(),
+                g["role"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(roles, vec![(APPROVER.0, "approve")]);
+}

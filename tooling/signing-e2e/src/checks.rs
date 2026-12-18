@@ -234,7 +234,7 @@ struct Vector {
 
 fn vector() -> Vector {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../apps/core/tests/fixtures/signing/longhand_skill_vector.json");
+        .join("../../sdks/contract/signing/longhand_skill_vector.json");
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let s = |k: &str| v[k].as_str().unwrap().to_string();
     Vector {

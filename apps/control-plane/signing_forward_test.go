@@ -221,3 +221,23 @@ func TestSigningBodyLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestSigningRateLimitIsPerClient(t *testing.T) {
+	limiter := newSigningRateLimiter(signingWritesPerMinute, time.Minute)
+	now := time.Unix(1_800_000_000, 0)
+	requester := signingLimitKey("tenant-a", "longhand-request")
+	for i := 0; i < signingWritesPerMinute; i++ {
+		if _, ok := limiter.allow(requester, now); !ok {
+			t.Fatalf("write %d refused", i+1)
+		}
+	}
+	if _, ok := limiter.allow(requester, now); ok {
+		t.Fatal("requester over its limit was allowed")
+	}
+	if _, ok := limiter.allow(signingLimitKey("tenant-a", "longhand-approve"), now); !ok {
+		t.Fatal("the approver was throttled by the requester's writes")
+	}
+	if _, ok := limiter.allow(signingLimitKey("tenant-b", "longhand-request"), now); !ok {
+		t.Fatal("another tenant's client was throttled")
+	}
+}

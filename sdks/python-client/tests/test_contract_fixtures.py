@@ -395,7 +395,7 @@ def search_capacity(client: AllSourceClient, httpx_mock: HTTPXMock, fx: Dict[str
 
 
 _VECTOR = json.loads(
-    (Path(__file__).resolve().parents[3] / "apps/core/tests/fixtures/signing/longhand_skill_vector.json").read_text()
+    (Path(__file__).resolve().parents[2] / "contract/signing/longhand_skill_vector.json").read_text()
 )
 REQUEST_ID = "5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70"
 DIGEST = _VECTOR["payload_sha256"]

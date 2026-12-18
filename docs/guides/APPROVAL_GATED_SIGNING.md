@@ -112,8 +112,8 @@ holds the `request` grant. It has no approve or reject tool.
 ## Limits
 
 - At most 100 pending requests per tenant (`429 signing_pending_limit`).
-- At most 60 signing writes (file, approve, reject, cancel) per tenant per
-  minute on each gateway machine (`429 signing_rate_limited`, `Retry-After`).
+- At most 60 signing writes (file, approve, reject, cancel) per client key
+  (tenant and `client_id`) per minute on each gateway machine (`429 signing_rate_limited`, `Retry-After`).
 - `payload_size` 1 byte to 4 MiB; the approve body at most 6 MiB.
 - `purpose`, `subject` and `on_behalf_of.subject`: 1 to 128 printable ASCII.
 

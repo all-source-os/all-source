@@ -282,12 +282,25 @@ impl SigningService {
         validate_label("purpose", purpose)?;
         let _tenant = self.lock_tenant(tenant_id).await;
         self.refuse_used_admin_jti(tenant_id, &actor.jti)?;
+        let outcome = self.add_key_locked(tenant_id, alias, purpose, &seed, origin, actor);
+        self.settle_admin_jti(tenant_id, actor, outcome)
+    }
+
+    fn add_key_locked(
+        &self,
+        tenant_id: &str,
+        alias: &str,
+        purpose: &str,
+        seed: &SigningSeed,
+        origin: KeyOrigin,
+        actor: &AdminActor,
+    ) -> SigningResult<SigningKeyView> {
         if self.key_by_alias(tenant_id, alias).is_some() {
             return Err(SigningError::AliasTaken);
         }
 
         let key_id = uuid::Uuid::new_v4().to_string();
-        let (wrapped_seed, nonce) = wrap_seed(&self.master, tenant_id, &key_id, &seed)?;
+        let (wrapped_seed, nonce) = wrap_seed(&self.master, tenant_id, &key_id, seed)?;
         let public_key = ed25519_dalek::SigningKey::from_bytes(seed.as_bytes())
             .verifying_key()
             .to_bytes();
@@ -345,6 +358,28 @@ impl SigningService {
     ) -> SigningResult<SigningKeyView> {
         let _tenant = self.lock_tenant(tenant_id).await;
         self.refuse_used_admin_jti(tenant_id, &actor.jti)?;
+        let outcome = self.set_key_enabled_locked(tenant_id, alias, enabled, actor);
+        let (view, key_id, loaded) = self.settle_admin_jti(tenant_id, actor, outcome)?;
+        if loaded {
+            let result = if enabled {
+                self.kms.enable_key(tenant_id, &key_id).await
+            } else {
+                self.kms.disable_key(tenant_id, &key_id).await
+            };
+            result.map_err(SigningError::from)?;
+        }
+        Ok(view)
+    }
+
+    /// Records the status change; returns the view, the key id and whether
+    /// the seed is loaded in the KMS.
+    fn set_key_enabled_locked(
+        &self,
+        tenant_id: &str,
+        alias: &str,
+        enabled: bool,
+        actor: &AdminActor,
+    ) -> SigningResult<(SigningKeyView, String, bool)> {
         let record = self
             .key_by_alias(tenant_id, alias)
             .ok_or(SigningError::KeyNotFound)?;
@@ -373,15 +408,7 @@ impl SigningService {
         stored.status = status;
         let (view, loaded) = (stored.view(), stored.unwrapped == Unwrapped::Yes);
         drop(stored);
-        if loaded {
-            let result = if enabled {
-                self.kms.enable_key(tenant_id, &record.key_id).await
-            } else {
-                self.kms.disable_key(tenant_id, &record.key_id).await
-            };
-            result.map_err(SigningError::from)?;
-        }
-        Ok(view)
+        Ok((view, record.key_id, loaded))
     }
 
     /// Signs with the tenant's key `key_id`, unwrapping its seed on first

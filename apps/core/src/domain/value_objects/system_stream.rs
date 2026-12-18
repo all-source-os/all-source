@@ -155,6 +155,9 @@ pub mod kms_events {
 pub mod signing_grant_events {
     pub const ADDED: &str = "_system.signing_grant.added";
     pub const REVOKED: &str = "_system.signing_grant.revoked";
+    /// An admitted signing-admin token that changed nothing (a no-op or a
+    /// refusal), spent so it cannot apply later: `{tenant_id, admin_jti, by, at}`.
+    pub const ADMIN_JTI_SPENT: &str = "_system.signing_grant.admin_jti_spent";
 }
 
 /// System event types for signature requests, entity
@@ -310,6 +313,7 @@ mod tests {
             kms_events::KEY_ENABLED,
             signing_grant_events::ADDED,
             signing_grant_events::REVOKED,
+            signing_grant_events::ADMIN_JTI_SPENT,
             signature_events::REQUESTED,
             signature_events::ISSUED,
             signature_events::REJECTED,

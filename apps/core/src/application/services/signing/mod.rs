@@ -183,12 +183,14 @@ impl SigningService {
             .insert((tenant_id.to_string(), jti.to_string()));
     }
 
+    fn admin_jti_spent(&self, tenant_id: &str, jti: &str) -> bool {
+        self.admin_jtis
+            .contains(&(tenant_id.to_string(), jti.to_string()))
+    }
+
     /// A signing-admin token applies at most once (ADR-026 invariant 3).
     fn refuse_used_admin_jti(&self, tenant_id: &str, jti: &str) -> SigningResult<()> {
-        if self
-            .admin_jtis
-            .contains(&(tenant_id.to_string(), jti.to_string()))
-        {
+        if self.admin_jti_spent(tenant_id, jti) {
             return Err(SigningError::SigningAdminRequired(
                 "signing-admin token already used".into(),
             ));

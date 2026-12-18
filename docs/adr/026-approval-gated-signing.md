@@ -276,8 +276,9 @@ filing the same id creates a new request with a new `request_id` (`201`).
 `client_id` as the requester.
 
 **Bounds.** At most 100 pending requests per tenant. At most 60 signing writes
-(file, approve, reject, cancel) per tenant per minute on each gateway machine;
-the effective ceiling is that times the gateway's machine count. `payload_size`
+(file, approve, reject, cancel) per client key (tenant and `client_id`) per
+minute on each gateway machine, so a requester in a loop cannot throttle the
+approver; the effective ceiling is that times the gateway's machine count. `payload_size`
 is 1 byte to 4 MiB at filing, and the approve payload at most 4 MiB decoded.
 Core never stores the payload: the approver resends it, and only its digest is
 recorded.
@@ -438,7 +439,7 @@ approve; Core does not compare `on_behalf_of` with `approver`.
 | 410 | `request_expired` | Core | past `expires_at` |
 | 413 | `payload_too_large` | gateway, Core | body over the route limit or payload over 4 MiB |
 | 429 | `signing_pending_limit` | Core | 100 pending requests |
-| 429 | `signing_rate_limited` | gateway | over 60 writes per minute, with `Retry-After` |
+| 429 | `signing_rate_limited` | gateway | over 60 writes per client key per minute, with `Retry-After` |
 | 503 | `signing_unconfigured` | gateway, Core | caller key (gateway), or caller or signing-admin public keys (gateway or Core) missing; checked first |
 | 503 | `kms_unavailable` | Core | no master key or no system store |
 | 503 | `home_core_unknown` | gateway | regional map configured and the tenant's region lookup failed |

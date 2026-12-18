@@ -794,7 +794,7 @@ const SIGNING_REQUEST_ID: &str = "5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70";
 
 fn signing_vector() -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../apps/core/tests/fixtures/signing/longhand_skill_vector.json");
+        .join("../contract/signing/longhand_skill_vector.json");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 

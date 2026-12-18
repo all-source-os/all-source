@@ -169,7 +169,7 @@ const SEMANTIC_PARAMS = {
 const REQUEST_ID = "5f1c2a9e-3b7d-4c11-9a0e-6d2f8b4c1e70";
 const SIGNING_PAYLOAD = JSON.parse(
   readFileSync(
-    join(import.meta.dir, "..", "..", "..", "apps", "core", "tests", "fixtures", "signing", "longhand_skill_vector.json"),
+    join(import.meta.dir, "..", "..", "contract", "signing", "longhand_skill_vector.json"),
     "utf8"
   )
 ) as { payload: string; payload_sha256: string; signature_base64: string };
