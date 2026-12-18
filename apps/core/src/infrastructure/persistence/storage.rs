@@ -1951,7 +1951,7 @@ fn row_group_may_hold_entity(
 /// Relative to the tenant directory, so the manifest survives the data
 /// directory being moved or mounted at a different path. `None` for a path
 /// outside the tenant directory, which is then simply never marked covered.
-fn manifest_key(tenant_dir: &Path, file: &Path) -> Option<String> {
+pub(crate) fn manifest_key(tenant_dir: &Path, file: &Path) -> Option<String> {
     Some(
         file.strip_prefix(tenant_dir)
             .ok()?

@@ -2,6 +2,7 @@
 // Contains storage implementations, WAL, compaction, and indexing
 
 pub mod archive_budget;
+pub mod archive_copies;
 mod archive_output;
 pub mod archive_repack;
 pub mod arena_pool;
