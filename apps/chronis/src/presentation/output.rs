@@ -2,7 +2,7 @@ use tabled::{Table, Tabled, settings::Style};
 
 use super::{
     term::{out_line, sanitize},
-    toon::stale_cell,
+    toon::{push_unicode_escape, stale_cell},
 };
 use crate::domain::{order_key::WriterTime, task::Task};
 
@@ -81,22 +81,34 @@ pub fn print_task_json(tasks: &[Task]) {
     }
 }
 
+/// A TSV cell: tab and line feed become a space so the row holds; every
+/// other control character becomes `\u{XX}`. Lossy, since `\` is not escaped.
+fn tsv_cell(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\t' | '\n' => out.push(' '),
+            c if c.is_control() => push_unicode_escape(&mut out, c),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Render tasks as tab-separated values with a header row (`--format tsv`).
 pub fn print_task_tsv(tasks: &[Task]) {
     println!("id\ttype\ttitle\tpriority\tstatus\tclaimed_by\tblocked_by\tparent\tarchived");
     for t in tasks {
-        // Tabs/newlines in a title would break the row; replace with spaces.
-        let title = t.title.replace(['\t', '\n'], " ");
         println!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            t.id,
+            tsv_cell(&t.id),
             t.task_type,
-            title,
+            tsv_cell(&t.title),
             t.priority,
             t.status,
-            t.claimed_by.as_deref().unwrap_or(""),
-            t.blocked_by.join(","),
-            t.parent.as_deref().unwrap_or(""),
+            tsv_cell(t.claimed_by.as_deref().unwrap_or("")),
+            tsv_cell(&t.blocked_by.join(",")),
+            tsv_cell(t.parent.as_deref().unwrap_or("")),
             t.archived,
         );
     }

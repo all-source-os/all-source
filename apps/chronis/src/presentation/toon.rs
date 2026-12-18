@@ -3,7 +3,9 @@
 //! Pipe-delimited, no braces/quotes. ~50% fewer tokens than JSON.
 //! Format: `[col|col]\nval|val\nval|val`
 //! String values escape backslash, pipe, newline, and carriage return as
-//! `\\`, `\|`, `\n`, and `\r`. Decode escapes once, from left to right.
+//! `\\`, `\|`, `\n`, and `\r`; every other Unicode `Cc` character becomes
+//! `\u{XX}` (lowercase hex, minimal digits). Decode escapes once, from left
+//! to right.
 //! Non-final action fields also escape the colon separator as `\:`.
 //! Dependency IDs retain their comma-separated subformat.
 
@@ -16,10 +18,23 @@ use crate::domain::{
 };
 
 pub(crate) fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('|', "\\|")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '|' => out.push_str("\\|"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => push_unicode_escape(&mut out, c),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `\u{XX}`: lowercase hex, minimal digits.
+pub(crate) fn push_unicode_escape(out: &mut String, c: char) {
+    out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
 }
 
 fn escape_action_field(s: &str) -> String {

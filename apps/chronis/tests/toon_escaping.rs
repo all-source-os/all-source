@@ -30,9 +30,21 @@ fn decode_fields(line: &str, delimiter: char, max_splits: usize) -> Vec<String> 
                 ':' => ':',
                 'n' => '\n',
                 'r' => '\r',
+                'u' => {
+                    assert_eq!(chars.next(), Some('{'), "malformed \\u escape");
+                    let hex: String = chars.by_ref().take_while(|&c| c != '}').collect();
+                    assert!(
+                        hex == "0" || (!hex.is_empty() && !hex.starts_with('0')),
+                        "non-minimal \\u escape: {hex:?}"
+                    );
+                    assert_eq!(hex, hex.to_lowercase(), "uppercase \\u escape");
+                    let c = char::from_u32(u32::from_str_radix(&hex, 16).unwrap()).unwrap();
+                    assert!(c.is_control() && c != '\n' && c != '\r');
+                    c
+                }
                 other => panic!("unknown escape: {other:?}"),
             }),
-            '\n' | '\r' => panic!("unescaped line control"),
+            ch if ch.is_control() => panic!("unescaped control {ch:?}"),
             ch if ch == delimiter && fields.len() < max_splits => {
                 fields.push(std::mem::take(&mut value));
             }
@@ -125,7 +137,9 @@ fn ordinary_output_remains_byte_compatible() {
 
 #[test]
 fn title_escapes_are_injective_and_round_trip() {
-    let alphabet = ["", "x", "\\", "|", "\n", "\r", "雪", ":"];
+    let alphabet = [
+        "", "x", "\\", "|", "\n", "\r", "雪", ":", "\x1b", "\u{9b}", "\t", "\0", "u{1b}",
+    ];
     let mut originals = HashSet::new();
     let mut encodings = HashSet::new();
     for a in alphabet {
@@ -218,6 +232,38 @@ fn every_string_value_uses_same_escape_contract_without_mutating_state() {
         ["created", value, value, value]
     );
     assert_eq!(serde_json::to_value(&detail.task).unwrap(), before);
+}
+
+const HOSTILE: &str = "a\x1bb\x07c\u{9b}d";
+
+fn assert_no_raw_controls(label: &str, text: &str) {
+    for raw in ['\x1b', '\x07', '\u{9b}'] {
+        assert!(!text.contains(raw), "{label}: raw {raw:?} in {text:?}");
+    }
+}
+
+fn assert_controls_escaped(label: &str, text: &str) {
+    assert_no_raw_controls(label, text);
+    for escaped in ["\\u{1b}", "\\u{7}", "\\u{9b}"] {
+        assert!(text.contains(escaped), "{label}: no {escaped} in {text:?}");
+    }
+}
+
+#[test]
+fn control_characters_escape_as_lowercase_minimal_unicode_and_unescape() {
+    let encoded = toon::created("task", "task-a", HOSTILE);
+    assert_eq!(encoded, "created:task:task-a:a\\u{1b}b\\u{7}c\\u{9b}d\n");
+    assert_eq!(
+        decode_fields(encoded.strip_suffix('\n').unwrap(), ':', 3)[3],
+        HOSTILE
+    );
+    let all_controls: String = (0..=0x9f_u32)
+        .filter_map(char::from_u32)
+        .filter(|c| c.is_control())
+        .collect();
+    let row = table(&toon::tasks(&[record(&all_controls)]), HEADER, 10).remove(0);
+    assert_eq!(row[2], all_controls);
+    assert!(toon::tasks(&[record("\x7f\0")]).contains("|\\u{7f}\\u{0}|"));
 }
 
 // The guard owns each child through timeout and unwinding; kill must be followed by reap.
@@ -411,4 +457,40 @@ fn cli_lifecycle_preserves_free_text_across_processes_and_rejects_invalid_transi
     assert!(cli.ok(&["done", id], "ci-runner").is_empty());
     cli.fails(&["claim", id], "can only claim open tasks");
     assert_eq!(cli.json(), completed, "rejected transitions changed state");
+}
+
+#[test]
+fn cli_never_writes_raw_control_characters_from_stream_values() {
+    let cli = CliWorkspace::new();
+    let created = cli.ok(&["task", "create", HOSTILE, "--level", "goal"], "ci-runner");
+    assert_controls_escaped("create ack", &created);
+    let fields = decode_fields(created.strip_suffix('\n').unwrap(), ':', 3);
+    assert_eq!(fields[3], HOSTILE);
+    let id = fields[2].clone();
+    for args in [
+        &["show", id.as_str()][..],
+        &["list"],
+        &["roadmap"],
+        &["list", "--format", "tsv"],
+    ] {
+        assert_controls_escaped(&format!("{args:?}"), &cli.ok(args, "ci-runner"));
+    }
+
+    let beads = cli.dir.path().join(".beads");
+    fs::create_dir(&beads).unwrap();
+    fs::write(
+        beads.join("issues.jsonl"),
+        concat!(
+            r#"{"id":"bd-x","title":"t","status":"s\u001b\u0007\u009b"}"#,
+            "\n",
+            r#"{"id":"bd-y","title":"t","status":"open","priority":"\u001b\u0007\u009b"}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let (status, stdout, stderr) = cli.run(&["migrate-beads"], "ci-runner");
+    assert!(status.success(), "migrate-beads: {stdout}; {stderr}");
+    assert_eq!(stderr.matches("Warning").count(), 2, "{stderr:?}");
+    assert_no_raw_controls("migrate-beads stderr", &stderr);
+    assert_no_raw_controls("migrate-beads stdout", &stdout);
 }

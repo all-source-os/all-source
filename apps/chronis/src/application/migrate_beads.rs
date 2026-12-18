@@ -39,6 +39,9 @@ fn default_priority() -> u8 {
 pub struct MigrateResult {
     pub migrated: usize,
     pub skipped: usize,
+    /// Unsanitized: they quote beads values, so the caller writes them
+    /// through `errln!`.
+    pub warnings: Vec<String>,
 }
 
 fn beads_id_to_chronis(beads_id: &str) -> String {
@@ -81,6 +84,7 @@ pub async fn migrate_beads(
 
     let content = std::fs::read_to_string(&jsonl_path)?;
     let mut issues: Vec<BeadsIssue> = Vec::new();
+    let mut warnings = Vec::new();
 
     for line in content.lines() {
         let line = line.trim();
@@ -89,9 +93,7 @@ pub async fn migrate_beads(
         }
         match serde_json::from_str::<BeadsIssue>(line) {
             Ok(issue) => issues.push(issue),
-            Err(e) => {
-                eprintln!("Warning: skipping malformed line: {e}");
-            }
+            Err(e) => warnings.push(format!("Warning: skipping malformed line: {e}")),
         }
     }
 
@@ -138,9 +140,9 @@ pub async fn migrate_beads(
                 repo.complete_task(&id, issue.close_reason.as_deref())
                     .await?;
             }
-            other => {
-                eprintln!("Warning: unknown status '{other}' for {id}, leaving as open");
-            }
+            other => warnings.push(format!(
+                "Warning: unknown status '{other}' for {id}, leaving as open"
+            )),
         }
 
         migrated += 1;
@@ -160,5 +162,9 @@ pub async fn migrate_beads(
         }
     }
 
-    Ok(MigrateResult { migrated, skipped })
+    Ok(MigrateResult {
+        migrated,
+        skipped,
+        warnings,
+    })
 }

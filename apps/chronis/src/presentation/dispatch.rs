@@ -726,6 +726,9 @@ pub async fn dispatch(
         }
         Command::MigrateBeads(args) => {
             let result = migrate_beads::migrate_beads(repo, &args.beads_dir).await?;
+            for warning in &result.warnings {
+                errln!("{warning}");
+            }
             if toon_mode {
                 println!("ok:migrate:{}:{}", result.migrated, result.skipped);
             } else {

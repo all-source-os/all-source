@@ -106,6 +106,20 @@ t-abc3|task|Write integration tests|p2|done|agent-2|||false|-
 | `cn task create --toon` | "Created task t-abc1: Title" | `created:task:t-abc1:Title` |
 | `cn archive --toon` | "Archived task t-abc1" | `ok:archived:t-abc1` |
 
+### Escaping
+
+String values in TOON escape `\` as `\\`, `|` as `\|`, line feed as `\n` and
+carriage return as `\r`. Every other control character (Unicode `Cc`: C0, DEL
+and C1, tab included) becomes `\u{XX}`: lowercase hex, braces, no leading
+zeros, so ESC is `\u{1b}` and BEL is `\u{7}`. Because `\` is always escaped,
+`\u{` only ever starts this escape. Non-final fields of `ok:`/`created:` lines
+also escape `:` as `\:`. Decode escapes once, left to right, and the original
+value comes back exactly.
+
+`--format tsv` replaces tab and line feed with a space and writes every other
+control character as `\u{XX}`; it does not escape `\`, so it is a display
+format, not a reversible one.
+
 ### Agent workflow (4 commands, ~20 tokens of overhead)
 
 ```bash
