@@ -5,6 +5,7 @@ import {
   type AnalyticsConsent,
   readAnalyticsConsent,
 } from "@/lib/analytics-consent";
+import { eventAttribution } from "@/lib/browser-attribution";
 import { REPLAY_RECORDING_CONFIG, syncSessionReplay } from "@/lib/session-replay";
 
 type PostHogClient = typeof import("posthog-js").posthog;
@@ -190,6 +191,11 @@ function commonProperties(): AnalyticsProperties {
   };
 }
 
+/** Whether this browser's traffic is QA or non-production, as every event reports it. */
+export function analyticsTestTraffic(): boolean {
+  return commonProperties().analytics_test === true;
+}
+
 export function initProductAnalytics(): Promise<PostHogClient | null> {
   const state = analyticsState();
   const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
@@ -206,7 +212,7 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
       advanced_disable_feature_flags_on_first_load: true,
       before_send: (event) => {
         if (!event?.properties) return event;
-        Object.assign(event.properties, commonProperties());
+        Object.assign(event.properties, commonProperties(), eventAttribution());
 
         if (event.event === "$exception") {
           for (const property of Object.keys(event.properties)) {

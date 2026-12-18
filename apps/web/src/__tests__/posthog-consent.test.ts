@@ -153,6 +153,28 @@ describe("scrubUrls", () => {
     });
   });
 
+  it("adds the tab's landing attribution to every event", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
+    stubStorage();
+    const session = new Map([
+      ["allsource.attribution.v1", JSON.stringify({ campaign_source: "github", ai_referral: "x" })],
+    ]);
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => session.get(k) ?? null,
+      setItem: (k: string, v: string) => session.set(k, v),
+      removeItem: (k: string) => session.delete(k),
+    });
+    await initProductAnalytics();
+    const sent = initConfig().before_send({ event: "$pageview", properties: {} });
+    expect(sent.properties.campaign_source).toBe("github");
+    expect(sent.properties.ai_referral).toBeUndefined();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    window.__allsourceAnalytics = undefined;
+  });
+
   it("runs inside before_send in every mode", async () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");

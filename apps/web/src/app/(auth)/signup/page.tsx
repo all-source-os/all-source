@@ -20,8 +20,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { reportGeoConversion } from "@/components/geo-referral-tracker";
+import { readAnalyticsConsent } from "@/lib/analytics-consent";
 import { authRedirect } from "@/lib/auth-redirect";
-import { trackProductEvent } from "@/lib/product-analytics";
+import { oauthAuthorizePath, registerBody } from "@/lib/browser-attribution";
+import { analyticsTestTraffic, trackProductEvent } from "@/lib/product-analytics";
 
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
 
@@ -85,8 +87,11 @@ function SignUpContent() {
     trackProductEvent("signup_started", { method: provider });
     setLoadingProvider(provider);
     setError(null);
-    // Use same-origin path — Next.js rewrites proxy this to the control plane
-    window.location.href = `/api/v1/auth/oauth/${provider}`;
+    window.location.href = oauthAuthorizePath(
+      provider,
+      readAnalyticsConsent(),
+      analyticsTestTraffic()
+    );
   };
 
   const handleEmailSignUp = async (e: React.FormEvent) => {
@@ -100,12 +105,18 @@ function SignUpContent() {
       const response = await fetch("/api/v1/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name,
-          email,
-          password,
-          ...(turnstileToken && { cf_turnstile_response: turnstileToken }),
-        }),
+        body: JSON.stringify(
+          registerBody(
+            {
+              name,
+              email,
+              password,
+              ...(turnstileToken && { cf_turnstile_response: turnstileToken }),
+            },
+            readAnalyticsConsent(),
+            analyticsTestTraffic()
+          )
+        ),
       });
 
       const data = await response.json();

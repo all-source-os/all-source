@@ -30,6 +30,7 @@ import { Button } from "@allsource/ui";
 import { cn } from "@allsource/ui/utils";
 import { Check, Loader2 } from "lucide-react";
 import { useId, useState } from "react";
+import { rememberDiscoverySource } from "@/lib/browser-attribution";
 import { DISCOVERY_SOURCES, promptsForVerbatim } from "@/lib/geo-discovery-sources";
 
 /** Matches `MAX_VERBATIM` in the route handler — the route is the authority. */
@@ -67,6 +68,7 @@ export function GeoDiscoveryQuestion({ className }: { className?: string }) {
   const choose = async (id: string) => {
     if (saving) return;
     setSelected(id);
+    rememberDiscoverySource(id);
     setSaving(true);
     // Record the source now. Everything after this point is a bonus.
     const stamp = await post({ source: id });
