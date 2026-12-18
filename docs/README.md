@@ -172,7 +172,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Hosted search](runbooks/HOSTED_SEARCH.md): the search request path through the gateway, Core and `allsource-embed`, tenant enrollment states, caps, unenrolling, and the two search alerts (ADR-023).
 - [Read cost](runbooks/READ_COST.md): finding the costliest callers and streams with `read_costs`, `stream_sizes` and `cap_check`.
 - [SLO and SLA](runbooks/SLO_SLA.md): a stub; targets and alerting are still to be written.
-- [PostHog analytics](runbooks/POSTHOG_ANALYTICS.md): web acquisition and product-UX analytics on PostHog Cloud EU.
+- [PostHog analytics](runbooks/POSTHOG_ANALYTICS.md): consent modes, identity, the growth outbox and forwarder, experiments, survey, replay masking, funnel and erasure on PostHog Cloud EU.
 - [Dashboard data audit](checklists/dashboard-data-audit.md): audit of the hosted dashboard data for one tenant.
 - [Admin console health](runbooks/ADMIN_HEALTH.md): verifying that every admin page returns real data.
 - [Fleet health and recovery](runbooks/FLEET_HEALTH_RECOVERY.md): the operator surface catalogue for fleet health and recovery.

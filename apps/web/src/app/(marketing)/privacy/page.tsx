@@ -12,7 +12,7 @@ export default function PrivacyPolicy() {
   return (
     <div className="mx-auto w-full max-w-screen-md px-4 lg:px-8 py-24">
       <h1 className="text-3xl font-bold text-foreground sm:text-4xl mb-2">Privacy Policy</h1>
-      <p className="text-sm text-muted-foreground mb-10">Last updated: October 21, 2026</p>
+      <p className="text-sm text-muted-foreground mb-10">Last updated: December 18, 2026</p>
 
       <div className="prose prose-neutral dark:prose-invert max-w-none space-y-8">
         <section>
@@ -40,6 +40,17 @@ export default function PrivacyPolicy() {
             query volumes, API call frequency, and storage usage. This data is used for billing,
             capacity planning, and service improvement.
           </p>
+          <p className="text-muted-foreground leading-relaxed mt-2">
+            For every account we also record a few account milestones under a pseudonymous id: how
+            the account signed up, its plan, the discovery source you chose to tell us, and when it
+            first stored an event, first ran a query, started paying, or its trial ended. These are
+            sent to PostHog, our product analytics provider (EU region), to measure which pages and
+            onboarding steps lead to working accounts. The pseudonymous id is a keyed hash of your
+            workspace id; PostHog never receives your workspace id, email address or name, and the
+            id cannot be reversed without a key only our servers hold. Campaign and AI-referral
+            fields are attached only if you allowed analytics in your browser. Ask us and we will
+            stop recording milestones for your account and delete them from PostHog.
+          </p>
 
           <h3 className="text-lg font-medium text-foreground mt-4 mb-2">2.3 Event Data</h3>
           <p className="text-muted-foreground leading-relaxed">
@@ -52,6 +63,13 @@ export default function PrivacyPolicy() {
           <p className="text-muted-foreground leading-relaxed">
             We automatically collect IP addresses, browser type, operating system, referring URLs,
             and device information when you interact with our web dashboard.
+          </p>
+          <p className="text-muted-foreground leading-relaxed mt-2">
+            If you allow analytics, your onboarding sessions may be recorded (session replay) on the
+            onboarding pages only, so we can see where setup is confusing. Every input is masked,
+            and API keys, workspace ids, commands and email addresses are blocked from the recording
+            entirely. No other page is ever recorded, and nothing is recorded if you decline or have
+            not chosen.
           </p>
 
           {/*
@@ -227,6 +245,17 @@ export default function PrivacyPolicy() {
             outbound links, forms, videos, and downloads; automatic browser-history page views and
             site-search capture are disabled. Your choice is stored in your browser&apos;s local
             storage, and you can change it at any time.
+          </p>
+          <p className="text-muted-foreground leading-relaxed mt-2">
+            The same choice governs PostHog, our product analytics provider (EU region). Until you
+            choose, and if you decline, PostHog counts page views without cookies: it stores nothing
+            in your browser and keeps no profile of you. If you decline, PostHog stores one opt-out
+            flag in local storage so it remembers the refusal. If you click &quot;Allow
+            analytics&quot;, PostHog keeps a random anonymous id in your browser so visits can be
+            linked to a later signup, may show you one variant of a page we are testing, may ask a
+            short multiple-choice question during onboarding, and may record your onboarding
+            sessions with inputs masked (see 2.4). URLs sent to PostHog never include query strings
+            or fragments.
           </p>
           <div className="mt-3">
             <AnalyticsConsentReset />
