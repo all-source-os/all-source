@@ -5,6 +5,7 @@ import {
   clientKeyState,
   createTenant,
   deleteClientKeySource,
+  egressGbToBytes,
   fetchClientKeySource,
   fetchClientKeys,
   fetchTenantDetail,
@@ -13,6 +14,7 @@ import {
   registerClientKey,
   revokeClientKey,
   setClientKeySource,
+  setTenantPlan,
   syncClientKeySource,
   tenantIdProblem,
   tenantMembersView,
@@ -339,5 +341,50 @@ describe("JWKS client key source", () => {
     stubFetch(200, { tenant_id: "t", deleted: true });
     await deleteClientKeySource("t");
     expect(calls[0]?.init?.method).toBe("DELETE");
+  });
+});
+
+describe("setTenantPlan", () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test("puts the tier and the allowance to the operator plan route", async () => {
+    stubFetch(200, { tenant_id: "ready-play-days" });
+    await setTenantPlan("ready-play-days", {
+      tier: "enterprise",
+      egressIncludedBytes: 100_000_000_000,
+    });
+    expect(calls[0]?.url).toEndWith("/api/v1/admin/tenants/ready-play-days/plan");
+    expect(calls[0]?.init?.method).toBe("PUT");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      tier: "enterprise",
+      egress_included_bytes: 100_000_000_000,
+    });
+  });
+
+  test("omits the allowance for a plan Core funds", async () => {
+    stubFetch(200, {});
+    await setTenantPlan("acme", { tier: "studio" });
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ tier: "studio" });
+  });
+
+  test("surfaces the server's message", async () => {
+    stubFetch(400, { error: "invalid_plan", message: "set egress_included_bytes" });
+    await expect(setTenantPlan("acme", { tier: "enterprise" })).rejects.toThrow(
+      "Failed to set plan: set egress_included_bytes"
+    );
+  });
+});
+
+describe("egressGbToBytes", () => {
+  test("converts whole gigabytes", () => {
+    expect(egressGbToBytes("100")).toBe(100_000_000_000);
+  });
+  test("refuses fractions, zero and over Core's limit", () => {
+    expect(typeof egressGbToBytes("1.5")).toBe("string");
+    expect(typeof egressGbToBytes("0")).toBe("string");
+    expect(typeof egressGbToBytes("100001")).toBe("string");
+    expect(typeof egressGbToBytes("")).toBe("string");
   });
 });

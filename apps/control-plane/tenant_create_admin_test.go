@@ -88,3 +88,28 @@ func TestOperatorCreatesTenantAgainstCore(t *testing.T) {
 		t.Fatalf("the created tenant's detail: %d %s", recorder.Code, recorder.Body)
 	}
 }
+
+func TestOperatorCreateStampsFreePlanOnlyWhenAbsent(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"id":"a","name":"A"}`:                                                   "free",
+		`{"id":"a","name":"A","metadata":null}`:                                   "free",
+		`{"id":"a","name":"A","metadata":{"home":"x"}}`:                           "free",
+		`{"id":"a","name":"A","metadata":{"subscription":{"tier":"enterprise"}}}`: "enterprise",
+	} {
+		out, err := withDefaultSubscription([]byte(body))
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		var got struct {
+			Metadata struct {
+				Subscription struct{ Tier, Status string } `json:"subscription"`
+			} `json:"metadata"`
+		}
+		if json.Unmarshal(out, &got) != nil || got.Metadata.Subscription.Tier != want {
+			t.Fatalf("%s -> %s", body, out)
+		}
+	}
+	if _, err := withDefaultSubscription([]byte(`{"id":"a","metadata":[1]}`)); err == nil {
+		t.Fatal("a non-object metadata was accepted")
+	}
+}

@@ -912,6 +912,7 @@ func (cp *ControlPlane) setupRoutes() {
 	admin.GET("/tenants/:id", cp.container.AdminTenantHandler.GetDetail)
 	admin.GET("/tenants/:id/usage", cp.container.AdminTenantHandler.GetUsage)
 	admin.PUT("/tenants/:id/quotas", cp.container.AdminTenantHandler.UpdateQuotas)
+	admin.PUT("/tenants/:id/plan", MaxBodySize(4*1024), cp.operatorSetTenantPlan)
 	admin.POST("/tenants/:id/suspend", cp.container.AdminTenantHandler.SuspendTenant)
 	admin.POST("/tenants/:id/unsuspend", cp.container.AdminTenantHandler.UnsuspendTenant)
 	// Reap demo-litter: delete the tenants Core flagged is_demo (the side-effect

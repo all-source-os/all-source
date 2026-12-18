@@ -267,7 +267,8 @@ Operator routes, gated by the admin middleware. They are registered in `main.go`
 Tenant creation (operator session with the Admin role only):
 
 ```
-POST   /api/v1/admin/tenants                            Create a tenant with no owner account
+POST   /api/v1/admin/tenants                            Create a tenant with no owner account (plan free/active unless metadata.subscription is given)
+PUT    /api/v1/admin/tenants/:id/plan                   Set a tenant's plan {tier, status?, egress_included_bytes?}
 ```
 
 The body and answers are `POST /api/v1/tenants`'s (`{id, name, description?, home_region?}`, `201`, `409` for a taken id), except that `id` must match `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, the rule owner invitations and the client-key routes apply (`400 invalid_tenant` otherwise). The tenant route bills egress to the caller's tenant, which an operator session does not have; routes under `/api/v1/admin/` are exempt.

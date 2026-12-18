@@ -173,6 +173,7 @@ type Container struct {
 	ProcessLSWebhookUC     *usecases.ProcessLemonSqueezyWebhookUseCase
 	UpdateSubscriptionUC   *usecases.UpdateSubscriptionMetadataUseCase
 	MigrateEarlyAdoptersUC *usecases.MigrateEarlyAdoptersUseCase
+	SetTenantPlanUC        *usecases.SetTenantPlanUseCase
 
 	// Scheduler
 	Scheduler *usecases.OperationScheduler
@@ -448,6 +449,8 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	// engine measures trial→paid against (prompt 050; nil-safe when Core absent).
 	updateSubscriptionUC := usecases.NewUpdateSubscriptionMetadataUseCase(tenantRepo, auditRepo).WithCoreClient(cfg.CoreClient)
 	migrateEarlyAdoptersUC := usecases.NewMigrateEarlyAdoptersUseCase(tenantRepo, updateSubscriptionUC, auditRepo)
+	planLedger, _ := cfg.CoreClient.(usecases.TenantPlanLedger) //nolint:errcheck // nil ledger is reported per request
+	setTenantPlanUC := usecases.NewSetTenantPlanUseCase(tenantRepo, auditRepo, updateSubscriptionUC, planLedger)
 	var changePlanUC *usecases.ChangePlanUseCase
 	if cfg.LSClient != nil || cfg.StripeClient != nil {
 		changePlanUC = usecases.NewChangePlanUseCase(tenantRepo, cfg.LSClient, updateSubscriptionUC)
@@ -877,6 +880,7 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 		ProcessLSWebhookUC:           processLSWebhookUC,
 		UpdateSubscriptionUC:         updateSubscriptionUC,
 		MigrateEarlyAdoptersUC:       migrateEarlyAdoptersUC,
+		SetTenantPlanUC:              setTenantPlanUC,
 	}
 }
 

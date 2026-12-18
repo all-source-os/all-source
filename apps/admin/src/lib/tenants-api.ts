@@ -268,6 +268,51 @@ export async function updateTenantQuotas(id: string, quotas: TenantQuotas): Prom
   }
 }
 
+// ── Operator plan assignment ──────────────────────────────────────────
+// Route: apps/control-plane/tenant_plan_admin.go. Core funds egress from the
+// plan for free/indie/studio/scale only; enterprise needs an explicit allowance.
+
+export const PLAN_TIERS: TenantPlan[] = ["free", "indie", "studio", "scale", "enterprise"];
+
+export function planNeedsEgressAllowance(tier: TenantPlan): boolean {
+  return tier === "enterprise";
+}
+
+/** Core's configure limit, in bytes. */
+export const MAX_EGRESS_BYTES = 100_000_000_000_000;
+
+/** Whole gigabytes (10^9 bytes) to bytes, or an error message. */
+export function egressGbToBytes(text: string): number | string {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return "Egress allowance must be a whole number of GB.";
+  const bytes = Number(trimmed) * 1_000_000_000;
+  if (bytes <= 0) return "Egress allowance must be at least 1 GB.";
+  if (bytes > MAX_EGRESS_BYTES) return "Egress allowance must be at most 100,000 GB.";
+  return bytes;
+}
+
+export interface SetTenantPlanRequest {
+  tier: TenantPlan;
+  egressIncludedBytes?: number;
+}
+
+export async function setTenantPlan(id: string, request: SetTenantPlanRequest): Promise<void> {
+  const res = await fetch(`${getApiUrl()}/api/v1/admin/tenants/${encodeURIComponent(id)}/plan`, {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      tier: request.tier,
+      ...(request.egressIncludedBytes !== undefined
+        ? { egress_included_bytes: request.egressIncludedBytes }
+        : {}),
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(await clientKeyError(res, "set plan"));
+  }
+}
+
 export async function suspendTenant(id: string): Promise<void> {
   const url = `${getApiUrl()}/api/v1/admin/tenants/${id}/suspend`;
   const res = await fetch(url, {
