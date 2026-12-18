@@ -94,14 +94,17 @@ func CheckShape(eventType, entityID string, payload map[string]any, subjectTenan
 	if !ok {
 		return &ShapeError{Key: "event_type"}
 	}
-	aid, _ := payload["aid"].(string)
-	if !ValidAID(aid) {
+	aid, ok := payload["aid"].(string)
+	if !ok || !ValidAID(aid) {
 		return &ShapeError{Key: "aid"}
 	}
 	if entityID != "growth-"+kind+":"+aid {
 		return &ShapeError{Key: "entity_id"}
 	}
-	occurred, _ := payload["occurred_at"].(string)
+	occurred, ok := payload["occurred_at"].(string)
+	if !ok {
+		return &ShapeError{Key: "occurred_at"}
+	}
 	if _, err := time.Parse(time.RFC3339, occurred); err != nil {
 		return &ShapeError{Key: "occurred_at"}
 	}

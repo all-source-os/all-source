@@ -20,45 +20,99 @@ import (
 	httphandlers "github.com/allsource/control-plane/internal/interfaces/http"
 )
 
-// fakeGrowthCore is an httptest Core keeping growth appends; a repeated
-// entity answers 409 as Core does for expected_version 0.
+// fakeGrowthCore is an httptest Core: growth appends answer 409 on a
+// repeated entity as Core does for expected_version 0, and the config and
+// tenant routes the signup paths use keep just enough state.
 type fakeGrowthCore struct {
 	mu       sync.Mutex
 	appends  []map[string]any
 	entities map[string]bool
+	configs  map[string]json.RawMessage
+	tenants  map[string]bool
 	fail     bool
 	server   *httptest.Server
 }
 
 func newFakeGrowthCore(t *testing.T) *fakeGrowthCore {
 	t.Helper()
-	f := &fakeGrowthCore{entities: map[string]bool{}}
-	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var req map[string]any
-		_ = json.Unmarshal(body, &req)
-		eventType, _ := req["event_type"].(string)
-		if r.URL.Path != "/api/v1/events" || !strings.HasPrefix(eventType, "growth.") {
-			_, _ = w.Write([]byte(`{}`))
-			return
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if f.fail {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		entity, _ := req["entity_id"].(string)
-		if f.entities[entity] {
-			w.WriteHeader(http.StatusConflict)
-			return
-		}
-		f.entities[entity] = true
-		f.appends = append(f.appends, req)
-		_, _ = w.Write([]byte(`{"event_id":"e1"}`))
-	}))
+	f := &fakeGrowthCore{entities: map[string]bool{}, configs: map[string]json.RawMessage{}, tenants: map[string]bool{}}
+	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 	return f
+}
+
+//nolint:errcheck // httptest fake; write failures surface as test assertions
+func (f *fakeGrowthCore) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var req map[string]any
+	_ = json.Unmarshal(body, &req)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case r.URL.Path == "/api/v1/events":
+		f.event(w, req)
+	case r.URL.Path == "/api/v1/config/conditional/set":
+		key, _ := req["key"].(string)
+		if _, ok := f.configs[key]; ok {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Concurrency error: Configuration precondition failed"})
+			return
+		}
+		value, _ := json.Marshal(req["value"])
+		f.configs[key] = value
+		_ = json.NewEncoder(w).Encode(map[string]any{"key": key, "saved": true, "revision": "r1"})
+	case strings.HasPrefix(r.URL.Path, "/api/v1/config/") && r.Method == http.MethodGet:
+		key := strings.TrimPrefix(r.URL.Path, "/api/v1/config/")
+		value, ok := f.configs[key]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"key": key, "value": value})
+	case r.URL.Path == "/api/v1/tenants" && r.Method == http.MethodPost:
+		id, _ := req["id"].(string)
+		if f.tenants[id] {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte("Tenant already exists: " + id))
+			return
+		}
+		f.tenants[id] = true
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id})
+	case strings.HasPrefix(r.URL.Path, "/api/v1/tenants/") && r.Method == http.MethodGet:
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/tenants/")
+		if !f.tenants[id] {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "metadata": map[string]any{
+			"subscription": map[string]any{"status": "active"}, "quotas": map[string]any{"events_quota": 1},
+		}})
+	default:
+		_, _ = w.Write([]byte(`{}`))
+	}
+}
+
+//nolint:errcheck // httptest fake
+func (f *fakeGrowthCore) event(w http.ResponseWriter, req map[string]any) {
+	eventType, _ := req["event_type"].(string)
+	if !strings.HasPrefix(eventType, "growth.") {
+		_, _ = w.Write([]byte(`{"event_id":"e0"}`))
+		return
+	}
+	if f.fail {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	entity, _ := req["entity_id"].(string)
+	if f.entities[entity] {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	f.entities[entity] = true
+	f.appends = append(f.appends, req)
+	_, _ = w.Write([]byte(`{"event_id":"e1"}`))
 }
 
 func (f *fakeGrowthCore) Growth(eventType string) []map[string]any {

@@ -219,6 +219,8 @@ func (cp *ControlPlane) OAuthAuthorize(c *gin.Context) {
 		c.SetCookie(oauthInviteTokenCookie, inviteToken, 600, "/api/v1/auth/oauth/", oauthCookieDomain(), secure, true)
 	}
 
+	setOAuthAttributionCookie(c, secure)
+
 	callbackURL := fmt.Sprintf("%s/api/v1/auth/oauth/%s/callback", getOAuthCallbackBaseURL(), provider)
 
 	var authURL string
@@ -343,6 +345,8 @@ func (cp *ControlPlane) OAuthCallback(c *gin.Context) {
 		c.Redirect(http.StatusFound, redirectTarget+"/login?error=auth_failed")
 		return
 	}
+	cp.recordOAuthSignup(c, provider, result, inviteToken)
+	c.SetCookie(oauthAttributionCookie, "", -1, "/api/v1/auth/oauth/", oauthCookieDomain(), isSecureContext(), true)
 
 	// TODO: The JWT in the query string is exposed in browser history, server logs, and Referer headers.
 	// Replace with a short-lived authorization code that the callback exchanges server-side for the JWT.

@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/allsource/control-plane/internal/domain/entities"
+	"github.com/allsource/control-plane/internal/domain/growth"
 )
 
 var authUserIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
@@ -27,7 +28,7 @@ const (
 // emailAuthService verifies credentials with the durable auth service, then
 // provisions a workspace and mints the JWT understood by CP and Query Service.
 // Opaque better-auth session tokens must never be presented as product JWTs.
-func (cp *ControlPlane) emailAuthService(c *gin.Context, signup bool, name, email, password string) {
+func (cp *ControlPlane) emailAuthService(c *gin.Context, signup bool, name, email, password string, growthFields growthSignupFields) {
 	path := emailSignInPath
 	if signup {
 		path = emailSignUpPath
@@ -83,6 +84,9 @@ func (cp *ControlPlane) emailAuthService(c *gin.Context, signup bool, name, emai
 	if err != nil {
 		c.JSON(503, gin.H{"message": "Workspace setup unavailable. Your account is saved; try signing in again."})
 		return
+	}
+	if signup && isNewUser {
+		cp.recordGrowthSignup(ctx, tenantID, growth.MethodEmail, 0, growthFields)
 	}
 	now := time.Now()
 	claims := &Claims{

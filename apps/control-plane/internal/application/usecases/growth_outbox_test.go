@@ -27,6 +27,7 @@ type growthCoreFake struct {
 func newGrowthCoreFake(t *testing.T) *growthCoreFake {
 	t.Helper()
 	f := &growthCoreFake{entities: map[string]bool{}}
+	//nolint:errcheck // httptest fake
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/events" {
 			http.NotFound(w, r)
@@ -131,7 +132,10 @@ func TestRecordSignupWritesOnceThenAlreadyWritten(t *testing.T) {
 		req["entity_id"] != "growth-signup:"+aid || req["expected_version"] != float64(0) {
 		t.Fatalf("request envelope wrong: %v", req)
 	}
-	p := req["payload"].(map[string]any)
+	p, ok := req["payload"].(map[string]any)
+	if !ok {
+		t.Fatalf("payload missing: %v", req)
+	}
 	if p["aid"] != aid || p["method"] != "onboard" || p["plan_tier"] != "trial" ||
 		p["events_baseline"] != float64(7) || p["traffic_role"] != "production" ||
 		p["backfilled"] != false || p["occurred_at"] != "2026-12-18T10:00:00Z" {

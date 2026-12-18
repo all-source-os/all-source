@@ -17,6 +17,7 @@ import (
 	"github.com/allsource/control-plane/internal/application/usecases"
 	"github.com/allsource/control-plane/internal/domain"
 	"github.com/allsource/control-plane/internal/domain/entities"
+	"github.com/allsource/control-plane/internal/domain/growth"
 )
 
 // envValueTrue is the canonical truthy value accepted by the boolean env-var
@@ -65,6 +66,7 @@ type OnboardRequest struct {
 	// This is the highest-value field in the layer: an agent's actual prompt is
 	// first-party buyer language no probe harness can synthesize.
 	DiscoveryPrompt string `json:"discovery_prompt"`
+	growthSignupFields
 }
 
 // OnboardHandler provisions a new tenant with an API key and sample events.
@@ -148,6 +150,15 @@ func (cp *ControlPlane) OnboardHandler(c *gin.Context) {
 			log.Printf("[geo] geo.selfreport.captured not stored for %s: %v", tenantResp.ID, postErr)
 		}
 	}
+
+	growthFields := req.growthSignupFields
+	if _, given := growthFields.Attribution["discovery_source"]; !given && req.DiscoverySource != "" {
+		growthFields.Attribution = map[string]any{"discovery_source": strings.TrimSpace(req.DiscoverySource)}
+		for k, v := range req.Attribution {
+			growthFields.Attribution[k] = v
+		}
+	}
+	cp.recordGrowthSignup(c.Request.Context(), tenantResp.ID, growth.MethodOnboard, ingestedCount, growthFields)
 
 	// Build sample curl commands
 	baseURL := cp.getPublicBaseURL(c)

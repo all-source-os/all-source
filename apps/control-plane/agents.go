@@ -10,6 +10,7 @@ import (
 	"github.com/allsource/control-plane/internal/application/dto"
 	"github.com/allsource/control-plane/internal/application/usecases"
 	"github.com/allsource/control-plane/internal/domain"
+	"github.com/allsource/control-plane/internal/domain/growth"
 )
 
 // AgentRegisterHandler handles POST /api/v1/agents/register.
@@ -39,6 +40,8 @@ func (cp *ControlPlane) AgentRegisterHandler(c *gin.Context) {
 		})
 		return
 	}
+	cp.recordGrowthSignup(c.Request.Context(), resp.TenantID, growth.MethodAgentRegister, 0,
+		growthSignupFields{Attribution: req.Attribution, AnalyticsTest: req.AnalyticsTest})
 
 	c.JSON(http.StatusCreated, resp)
 }
@@ -75,6 +78,8 @@ func (cp *ControlPlane) AgentAnonymousTrialHandler(c *gin.Context) {
 		})
 		return
 	}
+	cp.recordGrowthSignup(c.Request.Context(), resp.TenantID, growth.MethodAgentTrial, 0,
+		growthSignupFields{Attribution: req.Attribution, AnalyticsTest: req.AnalyticsTest})
 
 	c.JSON(http.StatusCreated, resp)
 }

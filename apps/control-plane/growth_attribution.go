@@ -17,7 +17,7 @@ var (
 	growthCampaignMedia = []string{
 		"community", "creator", "newsletter", "organic-social", "play", "portfolio",
 	}
-	growthCampaignNamePattern = regexp.MustCompile(`^(product_directory|allsource_[0-9]{4}-[0-9]{2})$`)
+	growthCampaignNamePattern = regexp.MustCompile(`^(product_directory|allsource_[0-9]{4}-[0-9]{2})$`) //nolint:gocritic // [0-9] matches the contract pattern byte for byte
 	growthCampaignContents    = []string{"allsource_product", "allsource_proof"}
 	growthAIReferrals         = []string{
 		"chatgpt.com", "perplexity.ai", "claude.ai", "gemini.google.com",
@@ -25,6 +25,12 @@ var (
 		"deepseek.com", "mistral.ai", "poe.com",
 	}
 )
+
+// growthAttributionFields lists every attribution key, in contract order.
+var growthAttributionFields = []string{
+	"campaign_source", "campaign_medium", "campaign_name",
+	"campaign_content", "ai_referral", "discovery_source",
+}
 
 func growthStringIn(list []string, v string) bool {
 	for _, s := range list {

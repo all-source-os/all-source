@@ -4,6 +4,10 @@ package dto
 type RegisterAgentRequest struct {
 	AgentName string `json:"agent_name" binding:"required"`
 	AgentType string `json:"agent_type" binding:"required,oneof=mcp sdk cli"`
+	// Optional ADR-027 signup attribution, validated against the contract by
+	// the handler; out-of-contract values are dropped.
+	Attribution   map[string]any `json:"attribution,omitempty"`
+	AnalyticsTest bool           `json:"analytics_test,omitempty"`
 }
 
 // RegisterAgentResponse represents the complete response after registering an agent.
@@ -34,6 +38,9 @@ type AgentQuotas struct {
 type RegisterTrialAgentRequest struct {
 	AgentName         string `json:"agent_name,omitempty"`
 	ClientFingerprint string `json:"client_fingerprint,omitempty"`
+	// Optional ADR-027 signup attribution, as on RegisterAgentRequest.
+	Attribution   map[string]any `json:"attribution,omitempty"`
+	AnalyticsTest bool           `json:"analytics_test,omitempty"`
 }
 
 // RegisterTrialAgentResponse mirrors the proposal's wire shape. The

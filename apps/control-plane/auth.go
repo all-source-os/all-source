@@ -21,6 +21,7 @@ import (
 
 	"github.com/allsource/control-plane/internal/application/usecases"
 	"github.com/allsource/control-plane/internal/domain/entities"
+	"github.com/allsource/control-plane/internal/domain/growth"
 	"github.com/allsource/control-plane/internal/infrastructure/corehold"
 )
 
@@ -713,6 +714,7 @@ type RegisterRequest struct {
 	Email             string `json:"email" binding:"required"`
 	Password          string `json:"password" binding:"required"`
 	TurnstileResponse string `json:"cf_turnstile_response"` // Optional: Cloudflare Turnstile token from the web signup form
+	growthSignupFields
 }
 
 // LoginHandler handles user login.
@@ -736,7 +738,7 @@ func (cp *ControlPlane) LoginHandler(c *gin.Context) {
 	}
 
 	if os.Getenv("AUTH_SERVICE_URL") != "" {
-		cp.emailAuthService(c, false, "", username, req.Password)
+		cp.emailAuthService(c, false, "", username, req.Password, growthSignupFields{})
 		return
 	}
 
@@ -860,7 +862,7 @@ func (cp *ControlPlane) RegisterHandler(c *gin.Context) {
 	}
 
 	if os.Getenv("AUTH_SERVICE_URL") != "" {
-		cp.emailAuthService(c, true, req.Name, req.Email, req.Password)
+		cp.emailAuthService(c, true, req.Name, req.Email, req.Password, req.growthSignupFields)
 		return
 	}
 
@@ -918,6 +920,9 @@ func (cp *ControlPlane) RegisterHandler(c *gin.Context) {
 		return
 	}
 
+	if result.IsNewUser {
+		cp.recordGrowthSignup(c.Request.Context(), result.TenantID, growth.MethodEmail, 0, req.growthSignupFields)
+	}
 	c.JSON(201, gin.H{
 		"token":    result.Token,
 		"new_user": true,

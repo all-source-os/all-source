@@ -67,6 +67,8 @@ func GrowthConfigFromEnv() (GrowthConfig, bool) {
 // GrowthAppendResult is the output of TOOL_CALL(core.append_growth).
 type GrowthAppendResult string
 
+// Append outcomes: written, already written (a 409 on expected_version 0),
+// failed (shape check or Core error), and disabled.
 const (
 	GrowthWritten        GrowthAppendResult = "written"
 	GrowthAlreadyWritten GrowthAppendResult = "already_written"
@@ -160,7 +162,11 @@ func (o *GrowthOutbox) Append(ctx context.Context, subjectTenant, eventType stri
 	if o == nil {
 		return GrowthDisabled
 	}
-	aid, _ := payload["aid"].(string)
+	aid, ok := payload["aid"].(string)
+	if !ok {
+		log.Printf("[growth] %s not written: payload has no aid", eventType)
+		return GrowthFailed
+	}
 	zero := uint64(0)
 	req := clients.IngestEventRequest{
 		EventType:       eventType,
