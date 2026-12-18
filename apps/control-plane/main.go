@@ -538,6 +538,10 @@ func NewControlPlane(ctx context.Context) (*ControlPlane, error) {
 	cp.heartbeats = newHeartbeatEmitter(coreClient, nil, probesFromEnv(os.Getenv))
 	go cp.heartbeats.run(ctx, heartbeatInterval)
 
+	if feed, ok := clients.AsCoreFeed(coreClient); ok && growthOutbox.Enabled() {
+		go newGrowthForwarder(feed, growthOutbox.Config()).run(ctx, growthForwarderInterval)
+	}
+
 	return cp, nil
 }
 
