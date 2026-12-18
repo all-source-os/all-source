@@ -48,6 +48,13 @@ describe("GA4 consent banner", () => {
     ).toBe(false);
   });
 
+  it("names both analytics tools the choice governs", () => {
+    render(<GoogleAnalytics />);
+    const banner = screen.getByRole("region", { name: "Analytics consent" });
+    expect(banner).toHaveTextContent("Google Analytics");
+    expect(banner).toHaveTextContent("PostHog");
+  });
+
   it("grants analytics storage only, and remembers the choice", () => {
     const { unmount } = render(<GoogleAnalytics />);
     fireEvent.click(screen.getByRole("button", { name: "Allow analytics" }));

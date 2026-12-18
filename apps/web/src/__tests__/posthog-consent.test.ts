@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { writeAnalyticsConsent } from "@/lib/analytics-consent";
+import { initProductAnalytics, scrubUrls } from "@/lib/product-analytics";
+
+const posthog = vi.hoisted(() => ({
+  init: vi.fn(),
+  opt_in_capturing: vi.fn(),
+  opt_out_capturing: vi.fn(),
+  clear_opt_in_out_capturing: vi.fn(),
+  reloadFeatureFlags: vi.fn(),
+  get_explicit_consent_status: vi.fn(() => "pending"),
+}));
+vi.mock("posthog-js", () => ({ posthog }));
+
+function stubStorage(initial: Record<string, string> = {}) {
+  const store = new Map(Object.entries(initial));
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k),
+  });
+}
+
+function initConfig() {
+  return posthog.init.mock.calls[0]?.[1];
+}
+
+describe("PostHog consent modes", () => {
+  beforeEach(() => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
+    stubStorage();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    window.__allsourceAnalytics = undefined;
+  });
+
+  it("starts cookieless, opted out by default, with flags, surveys and replay off", async () => {
+    await initProductAnalytics();
+    expect(initConfig()).toMatchObject({
+      cookieless_mode: "on_reject",
+      opt_out_capturing_by_default: true,
+      person_profiles: "identified_only",
+      advanced_disable_feature_flags_on_first_load: true,
+      disable_surveys_automatic_display: true,
+      disable_session_recording: true,
+      mask_personal_data_properties: true,
+    });
+  });
+
+  it("makes no opt calls while the choice is pending", async () => {
+    await initProductAnalytics();
+    expect(posthog.opt_in_capturing).not.toHaveBeenCalled();
+    expect(posthog.opt_out_capturing).not.toHaveBeenCalled();
+    expect(posthog.reloadFeatureFlags).not.toHaveBeenCalled();
+  });
+
+  it("opts out when the visitor declines", async () => {
+    await initProductAnalytics();
+    writeAnalyticsConsent("denied");
+    expect(posthog.opt_out_capturing).toHaveBeenCalledTimes(1);
+    expect(posthog.opt_in_capturing).not.toHaveBeenCalled();
+    expect(posthog.reloadFeatureFlags).not.toHaveBeenCalled();
+  });
+
+  it("opts in and reloads flags when the visitor allows analytics", async () => {
+    await initProductAnalytics();
+    writeAnalyticsConsent("granted");
+    expect(posthog.opt_in_capturing).toHaveBeenCalledTimes(1);
+    expect(posthog.reloadFeatureFlags).toHaveBeenCalledTimes(1);
+    expect(posthog.opt_in_capturing.mock.invocationCallOrder[0]).toBeLessThan(
+      posthog.reloadFeatureFlags.mock.invocationCallOrder[0] ?? 0
+    );
+  });
+
+  it("applies a stored grant at start-up", async () => {
+    stubStorage({ "allsource.analytics-consent.v1": "granted" });
+    await initProductAnalytics();
+    expect(posthog.opt_in_capturing).toHaveBeenCalledTimes(1);
+    expect(posthog.reloadFeatureFlags).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns to the default when the choice is cleared", async () => {
+    await initProductAnalytics();
+    posthog.get_explicit_consent_status.mockReturnValue("granted");
+    writeAnalyticsConsent(null);
+    expect(posthog.clear_opt_in_out_capturing).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("scrubUrls", () => {
+  const dirty = "https://www.all-source.xyz/verify-email?token=x#frag";
+  const clean = "https://www.all-source.xyz/verify-email";
+
+  it("reduces every absolute URL in properties and person properties to origin and path", () => {
+    const event = scrubUrls({
+      event: "$pageview",
+      properties: {
+        $current_url: dirty,
+        $initial_current_url: dirty,
+        $session_entry_url: dirty,
+        $set: { $current_url: dirty },
+        $set_once: { $initial_current_url: dirty },
+      },
+      $set: { $current_url: dirty },
+      $set_once: { $initial_current_url: dirty, $initial_referrer: "http://x.test/a?email=b" },
+    });
+    expect(JSON.stringify(event)).not.toContain("token=");
+    expect(JSON.stringify(event)).not.toContain("email=");
+    expect(event.properties.$initial_current_url).toBe(clean);
+    expect(event.properties.$session_entry_url).toBe(clean);
+    expect(event.properties.$set.$current_url).toBe(clean);
+    expect(event.properties.$set_once.$initial_current_url).toBe(clean);
+    expect(event.$set_once?.$initial_current_url).toBe(clean);
+    expect(event.$set_once?.$initial_referrer).toBe("http://x.test/a");
+    expect(event.$set?.$current_url).toBe(clean);
+  });
+
+  it("leaves non-URL strings and clean URLs unchanged", () => {
+    const event = scrubUrls({
+      event: "x",
+      properties: { page_title: "Pricing ? token", $current_url: clean, other: "ftp://x/y?z" },
+    });
+    expect(event.properties).toEqual({
+      page_title: "Pricing ? token",
+      $current_url: clean,
+      other: "ftp://x/y?z",
+    });
+  });
+
+  it("runs inside before_send in every mode", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_POSTHOG_KEY", "phc_test");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
+    stubStorage();
+    await initProductAnalytics();
+    const sent = initConfig().before_send({
+      event: "$pageview",
+      properties: { $session_entry_url: dirty },
+      $set_once: { $initial_current_url: dirty },
+    });
+    expect(JSON.stringify(sent)).not.toContain("token=");
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    window.__allsourceAnalytics = undefined;
+  });
+});

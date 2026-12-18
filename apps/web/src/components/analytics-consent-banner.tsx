@@ -16,8 +16,9 @@ export function AnalyticsConsentBanner({ onChoice }: { onChoice: (c: AnalyticsCo
       className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-xl rounded-lg border border-border bg-background/95 p-4 shadow-lg backdrop-blur sm:inset-x-6"
     >
       <p className="text-sm text-muted-foreground leading-relaxed">
-        May we use Google Analytics cookies to count visits and see which pages people find useful?
-        No advertising cookies, either way.{" "}
+        May we use Google Analytics and PostHog storage to count visits, remember you between visits
+        and see which pages people find useful? Without it, PostHog still counts pages without
+        cookies. No advertising cookies, either way.{" "}
         <Link href="/privacy#cookies" className="underline underline-offset-2 text-foreground">
           Privacy policy
         </Link>

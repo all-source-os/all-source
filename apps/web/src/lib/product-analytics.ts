@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  ANALYTICS_CONSENT_EVENT,
+  type AnalyticsConsent,
+  readAnalyticsConsent,
+} from "@/lib/analytics-consent";
+
 type PostHogClient = typeof import("posthog-js").posthog;
 
 type AnalyticsValue = boolean | number | string | null | undefined;
@@ -87,6 +93,67 @@ export function cleanAnalyticsUrl(value: unknown, fallbackOrigin?: string): stri
   }
 }
 
+function scrubValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string") {
+    if (!/^https?:\/\//i.test(value)) return value;
+    try {
+      const url = new URL(value);
+      return `${url.origin}${url.pathname}`;
+    } catch {
+      return value;
+    }
+  }
+  if (depth <= 0 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => scrubValue(item, depth - 1));
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) record[key] = scrubValue(record[key], depth - 1);
+  return record;
+}
+
+interface ScrubbableEvent {
+  properties?: Record<string, unknown> | null;
+  $set?: Record<string, unknown> | null;
+  $set_once?: Record<string, unknown> | null;
+}
+
+/**
+ * Reduces every absolute http(s) URL string in an event's properties and person
+ * properties to origin + path. Persistent visitors make posthog-js send
+ * `$initial_current_url`, `$session_entry_url` and `$set_once` URLs that would
+ * otherwise carry tokens from query strings.
+ */
+export function scrubUrls<T extends ScrubbableEvent>(event: T): T {
+  for (const key of ["properties", "$set", "$set_once"] as const) {
+    const value = event[key];
+    if (value && typeof value === "object") scrubValue(value, 4);
+  }
+  return event;
+}
+
+/** Moves posthog-js to the mode the stored analytics choice allows. */
+export function applyAnalyticsConsent(
+  posthog: PostHogClient,
+  consent: AnalyticsConsent | null
+): void {
+  if (consent === "granted") {
+    if (posthog.get_explicit_consent_status() !== "granted") posthog.opt_in_capturing();
+    posthog.reloadFeatureFlags();
+  } else if (consent === "denied") {
+    if (posthog.get_explicit_consent_status() !== "denied") posthog.opt_out_capturing();
+  } else if (posthog.get_explicit_consent_status() !== "pending") {
+    posthog.clear_opt_in_out_capturing();
+  }
+}
+
+let consentListener: ((event: Event) => void) | null = null;
+
+function listenForConsent(posthog: PostHogClient): void {
+  if (consentListener) window.removeEventListener(ANALYTICS_CONSENT_EVENT, consentListener);
+  consentListener = (event: Event) =>
+    applyAnalyticsConsent(posthog, (event as CustomEvent<AnalyticsConsent | null>).detail);
+  window.addEventListener(ANALYTICS_CONSENT_EVENT, consentListener);
+}
+
 function commonProperties(): AnalyticsProperties {
   const state = analyticsState();
   let previousTest = state?.testTraffic ?? false;
@@ -132,6 +199,7 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
       api_host: apiHost,
       autocapture: false,
       capture_exceptions: false,
+      advanced_disable_feature_flags_on_first_load: true,
       before_send: (event) => {
         if (!event?.properties) return event;
         Object.assign(event.properties, commonProperties());
@@ -149,7 +217,7 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
           if (value) event.properties[property] = value;
           else delete event.properties[property];
         }
-        return event;
+        return scrubUrls(event);
       },
       capture_pageleave: true,
       capture_pageview: false,
@@ -158,13 +226,18 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
         web_vitals_allowed_metrics: ["LCP", "CLS", "FCP", "INP"],
         web_vitals_attribution: false,
       },
-      cookieless_mode: "always",
+      cookieless_mode: "on_reject",
       defaults: "2026-05-30",
       disable_session_recording: true,
-      person_profiles: "never",
+      disable_surveys_automatic_display: true,
+      mask_personal_data_properties: true,
+      opt_out_capturing_by_default: true,
+      person_profiles: "identified_only",
     });
     state.client = posthog;
     state.initialized = true;
+    applyAnalyticsConsent(posthog, readAnalyticsConsent());
+    listenForConsent(posthog);
     installExceptionTracking(key, apiHost);
     return posthog;
   });

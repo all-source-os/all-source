@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanAnalyticsUrl, initProductAnalytics, isAnalyticsTest } from "@/lib/product-analytics";
 
 const posthogInit = vi.hoisted(() => vi.fn());
-vi.mock("posthog-js", () => ({ posthog: { init: posthogInit } }));
+vi.mock("posthog-js", () => ({
+  posthog: { init: posthogInit, get_explicit_consent_status: () => "pending" },
+}));
 
 describe("exception tracking", () => {
   afterEach(() => {
