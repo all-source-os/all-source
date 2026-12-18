@@ -128,7 +128,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 
 ### Use cases
 
-- [Custom projections with `ProjectionWorker`](use-cases/custom-projections.md): long-lived read models fed by live events through Core's durable-consumer protocol.
+- [Custom projections with `ProjectionWorker`](use-cases/custom-projections.md): long-lived read models fed by the tenant's event feed, with the position committed to a read model.
 - [Agent persistence use cases](use-cases/AGENT_PERSISTENCE_USE_CASES.md): AllSource as the database for agents.
 - [AI agents syncing tasks to a team tenant](use-cases/AGENT_TEAM_AUTH.md): agent authentication for a team tenant.
 - [One memory, four AI vendors](use-cases/portable-memory/README.md): Claude, ChatGPT, Gemini and Grok read and write one Prime memory through their consumer connector screens; tested live with videos and a 12-check verifier.

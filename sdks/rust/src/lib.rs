@@ -20,9 +20,9 @@
 //! [`QueryClient::latest`], [`QueryClient::latest_many`] and
 //! [`QueryClient::sync`].
 //!
-//! For custom projections, see [`ProjectionWorker`] — it handles WebSocket
-//! subscription, checkpoint, dedup, and reconnection so you only write the
-//! reducer. For folding events on demand, see the [`EventFolder`] trait.
+//! For custom projections, see [`ProjectionWorker`] — it polls the tenant's
+//! event feed, commits its position with its state, dedups and backs off on
+//! errors so you only write the reducer. For folding events on demand, see the [`EventFolder`] trait.
 //!
 //! For performance patterns (batching, connection reuse, direct-vs-gateway
 //! tradeoffs), see the [README section on performance](https://github.com/all-source-os/all-source/blob/main/sdks/rust/README.md#performance-cheatsheet).

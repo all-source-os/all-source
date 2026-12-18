@@ -6,7 +6,36 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
 
 ## [Unreleased]
 
+## [0.31.2] — 2026-12-18
+
+### Changed
+
+- `ProjectionWorker` reads the tenant's event feed (`GET /api/v1/event-feed`)
+  instead of Core's durable-consumer routes, which are global rather than
+  tenant-scoped and which the hosted gateway does not forward (404), so a
+  0.31.1 worker could not run against hosted AllSource. Its position is now the
+  checkpoint of the read model named after it, written in the same commit as
+  the flushed state; a first start with no checkpoint replays from the
+  beginning. When Core renumbers the feed (a restart without durable feed
+  positions) the worker resets its state, replays the new epoch and commits
+  with `reset: true`.
+- A worker upgraded from 0.31.1 finds no checkpoint in its read model and
+  replays the feed from the beginning once. The consumer cursor it kept in
+  Core is no longer read.
+- `ProjectionWorkerBuilder::build` refuses names Core cannot hold as a read
+  model (1..64 of `[A-Za-z0-9_-]`, not `view_*`, `views_registry` or
+  `views_index`) and more than 8 event types or one over 128 bytes.
+- Commits happen after `checkpoint_interval` applied events, after
+  `state_flush_every` events when set, on first reaching the feed head, every
+  `state_flush_interval` while progress is uncommitted, and on `stop()`.
+  Without `state_flush_entities` a commit carries the position only.
+- `ProjectionHandle::current_position` is a feed position;
+  `is_caught_up` is `false` again while a renumbered feed is replayed.
+
 ### Added
+
+- `ProjectionWorkerBuilder::poll_interval` (default 1s): the wait between feed
+  reads once caught up.
 
 - `QueryClient::search_hybrid` and `search_semantic` (ADR-023): a
   `SearchResult` of `SearchHit`s with `payload`, plus `partial` and `mode`
@@ -17,6 +46,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versio
   `Error::SearchIndexBuilding`. `search_capacity` and `search_unavailable`
   return `Error::SearchCapacity` and `Error::SearchUnavailable` without retry.
   Search failures never count toward the circuit breaker.
+
+### Deprecated
+
+- `CoreClient::register_consumer`, `get_consumer`, `poll_consumer_events`,
+  `ack_consumer`, `save_checkpoint` and `load_checkpoint`: the consumer routes
+  are not tenant-scoped and are not forwarded by the hosted gateway. Use
+  `feed` and `read_model`.
+
+- `ProjectionWorker::run_with_stream`. It now applies the stream's events to
+  the in-memory state and commits nothing: it checkpointed WebSocket replay
+  positions through the consumer routes, which have no feed equivalent.
 
 ## [0.31.1] — 2026-12-11
 

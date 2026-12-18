@@ -1277,7 +1277,7 @@ impl ViewSync {
 
 /// Split `entries` into slices that each fit one read-model commit.
 #[cfg_attr(not(feature = "projection-worker"), allow(dead_code))]
-fn commit_chunks(entries: &[(String, Value)]) -> Vec<&[(String, Value)]> {
+pub(crate) fn commit_chunks(entries: &[(String, Value)]) -> Vec<&[(String, Value)]> {
     let mut chunks = Vec::new();
     let mut start = 0;
     let mut bytes = 0;
@@ -1294,42 +1294,6 @@ fn commit_chunks(entries: &[(String, Value)]) -> Vec<&[(String, Value)]> {
         chunks.push(&entries[start..]);
     }
     chunks
-}
-
-/// Upsert `entries` into the read model `name`.
-///
-/// The checkpoint is the feed head read before the first commit; the writer
-/// tracks its own position elsewhere, so the checkpoint only has to stay
-/// inside the current feed generation. A model last committed in an older
-/// epoch is reset first. A [`Error::VersionConflict`] re-reads the revision
-/// and retries that commit once.
-#[cfg_attr(not(feature = "projection-worker"), allow(dead_code))]
-pub(crate) async fn upsert_read_model_rows(
-    core: &CoreClient,
-    name: &str,
-    entries: &[(String, Value)],
-) -> Result<(), Error> {
-    let model = core.read_model(name);
-    let head = core.feed(&FeedParams::new().limit(1)).await?.head;
-    for chunk in commit_chunks(entries) {
-        let mut retried = false;
-        loop {
-            let current = model.page(&ReadModelPageParams::new().limit(1)).await?;
-            let reset = current
-                .checkpoint
-                .is_some_and(|checkpoint| checkpoint.epoch != head.epoch);
-            let commit = chunk.iter().fold(
-                ReadModelCommit::new(current.revision, head).reset(reset),
-                |commit, (key, state)| commit.upsert(key.clone(), state.clone()),
-            );
-            match model.commit(&commit).await {
-                Ok(_) => break,
-                Err(Error::VersionConflict { .. }) if !retried => retried = true,
-                Err(e) => return Err(e),
-            }
-        }
-    }
-    Ok(())
 }
 
 /// One row of the read model `name`, or `None`.
@@ -1380,10 +1344,6 @@ mod tests {
             .collect()
     }
 
-    fn body_json(request: &Request) -> Value {
-        serde_json::from_slice(&request.body).unwrap()
-    }
-
     fn feed_body(epoch: u64, head: u64) -> Value {
         json!({
             "tenant_id": "t1",
@@ -1392,18 +1352,6 @@ mod tests {
             "events": [],
             "positions": [],
             "caught_up": true
-        })
-    }
-
-    fn model_body(revision: u64, checkpoint: &Value) -> Value {
-        json!({
-            "revision": revision,
-            "content_revision": revision,
-            "checkpoint": checkpoint,
-            "ready": true,
-            "unchanged": false,
-            "rows": {},
-            "next": null
         })
     }
 
@@ -1714,92 +1662,6 @@ mod tests {
         ];
         let sizes: Vec<usize> = commit_chunks(&entries).iter().map(|c| c.len()).collect();
         assert_eq!(sizes, [1, 1, 1]);
-    }
-
-    #[tokio::test]
-    async fn upsert_rows_commits_at_the_feed_head_and_resets_an_older_epoch() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/v1/event-feed"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(feed_body(41, 12)))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/api/v1/read-models/assets"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(model_body(4, &json!({"epoch": 40, "position": 99}))),
-            )
-            .mount(&server)
-            .await;
-        Mock::given(method("PUT"))
-            .and(path("/api/v1/read-models/assets"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"revision": 5})))
-            .mount(&server)
-            .await;
-
-        upsert_read_model_rows(
-            &core_client(&server),
-            "assets",
-            &[("BTC".to_string(), json!({"symbol": "BTC"}))],
-        )
-        .await
-        .unwrap();
-
-        let requests = server.received_requests().await.unwrap();
-        let put = requests
-            .iter()
-            .find(|r| r.method.as_str() == "PUT")
-            .expect("one commit");
-        assert_eq!(
-            body_json(put),
-            json!({
-                "expected_revision": 4,
-                "checkpoint": {"epoch": 41, "position": 12},
-                "ready": true,
-                "reset": true,
-                "changes": {"BTC": {"symbol": "BTC"}}
-            })
-        );
-    }
-
-    #[tokio::test]
-    async fn upsert_rows_retries_a_version_conflict_once() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/v1/event-feed"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(feed_body(41, 12)))
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/api/v1/read-models/assets"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(model_body(4, &Value::Null)))
-            .mount(&server)
-            .await;
-        Mock::given(method("PUT"))
-            .and(path("/api/v1/read-models/assets"))
-            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
-                "error": "version_conflict", "expected_version": 4, "current_version": 5
-            })))
-            .mount(&server)
-            .await;
-
-        let err = upsert_read_model_rows(
-            &core_client(&server),
-            "assets",
-            &[("BTC".to_string(), json!({}))],
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(err, Error::VersionConflict { .. }), "{err:?}");
-        let puts = server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .filter(|r| r.method.as_str() == "PUT")
-            .count();
-        assert_eq!(puts, 2, "one commit plus one retry");
     }
 
     #[tokio::test]

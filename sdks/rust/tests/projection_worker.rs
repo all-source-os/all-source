@@ -1,14 +1,15 @@
-//! Integration tests for `ProjectionWorker` against a live Core.
+//! Integration tests for `ProjectionWorker` against a live Core or gateway.
 //!
-//! These tests require a running AllSource Core. They skip gracefully when
-//! `ALLSOURCE_TEST_CORE_URL` is not set.
+//! These tests require a running AllSource Core, or the control plane in front
+//! of one. They skip gracefully when `ALLSOURCE_TEST_CORE_URL` is not set.
 //!
 //! # Running
 //!
 //! ```bash
-//! # Against a local Docker Core:
+//! # Against a local Core; the two keys must belong to different tenants:
 //! ALLSOURCE_TEST_CORE_URL=http://localhost:3900 \
-//! ALLSOURCE_TEST_API_KEY=test-key \
+//! ALLSOURCE_TEST_API_KEY=<tenant A key> \
+//! ALLSOURCE_TEST_API_KEY_B=<tenant B key> \
 //!   cargo test -p allsource --test projection_worker --features projection-worker
 //! ```
 //!
@@ -18,11 +19,18 @@
 //!   processes events ingested AFTER the first worker stopped.
 //! - `dedup_filters_replayed_versions` — events with version ≤ last applied are
 //!   skipped per entity.
+//! - `worker_never_sees_another_tenants_events` — needs
+//!   `ALLSOURCE_TEST_API_KEY_B`; skipped without it.
+//!
+//! Core's ingest routes take the tenant from the body because the gateway
+//! injects it. Against a bare Core, set `ALLSOURCE_TEST_TENANT` (and
+//! `_TENANT_B`) to each key's tenant so the events land where the feed reads;
+//! against the gateway leave them unset.
 //!
 //! # Not covered automatically
-//! Reconnect-after-Core-restart must be verified manually (it requires a
-//! `docker restart` mid-test). The reconnect code path is unit-tested through
-//! `ExpBackoff` in projection_worker::tests.
+//! Rebuild after a Core restart renumbers the feed needs a restart mid-test;
+//! the unit test `a_renumbered_feed_rebuilds_state_and_resets_the_model`
+//! covers the worker's side of it.
 
 #![cfg(feature = "projection-worker")]
 
@@ -36,7 +44,8 @@ use std::{
 };
 
 use allsource::{
-    CoreClient, Error, Event, IngestEventInput, ProjectionHandle, ProjectionWorker, WorkerState,
+    CoreClient, Error, Event, IngestEventInput, ProjectionHandle, ProjectionWorker,
+    ReadModelPageParams, WorkerState,
 };
 use serde_json::json;
 
@@ -82,6 +91,36 @@ async fn ingest_n_events(core: &CoreClient, entity_prefix: &str, n: u64) -> u64 
         .await
         .expect("batch ingest failed")
         .ingested
+}
+
+/// Ingest `n` events into the tenant of `key`. With `tenant` set the events
+/// carry it in the body, which is how a bare Core learns the tenant.
+async fn ingest_as(url: &str, key: &str, tenant: Option<&str>, entity_prefix: &str, n: u64) -> u64 {
+    let Some(tenant) = tenant else {
+        let core = CoreClient::new(url, key).unwrap();
+        return ingest_n_events(&core, entity_prefix, n).await;
+    };
+    let http = reqwest::Client::new();
+    for i in 1..=n {
+        let resp = http
+            .post(format!("{url}/api/v1/events"))
+            .bearer_auth(key)
+            .json(&json!({
+                "event_type": "test.event",
+                "entity_id": format!("{entity_prefix}-{i}"),
+                "payload": {"seq": i},
+                "tenant_id": tenant,
+            }))
+            .send()
+            .await
+            .expect("ingest request");
+        assert!(
+            resp.status().is_success(),
+            "ingest failed: {}",
+            resp.status()
+        );
+    }
+    n
 }
 
 /// Wait up to 10s for the handle to report caught-up.
@@ -297,4 +336,104 @@ async fn error_in_reducer_propagates() {
 
     // The handle is still alive (the task ended but stop() remains safe).
     handle.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn worker_never_sees_another_tenants_events() {
+    let url = require_core!();
+    let Ok(key_b) = std::env::var("ALLSOURCE_TEST_API_KEY_B") else {
+        eprintln!("SKIPPED: set ALLSOURCE_TEST_API_KEY_B to a second tenant's key");
+        return;
+    };
+    let core_a = CoreClient::new(&url, &api_key()).unwrap();
+    let core_b = CoreClient::new(&url, &key_b).unwrap();
+    let tenant_a = std::env::var("ALLSOURCE_TEST_TENANT").ok();
+    let tenant_b = std::env::var("ALLSOURCE_TEST_TENANT_B").ok();
+
+    let prefix_a = unique_name("iso-a");
+    let prefix_b = unique_name("iso-b");
+    let ingested_a = ingest_as(&url, &api_key(), tenant_a.as_deref(), &prefix_a, 5).await;
+    ingest_as(&url, &key_b, tenant_b.as_deref(), &prefix_b, 5).await;
+
+    // The same worker name in tenant B must not share tenant A's read model.
+    let worker_name = unique_name("worker-iso");
+    // (own events seen, tenant A events seen)
+    let (pa, pb) = (prefix_a.clone(), prefix_b.clone());
+    let b_handle = ProjectionWorker::<(u64, u64)>::builder(core_b.clone())
+        .name(&worker_name)
+        .event_types(&["test.event"])
+        .reducer(move |state, event: &Event| {
+            if event.entity_id.starts_with(&pb) {
+                state.0 += 1;
+            }
+            if event.entity_id.starts_with(&pa) {
+                state.1 += 1;
+            }
+            Ok(())
+        })
+        .build()
+        .unwrap()
+        .start()
+        .await
+        .unwrap();
+    wait_caught_up(&b_handle).await;
+    let (b_own, b_leaked) = *b_handle.state().read().await;
+    b_handle.stop().await.unwrap();
+    assert_eq!(b_own, 5, "tenant B's worker reads tenant B's events");
+    assert_eq!(b_leaked, 0, "tenant A events reached tenant B");
+
+    let seen_a = Arc::new(AtomicU64::new(0));
+    let leaked = Arc::new(AtomicU64::new(0));
+    let (seen, leak) = (Arc::clone(&seen_a), Arc::clone(&leaked));
+    let (pa, pb) = (prefix_a.clone(), prefix_b.clone());
+    let handle = ProjectionWorker::<HashMap<String, u64>>::builder(core_a.clone())
+        .name(&worker_name)
+        .event_types(&["test.event"])
+        .reducer(move |state, event: &Event| {
+            if event.entity_id.starts_with(&pb) {
+                leak.fetch_add(1, Ordering::SeqCst);
+            }
+            if event.entity_id.starts_with(&pa) {
+                *state.entry(event.entity_id.clone()).or_insert(0) += 1;
+                seen.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(())
+        })
+        .state_flush_entities(|state| state.iter().map(|(k, v)| (k.clone(), json!(*v))).collect())
+        .build()
+        .unwrap();
+    let handle = handle.start().await.unwrap();
+    wait_caught_up(&handle).await;
+    handle.stop().await.unwrap();
+
+    assert_eq!(
+        leaked.load(Ordering::SeqCst),
+        0,
+        "tenant B events reached tenant A"
+    );
+    assert_eq!(
+        seen_a.load(Ordering::SeqCst),
+        ingested_a,
+        "tenant A's own events"
+    );
+
+    // Tenant B's model of the same name holds none of tenant A's rows, and
+    // tenant A's model holds its rows at a checkpoint in A's feed.
+    let page_a = core_a
+        .read_model(&worker_name)
+        .page(&ReadModelPageParams::new().prefix(&prefix_a))
+        .await
+        .unwrap();
+    assert_eq!(page_a.rows.len() as u64, ingested_a);
+    assert!(page_a.checkpoint.is_some());
+    let page_b = core_b
+        .read_model(&worker_name)
+        .page(&ReadModelPageParams::new().prefix(&prefix_a))
+        .await
+        .unwrap();
+    assert!(
+        page_b.rows.is_empty(),
+        "tenant B sees tenant A rows: {:?}",
+        page_b.rows
+    );
 }

@@ -335,7 +335,7 @@ async fn main() -> Result<(), Error> {
     let core = CoreClient::new("http://localhost:3900", "your-api-key")?;
 
     let worker = ProjectionWorker::<HashMap<String, AssetState>>::builder(core)
-        .name("assets")                                  // durable consumer id
+        .name("assets")                                  // read model holding position + state
         .event_types(&["asset.registered", "asset.updated"])
         .reducer(|state, event: &Event| {
             if event.event_type == "asset.registered" {
@@ -376,18 +376,21 @@ See the runnable [`examples/asset_projection.rs`](examples/asset_projection.rs) 
 | A long-lived read model with live updates | **`ProjectionWorker`** |
 | Server-managed projections (Entity Snapshot, Event Counter) | Query Service built-in projections |
 
-`ProjectionWorker` is the right answer when the read model should stay warm and caught-up, when replay-on-cold-start would be O(n) expensive, or when you want live updates without polling.
+`ProjectionWorker` is the right answer when the read model should stay warm and caught-up, when replay-on-cold-start would be O(n) expensive, or when you want the feed bookkeeping (position, commits, renumbering) handled for you.
 
 ### Lifecycle notes
 
-- **Checkpointing**: the worker registers a durable consumer with Core. Core tracks the cursor server-side; the SDK `save_checkpoint` call is an `ack_consumer` under the hood. Restart → Core replays only what was added after the last ack.
-- **Reconnection**: exponential backoff (100ms → 30s) on WS or HTTP error. Core's consumer replay fills any gaps when the connection returns.
-- **Dedup**: per-entity version tracking in the worker. Events with `version ≤ last_applied` are skipped in case of replay overlap.
-- **State push-back** (optional, off by default): enable via `.state_flush_entities(...)` to periodically upsert reduced state into the Core read model named after the worker. Other consumers read it with `core.read_model("assets").page(...)`, and `ProjectionHandle::get_state(id)` reads one row of it.
+- **Feed**: the worker polls the tenant's event feed (`GET /api/v1/event-feed`, scope `events:read`), 500 events per page, then every `poll_interval` (default 1s) once caught up. It works the same against a local Core and through the hosted gateway.
+- **Checkpointing**: the feed position is the checkpoint of the read model named after the worker (`PUT /api/v1/read-models/{name}`, scope `projections:write`), written in the same commit as the flushed state. A first start with no checkpoint replays from the beginning; a restart resumes after the last commit.
+- **Feed renumbering**: when Core restarts without durable feed positions, the worker resets its state, replays the new epoch from 0 and commits with `reset: true`.
+- **Errors**: exponential backoff (100ms → 30s) on feed errors; a failed commit is retried at the next commit point.
+- **Dedup**: per-entity version tracking in the worker. Events with `version ≤ last_applied` are skipped.
+- **State push-back** (optional, off by default): enable via `.state_flush_entities(...)` to write reduced state into the worker's read model with each commit. Other consumers read it with `core.read_model("assets").page(...)`, and `ProjectionHandle::get_state(id)` reads one row of it.
+- **Upgrading from 0.31.1 or earlier**: the old worker kept its position in Core's consumer registry, which 0.31.2 never reads. The first start replays the feed from the beginning.
 
 ### Cargo features
 
-- `projection-worker` (default) — enables `ProjectionWorker` + WebSocket support
+- `projection-worker` (default) — enables `ProjectionWorker` (and, for compatibility, WebSocket support)
 - `ws` — WebSocket client only (without the worker)
 - `rustls` (default) — rustls TLS backend
 - `native-tls` — platform-native TLS
@@ -412,9 +415,7 @@ For a deeper guide on projection design, operational concerns, and migration fro
 | Both | `feed`, `read_model(name).page` / `.commit` | Event feed and read models |
 | Both | `define_view`, `get_view`, `delete_view`, `list_views` | View definitions |
 | Both | `latest`, `latest_many`, `view_entities`, `view_changes`, `sync` | View rows |
-| `CoreClient` | `register/get/ack_consumer` | Durable consumer registry |
-| `CoreClient` | `poll_consumer_events` | Pull-based alternative to the WS stream |
-| `CoreClient` | `save_checkpoint` / `load_checkpoint` | Worker checkpoint helpers |
+| `CoreClient` | `register/get/ack_consumer`, `poll_consumer_events`, `save_checkpoint` / `load_checkpoint` | Deprecated: Core's consumer registry is global, not tenant-scoped, and the hosted gateway does not forward it |
 | `QueryClient` | `query_events` | Filter events |
 | `QueryClient` | `query_and_fold::<F: EventFolder>` | Fold → state in one call |
 | `QueryClient` | `list_entities`, `detect_duplicates` | Entity discovery |

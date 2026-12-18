@@ -1,9 +1,7 @@
-//! HTTP helpers on [`CoreClient`] for Core's durable-consumer endpoints. These
-//! power the [`ProjectionWorker`](crate::ws) infrastructure but are also useful
-//! standalone for users who want to interact with Core's consumer registry
-//! directly.
-//!
-//! Server-side state for a worker lives in a read model; see
+//! HTTP helpers on [`CoreClient`] for Core's durable-consumer endpoints,
+//! deprecated: the routes are global rather than tenant-scoped and the hosted
+//! gateway does not forward them. `ProjectionWorker` reads the event feed and
+//! keeps its position in a read model; see [`CoreClient::feed`] and
 //! [`CoreClient::read_model`].
 
 use serde::Serialize;
@@ -21,6 +19,10 @@ impl CoreClient {
     /// Durable consumers track their own WAL position server-side; reconnecting
     /// to `/api/v1/events/stream?consumer_id=<name>` auto-replays all events
     /// since the last ack before switching to live delivery.
+    #[deprecated(
+        since = "0.31.2",
+        note = "Core's consumer routes are global, not tenant-scoped, and the hosted gateway does not forward them; use `feed` and `read_model`"
+    )]
     pub async fn register_consumer(
         &self,
         consumer_id: &str,
@@ -34,6 +36,10 @@ impl CoreClient {
     }
 
     /// Fetch a consumer's current state (cursor position + filters).
+    #[deprecated(
+        since = "0.31.2",
+        note = "Core's consumer routes are global, not tenant-scoped, and the hosted gateway does not forward them; use `feed` and `read_model`"
+    )]
     pub async fn get_consumer(&self, consumer_id: &str) -> Result<ConsumerState, Error> {
         let path = format!("/api/v1/consumers/{}", urlencode(consumer_id));
         self.transport().get(&path).await
@@ -47,6 +53,10 @@ impl CoreClient {
     /// batch size (Core defaults to 100 when omitted); the cursor only moves
     /// once you [`Self::ack_consumer`] the highest [`ConsumerEvent::position`]
     /// you processed, so an unacked poll returns the same events again.
+    #[deprecated(
+        since = "0.31.2",
+        note = "Core's consumer routes are global, not tenant-scoped, and the hosted gateway does not forward them; use `feed` and `read_model`"
+    )]
     pub async fn poll_consumer_events(
         &self,
         consumer_id: &str,
@@ -63,6 +73,10 @@ impl CoreClient {
     /// Acknowledge events up to `position`, advancing the consumer's cursor.
     ///
     /// After ack, subsequent reconnections replay from `position + 1`.
+    #[deprecated(
+        since = "0.31.2",
+        note = "Core's consumer routes are global, not tenant-scoped, and the hosted gateway does not forward them; use `feed` and `read_model`"
+    )]
     pub async fn ack_consumer(&self, consumer_id: &str, position: u64) -> Result<(), Error> {
         let path = format!("/api/v1/consumers/{}/ack", urlencode(consumer_id));
         let body = AckRequest { position };
@@ -70,17 +84,24 @@ impl CoreClient {
         Ok(())
     }
 
-    /// Persist a projection worker's checkpoint.
-    ///
-    /// Thin wrapper over [`Self::ack_consumer`] — the two concepts are the
-    /// same primitive (a WAL offset we've committed to), and sharing the
-    /// implementation keeps the SDK from reinventing position tracking.
+    /// Alias of [`Self::ack_consumer`]. `ProjectionWorker` no longer uses it:
+    /// its position is the checkpoint of its read model.
+    #[deprecated(
+        since = "0.31.2",
+        note = "Core's consumer routes are global, not tenant-scoped, and the hosted gateway does not forward them; use `feed` and `read_model`"
+    )]
     pub async fn save_checkpoint(&self, worker_name: &str, position: u64) -> Result<(), Error> {
+        #[allow(deprecated)]
         self.ack_consumer(worker_name, position).await
     }
 
-    /// Load a projection worker's last checkpoint (returns `None` for fresh workers).
+    /// A consumer's cursor via [`Self::get_consumer`] (`None` for a new one).
+    #[deprecated(
+        since = "0.31.2",
+        note = "Core's consumer routes are global, not tenant-scoped, and the hosted gateway does not forward them; use `feed` and `read_model`"
+    )]
     pub async fn load_checkpoint(&self, worker_name: &str) -> Result<Option<u64>, Error> {
+        #[allow(deprecated)]
         let state = self.get_consumer(worker_name).await?;
         Ok(state.cursor_position)
     }
@@ -120,6 +141,7 @@ pub(crate) fn urlencode(s: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
     use wiremock::{
