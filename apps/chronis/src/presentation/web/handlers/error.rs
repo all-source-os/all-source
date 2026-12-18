@@ -25,6 +25,7 @@ impl IntoResponse for AppError {
             | ChronError::NotClaimed(_)
             | ChronError::NotLeaseHolder { .. }
             | ChronError::NotLeased(_)
+            | ChronError::RenewNotClaimed { .. }
             | ChronError::NotStale { .. }
             | ChronError::StealNotClaimed { .. }
             | ChronError::StealLost { .. }

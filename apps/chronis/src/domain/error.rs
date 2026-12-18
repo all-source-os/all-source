@@ -40,6 +40,9 @@ pub enum ChronError {
     #[error("task {0} has no leased claim to renew")]
     NotLeased(String),
 
+    #[error("task {id} is {status}, not claimed: nothing to renew; use `cn claim {id}`")]
+    RenewNotClaimed { id: String, status: String },
+
     #[error(
         "the claim on {id} by {holder} is live until {expiry} (caller clock {now}); wait until it is stale, or `cn release {id} --force --reason <text>`"
     )]

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use crate::domain::{
     lifecycle::claim_staleness,
     order_key::WriterTime,
-    task::{Priority, Task, TaskStatus, TaskType},
+    task::{Confidence, Level, Priority, Task, TaskStatus, TaskType},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,6 +38,8 @@ pub struct TaskFilter {
     pub statuses: Vec<TaskStatus>,
     pub priorities: Vec<Priority>,
     pub types: Vec<TaskType>,
+    pub levels: Vec<Level>,
+    pub confidences: Vec<Confidence>,
     pub claimed_by: Option<String>,
     pub claim_state: ClaimState,
     /// Restrict to tasks under this parent. `recursive` controls whether that
@@ -83,6 +85,12 @@ pub fn apply(universe: &[Task], filter: &TaskFilter) -> Vec<Task> {
         .filter(|t| filter.statuses.is_empty() || filter.statuses.contains(&t.status))
         .filter(|t| filter.priorities.is_empty() || filter.priorities.contains(&t.priority))
         .filter(|t| filter.types.is_empty() || filter.types.contains(&t.task_type))
+        .filter(|t| filter.levels.is_empty() || t.level.is_some_and(|l| filter.levels.contains(&l)))
+        .filter(|t| {
+            filter.confidences.is_empty()
+                || t.confidence
+                    .is_some_and(|c| filter.confidences.contains(&c))
+        })
         .filter(|t| match &filter.claimed_by {
             Some(who) => t.claimed_by.as_deref() == Some(who.as_str()),
             None => true,

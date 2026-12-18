@@ -147,7 +147,7 @@ Compare to JSON-based tools where the same loop burns ~200+ tokens on structural
 | `cn init` | | Initialize a `.chronis/` workspace in the current directory |
 | `cn task create <title>` | | Create a task (see flags below) |
 | `cn task edit <id>` | | Edit title, description, priority, type, `--level`, `--confidence`; `--clear-level`, `--clear-confidence`; `--force` records a level-rule break |
-| `cn list [--status=open]` | `cn ls` | List tasks, optionally filtered by status; `--stale` keeps only expired leases |
+| `cn list [--status=open]` | `cn ls` | List tasks, optionally filtered by status, `--level`, `--confidence`; `--stale` keeps only expired leases |
 | `cn ready [--stale]` | `cn r` | Show tasks that are open and unblocked; `--stale` appends expired claims |
 | `cn show <id>` | `cn s` | Task details, links, lease, children, and event timeline |
 | `cn claim <id> [--lease <secs>]` | `cn c` | Claim a task with a lease (uses `CN_AGENT_ID` env var, defaults to "human") |
@@ -389,6 +389,15 @@ ok:edited:t-882246
 `--clear-level` removes the level. `--level` conflicts with `--clear-level`, and
 `--confidence` with `--clear-confidence`.
 
+`cn list --level` and `cn list --confidence` filter by the fields. Each takes a
+comma-separated list (OR within the flag) and ANDs with the other filters:
+
+```
+$ cn list --level bet --confidence rock --toon
+[id|type|title|pri|status|claimed|blocked_by|parent|archived|stale]
+t-b1a988|epic|Self-serve workspace setup|p2|open|||t-a9b100|false|-
+```
+
 ### `cn roadmap`
 
 `cn roadmap` prints the tree from goals through bets (placed first, then
@@ -409,15 +418,15 @@ $ cn task create "Orphan epic" -t epic --toon
 created:epic:t-675c62:Orphan epic
 $ cn task create "Orphan epic task" --parent t-675c62 --toon
 created:task:t-eb46ec:Orphan epic task
-$ cn claim t-882246 --lease 60
-Claimed task t-882246 (agent: claude:26d74817)
+$ CN_AGENT_ID=agent-1 cn claim t-882246 --lease 60
+Claimed task t-882246 (agent: agent-1)
 # agent-1 claims t-eb46ec (see Leased claims); t-b1a988 has two links (see Links)
 
 $ cn roadmap
 t-a9b100 [goal] Cut onboarding time (open, 0/4 done)
   t-b1a988 [bet] Self-serve workspace setup (open, 0/2 done, rock, candidate, 2 links)
     t-389127 [epic] Setup wizard (open, 0/1 done)
-      t-882246 [task] Wizard step 1 (in-progress, 0/0 done, held by claude:26d74817)
+      t-882246 [task] Wizard step 1 (in-progress, 0/0 done, held by agent-1)
 
 Unanchored:
   t-bb9b9e [task] Loose task (open, 0/0 done) [rule 3: a goal's children are goals or bets]
@@ -435,7 +444,7 @@ $ cn roadmap --toon
 0|t-a9b100|goal|Cut onboarding time||open||-|0|0|4|
 1|t-b1a988|bet|Self-serve workspace setup|rock|open||-|2|0|2|candidate
 2|t-389127|epic|Setup wizard||open||-|0|0|1|
-3|t-882246|task|Wizard step 1||in-progress|claude:26d74817|no|0|0|0|
+3|t-882246|task|Wizard step 1||in-progress|agent-1|no|0|0|0|
 unanchored:2
 [depth|id|kind|title|confidence|status|claimed|stale|links|done|total|placement|reason]
 0|t-bb9b9e|task|Loose task||open||-|0|0|0||rule 3: a goal's children are goals or bets
@@ -607,6 +616,8 @@ $ CN_AGENT_ID=agent-1 cn claim t-389127 --lease 0 --toon
 ok:claimed:t-389127
 $ CN_AGENT_ID=agent-1 cn renew t-389127
 Error: task t-389127 has no leased claim to renew
+$ CN_AGENT_ID=agent-2 cn renew t-675c62
+Error: task t-675c62 is open, not claimed: nothing to renew; use `cn claim t-675c62`
 ```
 
 **Stale.** `cn list` and `cn ready` have a `stale` column: `yes`, `no`, or `-` for
@@ -616,8 +627,8 @@ an unclaimed or unleased record. `cn list --stale` keeps only stale claims;
 ```
 $ cn list --stale --toon
 [id|type|title|pri|status|claimed|blocked_by|parent|archived|stale]
-t-882246|task|Wizard step 1|p2|in-progress|claude:26d74817||t-389127|false|yes
 t-eb46ec|task|Orphan epic task|p2|in-progress|agent-1||t-675c62|false|yes
+t-882246|task|Wizard step 1|p2|in-progress|agent-1||t-389127|false|yes
 ```
 
 **Steal.** `cn claim <id> --steal` takes over a stale claim. It refuses a live
@@ -630,7 +641,7 @@ Error: the claim on t-eb46ec by agent-1 is live until 2026-12-18T00:50:55.421Z (
 $ CN_AGENT_ID=agent-2 cn claim t-eb46ec --steal --toon # after it expired
 ok:stolen:t-eb46ec:agent-1
 $ CN_AGENT_ID=agent-2 cn claim t-882246 --steal --lease 3600
-Stole task t-882246 from claude:26d74817 (agent: agent-2, at 2026-12-18T00:51:08.532Z)
+Stole task t-882246 from agent-1 (agent: agent-2, at 2026-12-18T01:00:53.391Z)
 $ CN_AGENT_ID=agent-2 cn claim t-675c62 --steal
 Error: task t-675c62 is open, not claimed: nothing to steal; use `cn claim t-675c62`
 ```
@@ -664,7 +675,7 @@ $ CN_AGENT_ID=agent-2 cn release t-b0ef6f --force --reason "agent-1 session died
 ok:released:t-b0ef6f
 ```
 
-**Ordering.** Every event this build writes carries the writer's clock as `at`
+**Ordering.** Every event cn 0.10 writes carries the writer's clock as `at`
 (RFC 3339, milliseconds, `Z`) and a random 128-bit `nonce` (lowercase hex). The
 fold orders claims, releases, renewals, completions, field updates, links and
 placements by `(at, nonce)`, never by arrival, so every replica holding the same
@@ -735,19 +746,19 @@ Links:
 ## Compatibility with cn 0.9.3
 
 cn 0.9.3 (the release on crates.io) keeps listing, readying and showing a store
-written by this build. Every addition is a new payload field or a new `task.*`
+written by cn 0.10. Every addition is a new payload field or a new `task.*`
 / `workflow.*` event type, and 0.9.3 ignores both. 0.9.3 shows goals and bets
 as epics and does not see leases, links or placements. In a cross-machine race
 between two steals, or a steal racing a late renewal, a 0.9.3 reader can name a
-different holder than this build; outside a race both agree. Claims written by
+different holder than cn 0.10; outside a race both agree. Claims written by
 0.9.3 carry no lease and never go stale.
 
 `scripts/compat-0.9.3.sh [path/to/new/cn]` installs 0.9.3 into a cache dir,
-writes a store with this build (levels, links, a leased claim, a renewal, an
+writes a store with cn 0.10 (levels, links, a leased claim, a renewal, an
 edit), adds writes from 0.9.3 on top, and checks that both versions agree on
 status, holder and parent for every record.
 
-Reads are tolerant. An enum value this build does not know reads as a fallback
+Reads are tolerant. An enum value cn 0.10 does not know reads as a fallback
 and prints one warning per distinct value to stderr:
 
 ```
@@ -888,7 +899,7 @@ All state is derived from these events:
 | `task.archived` | `cn archive` |
 | `task.unarchived` | `cn unarchive` |
 
-Payload fields this build adds to existing events. cn 0.9.3 ignores them.
+Payload fields cn 0.10 adds to existing events. cn 0.9.3 ignores them.
 
 | Field | On | Meaning |
 |-------|----|---------|
@@ -907,18 +918,37 @@ applies when the record is open, the release when it is in progress.
 ## Quality Gates
 
 ```bash
-cargo fmt --check             # Formatting
-cargo clippy -- -D warnings   # Lints (zero warnings)
-cargo test                    # 35 tests across 3 suites
+cargo fmt --check                            # Formatting
+cargo clippy --locked --all-targets -- -D warnings   # Lints (zero warnings)
+cargo test --locked                          # 351 tests: 187 unit + 164 in 18 suites
+scripts/compat-0.9.3.sh target/debug/cn      # Mixed-version store against cn 0.9.3
 ```
 
 ### Test suites
 
+Counts from `cargo test --locked` on cn 0.10.0.
+
 | Suite | Tests | What it covers |
 |-------|-------|----------------|
-| `task_lifecycle` | 11 | Create, claim, done, approve, dependencies, epics, archiving, timeline |
-| `config` | 9 | Config parsing, defaults, TOML roundtrip, mode handling, file loading |
+| unit (`src/`) | 187 | Domain rules (levels, bets, lifecycle fold, links, order keys, tolerant reads), filters, projections, agent id, sync git, web tree |
+| `task_lifecycle` | 21 | Create, claim, release, done, approve, dependencies, epics, reparent, ID collisions, timeline |
 | `sync_state` | 15 | CoreBackend (embedded + remote), projections, entity filtering, dedup (UUID + metadata), sync state roundtrip, workspace init |
+| `bet` | 15 | `cn bet place` / `withdraw`, the guard checks, read-time placement |
+| `leases` | 14 | Lease bounds, config and flag, cascade leases, writer clock, web API claims |
+| `lease_commands` | 12 | `cn renew`, `cn release --force`, `cn claim --steal`, stale views, `cn list --level/--confidence` (built binary) |
+| `roadmap` | 12 | `cn roadmap` tree, unanchored list, TOON/JSON/human renderers, built binary |
+| `levels` | 11 | Levels, confidence and the level rules on create, edit and reparent |
+| `config` | 9 | Config parsing, defaults, TOML roundtrip, mode handling, file loading |
+| `remote_auth` | 8 | `[sync]` client key settings and the bearer assertion |
+| `roadmap_web` | 8 | The `cn serve` roadmap tab and escaping in every web partial |
+| `links` | 7 | `cn link add` / `remove` and links in `cn show` |
+| `convergence` | 6 | Steal, renewal, release and done races converge on every replica |
+| `toon_escaping` | 6 | TOON escape contract and round trip through the CLI |
+| `claim_plan` | 4 | `cn claim` on a held or done task names the reason |
+| `fold_warnings` | 4 | Fold-dropped payload fields reported on stderr, JSON and web |
+| `live_reload` | 4 | Live-reload subscription path |
+| `terminal_sanitizer` | 4 | Control characters sanitized before the terminal |
+| `tolerant_reads` | 4 | Unknown enum values read with a fallback and one warning |
 
 ## Acknowledgments
 

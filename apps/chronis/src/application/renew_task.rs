@@ -16,6 +16,12 @@ pub async fn renew_tasks(
     agent_id: &str,
 ) -> Result<Vec<(String, WriterTime)>, ChronError> {
     let root = repo.get_task(target)?;
+    if root.status != TaskStatus::InProgress || root.claimed_by.is_none() {
+        return Err(ChronError::RenewNotClaimed {
+            id: target.to_string(),
+            status: root.status.to_string(),
+        });
+    }
     let holds =
         |t: &Task| t.status == TaskStatus::InProgress && t.claimed_by.as_deref() == Some(agent_id);
     if !holds(&root) {

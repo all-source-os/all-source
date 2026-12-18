@@ -30,9 +30,10 @@ use crate::domain::{
           cn task edit <id>        Edit a task (--title, -d desc, --append-description, -p, -t,\n  \
                                    --level, --confidence, --clear-level, --clear-confidence, --force)\n  \
           cn task reparent <id>    Move under a new parent (<new_parent> or --root, --force)\n  \
-          cn list [filters]        List tasks (--status, --priority, --type, --claimed-by,\n  \
-                                   --unclaimed, --parent [--depth all], --no-blockers,\n  \
-                                   --archived, --all, --format toon|json|tsv|table)\n  \
+          cn list [filters]        List tasks (--status, --priority, --type, --level, --confidence,\n  \
+                                   --claimed-by, --unclaimed, --parent [--depth all],\n  \
+                                   --no-blockers, --stale, --archived, --all,\n  \
+                                   --format toon|json|tsv|table)\n  \
           cn ready                 Open + unblocked tasks (--stale appends expired claims)\n  \
           cn show <id>             Task detail + event timeline\n  \
           cn claim <id>            Claim task (--cascade, --lease <secs>, --steal)\n  \
@@ -340,6 +341,14 @@ pub struct ListArgs {
     /// Filter by type — comma-separated, OR'd (e.g. bug,feature)
     #[arg(short = 't', long = "type", value_delimiter = ',')]
     pub task_type: Vec<TaskType>,
+
+    /// Filter by roadmap level — comma-separated, OR'd (goal, bet)
+    #[arg(long, value_delimiter = ',')]
+    pub level: Vec<Level>,
+
+    /// Filter by confidence — comma-separated, OR'd (rock, sand, water)
+    #[arg(long, value_delimiter = ',')]
+    pub confidence: Vec<Confidence>,
 
     /// Only tasks claimed by this agent label (e.g. human, claude:f132c66c)
     #[arg(long, value_name = "AGENT")]

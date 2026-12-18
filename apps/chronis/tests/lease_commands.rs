@@ -271,10 +271,146 @@ fn renew_by_non_holder_is_refused_naming_holder_and_expiry() {
     let (after, timeline) = ws.show(&id, "alice");
     assert_eq!(after["lease_renewed_at"], before["lease_renewed_at"]);
     assert!(!timeline.iter().any(|t| t == "workflow.lease.renewed"));
+}
 
+#[test]
+fn renew_of_unclaimed_or_unleased_record_names_the_reason() {
+    let ws = Ws::new();
     let open = ws.create("open");
     let err = ws.fails(&["renew", &open], "alice");
-    assert!(err.contains("nobody"), "{err}");
+    assert!(
+        err.contains(&format!(
+            "task {open} is open, not claimed: nothing to renew"
+        )),
+        "{err}"
+    );
+    assert!(err.contains(&format!("cn claim {open}")), "{err}");
+    assert!(!err.contains("nobody"), "{err}");
+    assert!(!err.contains("never"), "{err}");
+
+    let unleased = ws.create("unleased");
+    ws.ok(&["claim", &unleased, "--lease", "0"], "alice");
+    let err = ws.fails(&["renew", &unleased], "alice");
+    assert!(
+        err.contains(&format!("task {unleased} has no leased claim to renew")),
+        "{err}"
+    );
+}
+
+#[test]
+fn list_filters_by_level_and_confidence() {
+    let ws = Ws::new();
+    let make = |args: &[&str]| {
+        let out = ws.ok(&[&["task", "create"], args].concat(), "setup");
+        out.trim_end().split(':').nth(2).unwrap().to_string()
+    };
+    let goal = make(&["goal", "--level", "goal", "--confidence", "rock"]);
+    let rock = make(&[
+        "rock bet",
+        "--level",
+        "bet",
+        "--confidence",
+        "rock",
+        "--parent",
+        &goal,
+    ]);
+    let sand = make(&[
+        "sand bet",
+        "--level",
+        "bet",
+        "--confidence",
+        "sand",
+        "--parent",
+        &goal,
+    ]);
+    let water = make(&[
+        "water epic",
+        "-t",
+        "epic",
+        "--confidence",
+        "water",
+        "--parent",
+        &sand,
+    ]);
+    let plain = ws.create("plain");
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    let ids = |args: &[&str]| -> Vec<String> {
+        sorted(
+            rows(&ws.ok(&[&["list"], args].concat(), "alice"))
+                .into_iter()
+                .map(|r| r[0].clone())
+                .collect(),
+        )
+    };
+
+    assert_eq!(ids(&["--level", "goal"]), vec![goal.clone()]);
+    assert_eq!(
+        ids(&["--level", "bet"]),
+        sorted(vec![rock.clone(), sand.clone()])
+    );
+    assert_eq!(
+        ids(&["--level", "goal,bet"]),
+        sorted(vec![goal.clone(), rock.clone(), sand.clone()])
+    );
+    assert_eq!(
+        ids(&["--level", "goal", "--level", "bet"]),
+        ids(&["--level", "goal,bet"])
+    );
+    assert_eq!(
+        ids(&["--confidence", "rock"]),
+        sorted(vec![goal.clone(), rock.clone()])
+    );
+    assert_eq!(
+        ids(&["--confidence", "sand,water"]),
+        sorted(vec![sand.clone(), water.clone()])
+    );
+    assert_eq!(
+        ids(&["--level", "bet", "--confidence", "rock"]),
+        vec![rock.clone()]
+    );
+    assert_eq!(
+        ids(&["--level", "bet", "--confidence", "water"]),
+        [] as [String; 0]
+    );
+    assert_eq!(
+        ids(&["--level", "bet", "--parent", &goal, "--confidence", "sand"]),
+        vec![sand.clone()]
+    );
+    assert!(!ids(&["--level", "goal,bet"]).contains(&plain));
+
+    let json = ws.ok(
+        &[
+            "list",
+            "--level",
+            "bet",
+            "--confidence",
+            "sand",
+            "--format",
+            "json",
+        ],
+        "alice",
+    );
+    let parsed: Value = serde_json::from_str(&json).unwrap();
+    let arr = parsed.as_array().unwrap();
+    assert_eq!(arr.len(), 1, "{json}");
+    assert_eq!(arr[0]["id"], sand.as_str());
+    assert_eq!(arr[0]["level"], "bet");
+    assert_eq!(arr[0]["confidence"], "sand");
+
+    let table = ws.ok(
+        &["list", "--confidence", "water", "--format", "table"],
+        "alice",
+    );
+    assert!(table.contains(&water), "{table}");
+    assert!(!table.contains(&sand), "{table}");
+
+    let err = ws.fails(&["list", "--level", "epic"], "alice");
+    assert!(err.contains("epic"), "{err}");
+    let err = ws.fails(&["list", "--confidence", "mud"], "alice");
+    assert!(err.contains("mud"), "{err}");
 }
 
 #[test]

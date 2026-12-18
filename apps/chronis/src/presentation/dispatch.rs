@@ -347,6 +347,8 @@ pub async fn dispatch(
                 statuses: args.status.clone(),
                 priorities: args.priority.clone(),
                 types: args.task_type.clone(),
+                levels: args.level.clone(),
+                confidences: args.confidence.clone(),
                 claimed_by: args.claimed_by.clone(),
                 claim_state,
                 parent: args.parent.clone(),
