@@ -22,7 +22,7 @@ fn signed_token(claims: &Claims, secret: &[u8], algorithm: &str) -> String {
 #[test]
 fn jwt_backend_preserves_hs256_compatibility_and_rejects_invalid_tokens() {
     let secret = b"synthetic-jwt-compatibility-secret";
-    let auth = AuthManager::new(std::str::from_utf8(secret).unwrap());
+    let auth = AuthManager::new(std::str::from_utf8(secret).unwrap()).unwrap();
     let claims = Claims::new(
         "synthetic-user".into(),
         "synthetic-tenant".into(),

@@ -468,7 +468,7 @@ async fn main() -> Result<()> {
         let mut mgr = match std::env::var("ALLSOURCE_JWT_SECRET") {
             Ok(secret) if !secret.is_empty() => {
                 tracing::info!("Using ALLSOURCE_JWT_SECRET for JWT validation");
-                AuthManager::new(&secret)
+                AuthManager::new(&secret)?
             }
             _ => {
                 tracing::warn!(

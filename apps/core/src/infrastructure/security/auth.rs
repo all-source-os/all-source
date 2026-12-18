@@ -236,15 +236,19 @@ pub struct AuthManager {
 }
 
 impl AuthManager {
-    /// Create new authentication manager
-    pub fn new(jwt_secret: &str) -> Self {
-        let encoding_key = EncodingKey::from_secret(jwt_secret.as_bytes());
-        let decoding_key = DecodingKey::from_secret(jwt_secret.as_bytes());
+    /// Create new authentication manager. Refuses an empty secret: HS256 over
+    /// an empty key would accept tokens anyone can mint.
+    pub fn new(jwt_secret: &str) -> Result<Self> {
+        let refuse = |e: jsonwebtoken::errors::Error| {
+            AllSourceError::InvalidInput(format!("JWT secret refused: {e}"))
+        };
+        let encoding_key = EncodingKey::from_secret(jwt_secret.as_bytes()).map_err(refuse)?;
+        let decoding_key = DecodingKey::from_secret(jwt_secret.as_bytes()).map_err(refuse)?;
 
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_issuer(&["allsource"]);
 
-        Self {
+        Ok(Self {
             encoding_key,
             decoding_key,
             validation,
@@ -252,7 +256,7 @@ impl AuthManager {
             api_keys: Arc::new(fast_dashmap()),
             username_index: Arc::new(fast_dashmap()),
             auth_repo: None,
-        }
+        })
     }
 
     /// Attach an event-sourced auth repository for durable API key storage.
@@ -515,7 +519,7 @@ impl Default for AuthManager {
     fn default() -> Self {
         use base64::{Engine as _, engine::general_purpose};
         let secret = general_purpose::STANDARD.encode(rand::random::<[u8; 32]>());
-        Self::new(&secret)
+        Self::new(&secret).expect("a random 32-byte secret is never empty")
     }
 }
 
@@ -591,8 +595,13 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_jwt_secret_is_refused() {
+        assert!(AuthManager::new("").is_err());
+    }
+
+    #[test]
     fn test_auth_manager() {
-        let auth = AuthManager::new("test_secret");
+        let auth = AuthManager::new("test_secret").unwrap();
 
         // Register user
         let user = auth
@@ -617,7 +626,7 @@ mod tests {
 
     #[test]
     fn test_api_key() {
-        let auth = AuthManager::new("test_secret");
+        let auth = AuthManager::new("test_secret").unwrap();
 
         let (api_key, key) = auth.create_api_key(
             "test-key".to_string(),

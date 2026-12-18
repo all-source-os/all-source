@@ -1289,7 +1289,7 @@ mod tests {
 
     #[test]
     fn test_auth_state_clone() {
-        let auth_manager = Arc::new(AuthManager::new("test-secret"));
+        let auth_manager = Arc::new(AuthManager::new("test-secret").unwrap());
         let state = AuthState { auth_manager };
         let cloned = state.clone();
         assert!(Arc::ptr_eq(&state.auth_manager, &cloned.auth_manager));

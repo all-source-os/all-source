@@ -85,7 +85,7 @@ use allsource_core::auth::{AuthManager, Role};
 use chrono::Duration;
 
 // Create auth manager
-let auth = AuthManager::new("your-secret-key");
+let auth = AuthManager::new("your-secret-key")?;
 
 // Register user
 let user = auth.register_user(
@@ -114,7 +114,7 @@ let claims = auth.validate_token(&token)?;
 ```rust
 // ✅ DO: Use strong, randomly generated secrets
 let secret = generate_random_string(64);
-let auth = AuthManager::new(&secret);
+let auth = AuthManager::new(&secret)?;
 
 // ✅ DO: Store tokens securely (httpOnly cookies)
 // ✅ DO: Use short expiration times for sensitive operations

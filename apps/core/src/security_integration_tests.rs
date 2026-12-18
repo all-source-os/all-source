@@ -35,7 +35,7 @@ use std::{net::IpAddr, str::FromStr};
 // ============================================================================
 
 fn setup_auth_manager() -> AuthManager {
-    AuthManager::new("test-secret-key-for-jwt-signing")
+    AuthManager::new("test-secret-key-for-jwt-signing").unwrap()
 }
 
 fn create_test_tenant_id() -> TenantId {

@@ -61,7 +61,7 @@ struct Harness {
 fn harness(search_state: impl FnOnce(Arc<EventSearch>) -> SearchApiState) -> Harness {
     let store = Arc::new(EventStore::new());
     let search = EventSearch::new(Arc::clone(&store)).unwrap();
-    let auth_manager = Arc::new(AuthManager::new("search-api-test-secret"));
+    let auth_manager = Arc::new(AuthManager::new("search-api-test-secret").unwrap());
     let (_, key_a) =
         auth_manager.create_api_key("a".into(), "tenant-a".into(), Role::ReadOnly, None);
     let (_, key_b) =
@@ -955,7 +955,7 @@ async fn query_embedding_never_blocks_the_async_worker() {
 #[tokio::test]
 async fn enrollment_starts_with_the_first_search_and_answers_index_building() {
     let h = harness(|s| SearchApiState::new(Some(s)));
-    let auth_manager = Arc::new(AuthManager::new("search-api-test-secret"));
+    let auth_manager = Arc::new(AuthManager::new("search-api-test-secret").unwrap());
     let (_, key_c) =
         auth_manager.create_api_key("c".into(), "tenant-c".into(), Role::ReadOnly, None);
     let app = Router::new()
@@ -995,7 +995,7 @@ async fn enrollment_starts_with_the_first_search_and_answers_index_building() {
 #[tokio::test]
 async fn enrollment_never_happens_for_a_mismatched_tenant() {
     let h = harness(|s| SearchApiState::new(Some(s)));
-    let auth_manager = Arc::new(AuthManager::new("search-api-test-secret"));
+    let auth_manager = Arc::new(AuthManager::new("search-api-test-secret").unwrap());
     let (_, key_c) =
         auth_manager.create_api_key("c".into(), "tenant-c".into(), Role::ReadOnly, None);
     let app = Router::new()
