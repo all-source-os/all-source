@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::toon::escape;
 use crate::{
-    application::roadmap::{RoadmapNode, RoadmapTree},
+    application::roadmap::{RoadmapNode, RoadmapTree, Unanchored},
     domain::{
         bet::is_placed,
         order_key::WriterTime,
@@ -51,15 +51,30 @@ fn toon_cells(node: &RoadmapNode) -> String {
     )
 }
 
-fn toon_rows(node: &RoadmapNode, depth: usize, out: &mut String) {
+/// `reason` is `None` in the goals table; in the unanchored table it is the
+/// entry's reasons on its own row and empty on its descendants.
+fn toon_rows(node: &RoadmapNode, depth: usize, reason: Option<&str>, out: &mut String) {
     out.push_str(&format!(
-        "{depth}|{}|{}\n",
+        "{depth}|{}|{}",
         toon_cells(node),
         placement(&node.task).unwrap_or("")
     ));
-    for c in &node.children {
-        toon_rows(c, depth + 1, out);
+    if let Some(r) = reason {
+        out.push('|');
+        out.push_str(&escape(r));
     }
+    out.push('\n');
+    for c in &node.children {
+        toon_rows(c, depth + 1, reason.map(|_| ""), out);
+    }
+}
+
+fn reasons(u: &Unanchored) -> String {
+    u.reasons
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 pub fn toon(tree: &RoadmapTree) -> String {
@@ -67,19 +82,15 @@ pub fn toon(tree: &RoadmapTree) -> String {
         "[depth|id|kind|title|confidence|status|claimed|stale|links|done|total|placement]\n",
     );
     for g in &tree.goals {
-        toon_rows(g, 0, &mut out);
+        toon_rows(g, 0, None, &mut out);
     }
     out.push_str(&format!("unanchored:{}\n", tree.unanchored.len()));
     if !tree.unanchored.is_empty() {
-        out.push_str("[id|kind|title|confidence|status|claimed|stale|links|done|total|reason]\n");
+        out.push_str(
+            "[depth|id|kind|title|confidence|status|claimed|stale|links|done|total|placement|reason]\n",
+        );
         for u in &tree.unanchored {
-            let reason = u
-                .reasons
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ");
-            out.push_str(&format!("{}|{}\n", toon_cells(&u.node), escape(&reason)));
+            toon_rows(&u.node, 0, Some(&reasons(u)), &mut out);
         }
     }
     out
@@ -140,23 +151,20 @@ fn json_node(node: &RoadmapNode) -> Value {
     Value::Object(m)
 }
 
-/// `warnings` are the read and fold warnings the command collected.
+/// `warnings` are the read warnings the command collected.
 pub fn json(tree: &RoadmapTree, warnings: &[String]) -> Value {
     let unanchored: Vec<Value> = tree
         .unanchored
         .iter()
         .map(|u| {
-            let mut m = json_row(&u.node);
-            m.insert(
-                "reasons".into(),
-                json!(
-                    u.reasons
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                ),
+            let mut v = json_node(&u.node);
+            v["reasons"] = json!(
+                u.reasons
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
             );
-            Value::Object(m)
+            v
         })
         .collect();
     json!({
@@ -216,13 +224,10 @@ pub fn human(tree: &RoadmapTree) -> Vec<String> {
         out.push(String::new());
         out.push("Unanchored:".to_string());
         for u in &tree.unanchored {
-            let reasons = u
-                .reasons
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("; ");
-            out.push(format!("  {} [{reasons}]", human_line(&u.node)));
+            out.push(format!("  {} [{}]", human_line(&u.node), reasons(u)));
+            for c in &u.node.children {
+                human_rows(c, 2, &mut out);
+            }
         }
     }
     out

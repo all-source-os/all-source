@@ -44,7 +44,6 @@ impl fmt::Display for UnanchoredReason {
 
 #[derive(Debug, Clone)]
 pub struct Unanchored {
-    /// Always without children.
     pub node: RoadmapNode,
     pub reasons: Vec<UnanchoredReason>,
 }
@@ -208,14 +207,17 @@ impl<'a> Index<'a> {
         node
     }
 
+    /// Each entry carries its rule-abiding subtree; an unanchored descendant
+    /// gets its own entry instead, so every record shows once.
     fn unanchored_rows(&self, keep: impl Fn(&str) -> bool) -> Vec<Unanchored> {
+        let mut seen = HashSet::new();
         self.order
             .iter()
             .filter(|t| keep(&t.id))
             .filter_map(|t| {
                 let reasons = self.unanchored.get(t.id.as_str())?;
                 Some(Unanchored {
-                    node: self.leaf(t),
+                    node: self.node(t, &mut seen),
                     reasons: reasons.clone(),
                 })
             })

@@ -149,6 +149,7 @@ fn roadmap_unanchored_lists_forced_bet_epic_without_goal_and_levelled_non_epic()
         .unwrap()
         .node;
     assert_eq!((loose.done, loose.total), (0, 1));
+    assert_eq!(ids(&loose.children), ["t-loose-child"]);
 }
 
 #[test]
@@ -257,11 +258,11 @@ fn roadmap_toon_has_a_depth_column_and_escapes_titles() {
     assert_eq!(lines[6], "1|t-b1|bet|t-b1|rock|open||-|0|0|1|candidate");
     assert!(lines.contains(&"unanchored:1"), "{out}");
     assert!(
-        lines.contains(&"[id|kind|title|confidence|status|claimed|stale|links|done|total|reason]"),
+        lines.contains(&"[depth|id|kind|title|confidence|status|claimed|stale|links|done|total|placement|reason]"),
         "{out}"
     );
     assert!(
-        lines.contains(&"t-forced|bet|t-forced|rock|open||-|0|0|0|rule 2: a bet's parent is a goal; no goal ancestor"),
+        lines.contains(&"0|t-forced|bet|t-forced|rock|open||-|0|0|0|candidate|rule 2: a bet's parent is a goal; no goal ancestor"),
         "{out}"
     );
 }
@@ -325,6 +326,74 @@ fn roadmap_human_output_indents_by_depth() {
     assert!(
         lines.contains(&"  t-loose [epic] t-loose (open, 0/0 done) [no goal ancestor]".to_string()),
         "{lines:?}"
+    );
+}
+
+fn json_ids(nodes: &Value, out: &mut Vec<String>) {
+    for n in nodes.as_array().unwrap() {
+        out.push(n["id"].as_str().unwrap().to_string());
+        if let Some(children) = n.get("children") {
+            json_ids(children, out);
+        }
+    }
+}
+
+#[test]
+fn roadmap_every_record_appears_exactly_once_under_a_forced_goal() {
+    let mut forced_goal = goal("t-g");
+    forced_goal.parent = Some("t-e0".into());
+    let tasks = vec![
+        epic("t-e0", None),
+        forced_goal,
+        bet("t-b", Some("t-g"), false),
+        epic("t-e", Some("t-b")),
+        leaf("t-t", "t-e"),
+        leaf("t-t0", "t-e0"),
+    ];
+    let all = ["t-e0", "t-g", "t-b", "t-e", "t-t", "t-t0"];
+    let tree = build(&tasks, now());
+
+    let out = toon(&tree);
+    let toon_ids: Vec<&str> = out
+        .lines()
+        .filter(|l| !l.starts_with('[') && !l.starts_with("unanchored:"))
+        .filter_map(|l| l.split('|').nth(1))
+        .collect();
+    let v = json(&tree, &[]);
+    let mut json_seen = Vec::new();
+    json_ids(&v["goals"], &mut json_seen);
+    json_ids(&v["unanchored"], &mut json_seen);
+    let text = human(&tree);
+
+    for id in all {
+        let in_toon = toon_ids.iter().filter(|x| **x == id).count();
+        let in_json = json_seen.iter().filter(|x| *x == id).count();
+        let prefix = format!("{id} [");
+        let in_text = text
+            .iter()
+            .filter(|l| l.trim_start().starts_with(&prefix))
+            .count();
+        assert_eq!(
+            (in_toon, in_json, in_text),
+            (1, 1, 1),
+            "{id}\n{out}\n{v}\n{text:?}"
+        );
+    }
+
+    let g = tree
+        .unanchored
+        .iter()
+        .find(|u| u.node.task.id == "t-g")
+        .expect("forced goal is unanchored");
+    assert_eq!(ids(&g.node.children), ["t-b"]);
+    assert_eq!(ids(&g.node.children[0].children), ["t-e"]);
+    assert!(
+        out.contains("1|t-b|bet|t-b|rock|open||-|0|0|2|candidate|\n"),
+        "{out}"
+    );
+    assert!(
+        text.contains(&"    t-b [bet] t-b (open, 0/2 done, rock, candidate)".to_string()),
+        "{text:?}"
     );
 }
 
@@ -489,7 +558,7 @@ fn roadmap_binary_round_trip_in_a_temp_workspace() {
     assert_eq!(lines[6], "unanchored:1");
     assert_eq!(
         lines[8],
-        format!("{loose}|epic|Loose epic||open||-|0|0|0|no goal ancestor")
+        format!("0|{loose}|epic|Loose epic||open||-|0|0|0||no goal ancestor")
     );
 
     let scoped = ws.ok(&["--toon", "roadmap", "--goal", &goal]);
