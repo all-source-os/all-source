@@ -8,11 +8,18 @@ use super::{
 };
 
 /// Environment variables an agent runtime sets; any one present refuses check 4.
-pub const AGENT_MARKERS: [&str; 4] = [
+/// Only names a human terminal would not carry. `CODEX_SANDBOX` is absent when
+/// Codex runs unsandboxed, so its session and thread ids are listed too.
+pub const AGENT_MARKERS: [&str; 9] = [
     "CLAUDECODE",
     "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_CHILD_SESSION",
     "CN_AGENT_ID",
     "CODEX_SANDBOX",
+    "CODEX_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "AI_AGENT",
 ];
 
 /// What the guard reads from the process: terminals, environment, one typed line.

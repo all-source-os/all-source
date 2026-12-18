@@ -632,26 +632,44 @@ fn bet_binary_with_claudecode_and_no_terminal_refuses_at_check_3_first() {
     assert!(ws.bet_events(&bet).is_empty());
 }
 
-/// Under a pseudo-terminal from `script`, check 3 passes and check 4 names the marker.
 #[cfg(target_os = "macos")]
+fn script_args(cmd: &[&str]) -> Vec<String> {
+    ["-q", "/dev/null"]
+        .into_iter()
+        .chain(cmd.iter().copied())
+        .map(String::from)
+        .collect()
+}
+
+/// util-linux `script` runs `-c` through `/bin/sh` when `SHELL` is unset.
+#[cfg(target_os = "linux")]
+fn script_args(cmd: &[&str]) -> Vec<String> {
+    let quoted: Vec<String> = cmd
+        .iter()
+        .map(|a| format!("'{}'", a.replace('\'', r"'\''")))
+        .collect();
+    vec!["-qec".into(), quoted.join(" "), "/dev/null".into()]
+}
+
+/// Under a pseudo-terminal from `script`, check 3 passes and check 4 names the marker.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn bet_binary_on_a_terminal_with_claudecode_refuses_naming_it() {
+    let script = Path::new("/usr/bin/script");
+    if !script.exists() {
+        eprintln!(
+            "skipped: {} not found; no pseudo-terminal to test check 4",
+            script.display()
+        );
+        return;
+    }
     let ws = Ws::new();
     let (_, bet) = ws.goal_and_bet();
     let out = NamedTempFile::new_in(ws.dir.path()).unwrap();
     let cn = env!("CARGO_BIN_EXE_cn");
     let mut child = OwnedChild(
-        Command::new("/usr/bin/script")
-            .args([
-                "-q",
-                "/dev/null",
-                cn,
-                "--timeout",
-                "15",
-                "bet",
-                "place",
-                &bet,
-            ])
+        Command::new(script)
+            .args(script_args(&[cn, "--timeout", "15", "bet", "place", &bet]))
             .current_dir(ws.dir.path())
             .env_clear()
             .env("RUST_LOG", "off")

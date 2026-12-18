@@ -205,6 +205,42 @@ fn check_4_names_each_agent_marker_and_how_to_unset_it() {
     }
 }
 
+fn assert_refuses_at_check_4(marker: &'static str) {
+    let mut p = Fake {
+        env: vec![(marker, "1")],
+        ..Fake::human("t-bet")
+    };
+    let r = place(Some(&bet()), Some(&goal()), &mut p);
+    assert_eq!(r.check, BetCheck::AgentMarker, "{marker}");
+    assert!(r.to_string().contains(&format!("`unset {marker}`")), "{r}");
+    assert!(p.shown.is_empty(), "prompt shown before check 4 passed");
+}
+
+#[test]
+fn check_4_refuses_claude_code_entrypoint() {
+    assert_refuses_at_check_4("CLAUDE_CODE_ENTRYPOINT");
+}
+
+#[test]
+fn check_4_refuses_claude_code_child_session() {
+    assert_refuses_at_check_4("CLAUDE_CODE_CHILD_SESSION");
+}
+
+#[test]
+fn check_4_refuses_codex_session_id() {
+    assert_refuses_at_check_4("CODEX_SESSION_ID");
+}
+
+#[test]
+fn check_4_refuses_codex_thread_id() {
+    assert_refuses_at_check_4("CODEX_THREAD_ID");
+}
+
+#[test]
+fn check_4_refuses_ai_agent() {
+    assert_refuses_at_check_4("AI_AGENT");
+}
+
 #[test]
 fn an_empty_marker_still_counts_as_set() {
     let mut p = Fake {
