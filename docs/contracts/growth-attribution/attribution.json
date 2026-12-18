@@ -1,0 +1,47 @@
+{
+  "$comment": "ADR-027 attribution allowlist. Mirrored by apps/control-plane/growth_attribution.go and apps/web/src/lib/growth-attribution.ts; each side has a parity test against this file. ai_referral equals the AI_SURFACES ids in apps/web/src/lib/geo-referrers.ts (asserted by apps/web/src/__tests__/growth-attribution.test.ts). A value outside these sets is dropped, never an error.",
+  "version": 1,
+  "fields": {
+    "campaign_source": {
+      "enum": [
+        "wolventech.com",
+        "decebaldobrica.com",
+        "github",
+        "linkedin",
+        "x",
+        "reddit",
+        "youtube",
+        "substack",
+        "beehiiv"
+      ]
+    },
+    "campaign_medium": {
+      "enum": ["community", "creator", "newsletter", "organic-social", "play", "portfolio"]
+    },
+    "campaign_name": {
+      "pattern": "^(product_directory|allsource_[0-9]{4}-[0-9]{2})$"
+    },
+    "campaign_content": {
+      "enum": ["allsource_product", "allsource_proof"]
+    },
+    "ai_referral": {
+      "enum": [
+        "chatgpt.com",
+        "perplexity.ai",
+        "claude.ai",
+        "gemini.google.com",
+        "copilot.microsoft.com",
+        "you.com",
+        "phind.com",
+        "grok.com",
+        "deepseek.com",
+        "mistral.ai",
+        "poe.com"
+      ]
+    },
+    "discovery_source": {
+      "$ref": "../geo-events/discovery-sources.json",
+      "path": "sources[].id"
+    }
+  }
+}
