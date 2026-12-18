@@ -15,7 +15,7 @@ use crate::domain::{
     task::{Level, Link, Task},
 };
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('|', "\\|")
         .replace('\n', "\\n")
@@ -89,8 +89,14 @@ pub fn task_detail(detail: &TaskDetail) -> String {
     if let Some(level) = t.level {
         out.push_str(&format!("level:{level}\n"));
     }
+    if let Some(ref raw) = t.level_raw {
+        out.push_str(&format!("level_raw:{}\n", escape(raw)));
+    }
     if let Some(confidence) = t.confidence {
         out.push_str(&format!("confidence:{confidence}\n"));
+    }
+    if let Some(ref raw) = t.confidence_raw {
+        out.push_str(&format!("confidence_raw:{}\n", escape(raw)));
     }
     if t.level == Some(Level::Bet) {
         if let Some(ref by) = t.bet_placed_by {

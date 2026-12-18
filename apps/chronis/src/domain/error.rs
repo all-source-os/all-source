@@ -95,6 +95,9 @@ pub enum ChronError {
         violations: Vec<(String, crate::domain::levels::LevelRule)>,
     },
 
+    #[error("task {0} is not a goal; `cn roadmap --goal` takes a record with level goal")]
+    NotAGoal(String),
+
     #[error("{0}")]
     BetGuard(crate::domain::bet::BetRefusal),
 

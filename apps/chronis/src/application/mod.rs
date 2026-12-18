@@ -15,5 +15,6 @@ pub mod release_task;
 pub mod remove_dependency;
 pub mod renew_task;
 pub mod reparent_task;
+pub mod roadmap;
 pub mod sync_git;
 pub mod sync_http;

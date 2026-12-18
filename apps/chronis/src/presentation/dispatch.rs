@@ -8,7 +8,7 @@ use crate::{
         create_task, edit_task,
         filter_tasks::{self, ArchivedScope, ClaimState, TaskFilter},
         get_task, link_task, list_tasks, migrate_beads, release_task, remove_dependency,
-        renew_task, reparent_task, sync_http,
+        renew_task, reparent_task, roadmap, sync_http,
     },
     domain::{
         error::ChronError,
@@ -26,11 +26,11 @@ use crate::{
     presentation::{
         cli::{
             ArchiveArgs, BetCommands, Command, DepCommands, Depth, LinkCommands, OutputFormat,
-            PrimeArgs, PrimeCommands, TaskCommands,
+            PrimeArgs, PrimeCommands, RoadmapFormat, TaskCommands,
         },
         output::{print_task_json, print_task_table, print_task_tsv},
         presence::TerminalPresence,
-        toon,
+        roadmap as render_roadmap, toon,
     },
 };
 
@@ -395,8 +395,14 @@ pub async fn dispatch(
                 if let Some(level) = task.level {
                     outln!("Level: {level}");
                 }
+                if let Some(ref raw) = task.level_raw {
+                    outln!("Stored level: {raw}");
+                }
                 if let Some(confidence) = task.confidence {
                     outln!("Confidence: {confidence}");
+                }
+                if let Some(ref raw) = task.confidence_raw {
+                    outln!("Stored confidence: {raw}");
                 }
                 if task.level == Some(crate::domain::task::Level::Bet) {
                     match (&task.bet_placed_by, &task.bet_unplaced_reason) {
@@ -688,6 +694,31 @@ pub async fn dispatch(
                         print!("{}", toon::action("withdrawn", &a.id));
                     } else {
                         outln!("Withdrew bet {} (by {human})", a.id);
+                    }
+                }
+            }
+        }
+        Command::Roadmap(args) => {
+            let tree = roadmap::roadmap(repo, args.goal.as_deref())?;
+            let format = args.format.unwrap_or(if toon_mode {
+                RoadmapFormat::Toon
+            } else {
+                RoadmapFormat::Text
+            });
+            match format {
+                RoadmapFormat::Toon => print!("{}", render_roadmap::toon(&tree)),
+                RoadmapFormat::Json => {
+                    let warnings: Vec<String> =
+                        repo.warnings().iter().map(ToString::to_string).collect();
+                    let value = render_roadmap::json(&tree, &warnings);
+                    match serde_json::to_string_pretty(&value) {
+                        Ok(s) => println!("{s}"),
+                        Err(e) => errln!("error: failed to serialize the roadmap: {e}"),
+                    }
+                }
+                RoadmapFormat::Text => {
+                    for line in render_roadmap::human(&tree) {
+                        outln!("{line}");
                     }
                 }
             }

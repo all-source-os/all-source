@@ -45,6 +45,7 @@ use crate::domain::{
           cn dep add|remove        Manage blockers\n  \
           cn link add|remove       Link a task to a repo file or https URL (--kind)\n  \
           cn bet place|withdraw    Place a rock bet / withdraw it (--reason); human at a terminal only\n  \
+          cn roadmap               Goals → bets → epics → tasks + unanchored (--goal, --format toon|json|text)\n  \
           cn sync                  Sync events with remote Core\n  \
           cn tui                   Interactive TUI\n  \
           cn serve                 Web viewer\n\n\
@@ -120,6 +121,9 @@ pub enum Command {
 
     /// Place or withdraw a rock bet; a person at a terminal only
     Bet(BetArgs),
+
+    /// The tree from goals through bets and epics to tasks, plus unanchored records
+    Roadmap(RoadmapArgs),
 
     /// Migrate issues from .beads/ to chronis
     MigrateBeads(MigrateBeadsArgs),
@@ -380,6 +384,27 @@ pub struct ListArgs {
     /// Output format (overrides the global --toon flag)
     #[arg(long, value_enum)]
     pub format: Option<OutputFormat>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RoadmapFormat {
+    /// One table with a depth column, then the unanchored table
+    Toon,
+    /// Nested goals, unanchored records and warnings
+    Json,
+    /// Indented tree
+    Text,
+}
+
+#[derive(clap::Args)]
+pub struct RoadmapArgs {
+    /// Only this goal's subtree
+    #[arg(long, value_name = "ID")]
+    pub goal: Option<String>,
+
+    /// Output format (overrides the global --toon flag)
+    #[arg(long, value_enum)]
+    pub format: Option<RoadmapFormat>,
 }
 
 #[derive(clap::Args)]
