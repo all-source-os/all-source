@@ -105,6 +105,11 @@ t-abc3|task|Write integration tests|p2|done|agent-2|||false|-
 | `cn done <id> --toon` | "Completed task t-abc1" | `ok:done:t-abc1` |
 | `cn task create --toon` | "Created task t-abc1: Title" | `created:task:t-abc1:Title` |
 | `cn archive --toon` | "Archived task t-abc1" | `ok:archived:t-abc1` |
+| `cn renew <id> --toon` | "Renewed task t-abc1; lease expires at …" | `ok:renewed:t-abc1:<expiry, epoch seconds>` |
+| `cn claim <id> --steal --toon` | "Stole task t-abc1 from agent-1 …" | `ok:stolen:t-abc1:agent-1` |
+| `cn link add/remove --toon` | "Linked task t-abc1 to …" | `ok:linked:t-abc1` / `ok:unlinked:t-abc1` |
+| `cn bet place/withdraw --toon` | "Placed bet t-abc1 (by …)" | `ok:bet:t-abc1` / `ok:withdrawn:t-abc1` |
+| `cn roadmap --toon` | Indented tree | one table with a `depth` column, then `unanchored:<n>` and its table |
 
 ### Escaping
 
@@ -141,12 +146,21 @@ Compare to JSON-based tools where the same loop burns ~200+ tokens on structural
 |---------|-------|-------------|
 | `cn init` | | Initialize a `.chronis/` workspace in the current directory |
 | `cn task create <title>` | | Create a task (see flags below) |
-| `cn list [--status=open]` | `cn ls` | List tasks, optionally filtered by status |
-| `cn ready` | `cn r` | Show tasks that are open and unblocked |
-| `cn show <id>` | `cn s` | Task details, children, and event timeline |
-| `cn claim <id>` | `cn c` | Claim a task (uses `CN_AGENT_ID` env var, defaults to "human") |
-| `cn task reparent <id> <parent>` | | Move a task under a new parent (`--root` detaches, `--force` clears warnings) |
+| `cn task edit <id>` | | Edit title, description, priority, type, `--level`, `--confidence`; `--clear-level`, `--clear-confidence`; `--force` records a level-rule break |
+| `cn list [--status=open]` | `cn ls` | List tasks, optionally filtered by status; `--stale` keeps only expired leases |
+| `cn ready [--stale]` | `cn r` | Show tasks that are open and unblocked; `--stale` appends expired claims |
+| `cn show <id>` | `cn s` | Task details, links, lease, children, and event timeline |
+| `cn claim <id> [--lease <secs>]` | `cn c` | Claim a task with a lease (uses `CN_AGENT_ID` env var, defaults to "human") |
+| `cn claim <id> --steal` | | Take over a claim whose lease has expired |
+| `cn renew <id> [--cascade]` | | Renew the lease on a claim you hold |
+| `cn task reparent <id> <parent>` | | Move a task under a new parent (`--root` detaches, `--force` clears warnings and level-rule breaks) |
 | `cn release <id> [--reason=...]` | | Hand a claimed task back to the pool (status returns to open, claim cleared) |
+| `cn release <id> --force --reason=...` | | Release another actor's live leased claim |
+| `cn link add <id> <target> [--kind]` | | Link a task to a repo file or an `https` URL |
+| `cn link remove <id> <target>` | | Remove a link |
+| `cn bet place <id>` | | Place a rock bet; a person at a terminal only |
+| `cn bet withdraw <id> --reason=...` | | Withdraw a placed bet; a person at a terminal only |
+| `cn roadmap [--goal <id>]` | | Goals, bets, epics and tasks, plus unanchored records (`--format toon\|json\|text`) |
 | `cn done <id> [--reason=...]` | `cn d` | Mark a task as done |
 | `cn approve <id>` | | Approve a task |
 | `cn archive <ids...>` | | Archive tasks (hide from default listings) |
@@ -161,9 +175,12 @@ All commands accept `--toon` for agent-optimized output.
 ```bash
 cn task create "Title" \
   -p p1 \                    # Priority: p0 (critical), p1, p2 (default), p3
-  --type=epic \              # Type: task (default), epic, bug, feature
+  --type=epic \              # Type: task (default; epic with --level), epic, bug, feature
   --parent=<id> \            # Parent task ID (for hierarchy under epics)
   --blocked-by=<id1>,<id2> \ # Tasks that block this one
+  --level=bet \              # Roadmap level: goal, bet
+  --confidence=sand \        # Confidence: rock, sand, water
+  --force \                  # Record despite a level-rule break
   -d "Description text"      # Description
 ```
 
@@ -289,6 +306,10 @@ cn serve [--port=3905]        # Embedded web viewer (Axum + HTMX)
 cn serve --open               # Auto-open browser
 ```
 
+`cn serve` has a Roadmap tab (`/roadmap`) over the same tree as `cn roadmap`. A link
+renders as an anchor only when its target passes the `https` URL check at render time;
+any other target renders as text.
+
 ### Migration from beads_rust
 
 One command migrates your existing beads issues to chronis — preserving IDs, status, priorities, dependencies, and parent-child relationships:
@@ -299,6 +320,447 @@ cn migrate-beads --beads-dir=/path/to/.beads
 ```
 
 Both `.beads/` and `.chronis/` can coexist during transition. Nothing is deleted.
+
+## Roadmap: goals, bets and confidence
+
+A record can carry a **level** and a **confidence**. Both are optional; a record
+without them behaves as before.
+
+| Level | Meaning | Parent |
+|-------|---------|--------|
+| `goal` | An outcome | none, or another goal |
+| `bet` | A shaped piece of work for one goal | a goal |
+
+Confidence says how well the work is understood, never how long it takes:
+
+| Confidence | State | Next step |
+|------------|-------|-----------|
+| `rock` | Understood; the unknowns are named | Can be bet |
+| `sand` | Scope will move once work starts | Shape it first |
+| `water` | Unmapped | Spike it first |
+
+### Level rules
+
+Checked on `cn task create`, `cn task reparent` and `cn task edit --level/--type`:
+
+1. A goal's parent is none or a goal.
+2. A bet's parent is a goal.
+3. A goal's children are goals or bets.
+4. A record with a level has type `epic`.
+
+A write that breaks a rule is refused with the rule's text. `--force` records it
+anyway; `cn roadmap` then lists the record under "unanchored". With `--level` and
+no `--type`, `cn task create` makes an epic. `cn task reparent` does not warn
+about a nested epic or a non-epic parent when the move satisfies the level
+rules (a bet under a goal, an epic under a bet).
+
+```bash
+$ cn task create "Cut onboarding time" --level goal --toon
+created:epic:t-a9b100:Cut onboarding time
+$ cn task create "Self-serve workspace setup" --level bet --confidence sand --parent t-a9b100 --toon
+created:epic:t-b1a988:Self-serve workspace setup
+$ cn task create "Setup wizard" -t epic --parent t-b1a988 --toon
+created:epic:t-389127:Setup wizard
+$ cn task create "Wizard step 1" --parent t-389127 --toon
+created:task:t-882246:Wizard step 1
+
+$ cn task create "Loose task" --parent t-a9b100 --toon
+Error: refusing the new record: it breaks the level rules; pass --force to record it anyway:
+  - the new record: rule 3: a goal's children are goals or bets
+$ cn task create "Loose task" --parent t-a9b100 --force --toon
+created:task:t-bb9b9e:Loose task
+
+$ cn task edit t-389127 --level bet
+Error: refusing t-389127: it breaks the level rules; pass --force to record it anyway:
+  - t-389127: rule 2: a bet's parent is a goal
+```
+
+`cn task edit` sets or clears the fields; each edit is one `task.updated`:
+
+```bash
+$ cn task edit t-b1a988 --confidence rock --toon
+ok:edited:t-b1a988
+$ cn task edit t-882246 --confidence water --toon
+ok:edited:t-882246
+$ cn task edit t-882246 --clear-confidence --toon
+ok:edited:t-882246
+```
+
+`--clear-level` removes the level. `--level` conflicts with `--clear-level`, and
+`--confidence` with `--clear-confidence`.
+
+### `cn roadmap`
+
+`cn roadmap` prints the tree from goals through bets (placed first, then
+candidates) and epics to tasks. Each row shows the level or type, title,
+status, done/total of its descendants, confidence, placement, claim holder,
+stale flag and link count, where they apply.
+
+The roadmap is goal-anchored. A standalone task with no goal ancestor is not on
+it; `cn list` shows it. A record goes under "unanchored" when it breaks a level
+rule at read time, or when it is a bet or an epic with no goal ancestor. Each
+unanchored entry carries its subtree, so the tasks under an orphan epic appear
+with it.
+
+```bash
+$ cn task create "Standalone chore" --toon
+created:task:t-b0ef6f:Standalone chore
+$ cn task create "Orphan epic" -t epic --toon
+created:epic:t-675c62:Orphan epic
+$ cn task create "Orphan epic task" --parent t-675c62 --toon
+created:task:t-eb46ec:Orphan epic task
+$ cn claim t-882246 --lease 60
+Claimed task t-882246 (agent: claude:26d74817)
+# agent-1 claims t-eb46ec (see Leased claims); t-b1a988 has two links (see Links)
+
+$ cn roadmap
+t-a9b100 [goal] Cut onboarding time (open, 0/4 done)
+  t-b1a988 [bet] Self-serve workspace setup (open, 0/2 done, rock, candidate, 2 links)
+    t-389127 [epic] Setup wizard (open, 0/1 done)
+      t-882246 [task] Wizard step 1 (in-progress, 0/0 done, held by claude:26d74817)
+
+Unanchored:
+  t-bb9b9e [task] Loose task (open, 0/0 done) [rule 3: a goal's children are goals or bets]
+  t-675c62 [epic] Orphan epic (open, 0/1 done) [no goal ancestor]
+    t-eb46ec [task] Orphan epic task (in-progress, 0/0 done, held by agent-1)
+```
+
+`t-b0ef6f` is not on the roadmap. With `--toon` (or `--format toon`) the tree is
+one table with a `depth` column, followed by `unanchored:<count>` and a table
+with a `reason` column:
+
+```
+$ cn roadmap --toon
+[depth|id|kind|title|confidence|status|claimed|stale|links|done|total|placement]
+0|t-a9b100|goal|Cut onboarding time||open||-|0|0|4|
+1|t-b1a988|bet|Self-serve workspace setup|rock|open||-|2|0|2|candidate
+2|t-389127|epic|Setup wizard||open||-|0|0|1|
+3|t-882246|task|Wizard step 1||in-progress|claude:26d74817|no|0|0|0|
+unanchored:2
+[depth|id|kind|title|confidence|status|claimed|stale|links|done|total|placement|reason]
+0|t-bb9b9e|task|Loose task||open||-|0|0|0||rule 3: a goal's children are goals or bets
+0|t-675c62|epic|Orphan epic||open||-|0|0|1||no goal ancestor
+1|t-eb46ec|task|Orphan epic task||in-progress|agent-1|no|0|0|0||
+```
+
+`--format json` nests the same tree under `goals` and `unanchored` and adds a
+`warnings` array (read and fold warnings, see [Compatibility](#compatibility-with-cn-093)).
+`--goal <id>` limits the tree, and the unanchored list, to one goal's subtree:
+
+```
+$ cn roadmap --goal t-a9b100 --format json
+{
+  "goals": [
+    {
+      "children": [ ... ],
+      "claimed_by": null,
+      "confidence": null,
+      "done": 0,
+      "id": "t-a9b100",
+      "level": "goal",
+      "links": 0,
+      "stale": null,
+      "status": "open",
+      "title": "Cut onboarding time",
+      "total": 4,
+      "type": "epic"
+    }
+  ],
+  "unanchored": [
+    {
+      "children": [],
+      ...
+      "id": "t-bb9b9e",
+      "reasons": [
+        "rule 3: a goal's children are goals or bets"
+      ],
+      ...
+    }
+  ],
+  "warnings": []
+}
+
+$ cn roadmap --goal t-b1a988
+Error: task t-b1a988 is not a goal; `cn roadmap --goal` takes a record with level goal
+```
+
+The Roadmap tab in `cn serve` shows the same tree.
+
+## Betting
+
+A bet is a **candidate** until a person places it with `cn bet place`. Placing
+commits to the bet; it is the one roadmap write an agent cannot make through its
+own tool calls.
+
+```bash
+cn bet place <bet-id>                        # asks you to type the bet id
+cn bet withdraw <bet-id> --reason "<text>"   # asks you to type the bet id
+```
+
+Both commands run these checks in order and write nothing when one fails:
+
+1. **Record**: the record exists, is not done or archived, has level `bet`, and
+   its parent is a goal.
+2. **State**: for `place`, confidence is `rock` and the bet is not placed; for
+   `withdraw`, the bet is placed.
+3. **Terminal**: standard input and standard output are terminals.
+4. **Agent marker**: none of these environment variables is set:
+   `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`,
+   `CLAUDE_CODE_CHILD_SESSION`, `CN_AGENT_ID`, `CODEX_SANDBOX`,
+   `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `AI_AGENT`. The refusal names the
+   marker and how to unset it.
+5. **Confirmation**: the command prints the bet's id, title, goal and links,
+   then reads one line. It proceeds only when the line is exactly the bet id.
+
+At a terminal the prompt reads:
+
+```
+place bet <bet-id>: <bet title>
+  goal <goal-id>: <goal title>
+  link <target>
+Type the bet id to confirm:
+```
+
+Each refusal names the failed check. From an agent's shell (not a terminal):
+
+```bash
+$ cn bet place t-b1a988
+Error: refusing `cn bet place t-b1a988`: check 3 (terminal) failed: standard input is not a terminal; a person runs this in an interactive shell
+$ cn bet withdraw t-b1a988 --reason "scope moved"
+Error: refusing `cn bet withdraw t-b1a988`: check 2 (state) failed: the bet is not placed
+$ cn bet place t-389127
+Error: refusing `cn bet place t-389127`: check 1 (record) failed: the record is not a bet (level: none)
+```
+
+`task.bet.placed` records `placed_by` as `<user>@<host>` (host from the
+operating system, not `HOSTNAME`), the bet's parent, `level: bet` and
+`confidence: rock`. `cn show` prints `Placement: placed by <user>@<host> at <time>`
+or `Placement: candidate (<reason>)`.
+
+**Placement is decided at read time.** A bet is placed when its latest placement
+event is a `task.bet.placed` and its current parent, level and confidence still
+equal what that event recorded. Moving the bet to another goal, clearing its
+level or changing its confidence unplaces it, and the reason names the field
+(`confidence changed after placement`). Changing the field back does not
+re-place it; run `cn bet place` again.
+
+**Limits.** The guard stops an agent from placing a bet through its own tool
+calls. It does not stop a process that drives a pseudo-terminal with a clean
+environment, or keystrokes sent into a person's shell pane by a terminal
+multiplexer (`tmux send-keys`, orchestrators that drive panes): that is a real
+terminal with no agent markers. It is not authentication.
+
+## Leased claims
+
+Every claim records a **lease** in seconds. A claim whose last renewal plus its
+lease is earlier than the reader's clock is **stale**, and another actor can take
+it over.
+
+| Setting | Value |
+|---------|-------|
+| `--lease <secs>` | `0` (unleased, never stale) or `60` to `604800` |
+| `[claims] lease_secs` in `.chronis/config.toml` | Used when `--lease` is absent; same bounds |
+| Default | `7200` |
+
+```toml
+# .chronis/config.toml
+[claims]
+lease_secs = 1800
+```
+
+A value outside the bounds is refused when a claim is written:
+
+```bash
+$ cn claim t-eb46ec --lease 30
+Error: lease 30s is out of range: use 0 (unleased) or 60 to 604800 seconds (--lease or [claims] lease_secs)
+```
+
+`cn show` prints the claim id, lease and expiry:
+
+```
+$ cn show t-b0ef6f
+Task: t-b0ef6f
+Type: task
+Title: Standalone chore
+Priority: p2
+Status: in-progress
+Claimed by: agent-1
+Claim id: 7af4802420a0d87b6cd1a079d6c574a8
+Lease: 7200s
+Lease renewed: 2026-12-18T00:50:09.840Z
+Lease expires: 2026-12-18T02:50:09.840Z
+...
+```
+
+In TOON the same fields are `claim_id`, `lease_secs`, `lease_renewed_at` and
+`lease_expires_at`.
+
+**Renew.** `cn renew <id>` extends your own leased claim. `--cascade` also renews
+every in-progress descendant you hold; the record named must itself be yours.
+
+```bash
+$ CN_AGENT_ID=agent-1 cn claim t-eb46ec --lease 60 --toon
+ok:claimed:t-eb46ec
+$ CN_AGENT_ID=agent-2 cn renew t-eb46ec
+Error: task t-eb46ec is held by agent-1, not agent-2; its lease expires at 2026-12-18T00:50:55.421Z
+$ CN_AGENT_ID=agent-1 cn claim t-389127 --lease 0 --toon
+ok:claimed:t-389127
+$ CN_AGENT_ID=agent-1 cn renew t-389127
+Error: task t-389127 has no leased claim to renew
+```
+
+**Stale.** `cn list` and `cn ready` have a `stale` column: `yes`, `no`, or `-` for
+an unclaimed or unleased record. `cn list --stale` keeps only stale claims;
+`cn ready --stale` appends them after the ready rows. Plain `cn ready` is unchanged.
+
+```
+$ cn list --stale --toon
+[id|type|title|pri|status|claimed|blocked_by|parent|archived|stale]
+t-882246|task|Wizard step 1|p2|in-progress|claude:26d74817||t-389127|false|yes
+t-eb46ec|task|Orphan epic task|p2|in-progress|agent-1||t-675c62|false|yes
+```
+
+**Steal.** `cn claim <id> --steal` takes over a stale claim. It refuses a live
+claim and a record that is not claimed. It writes a release of the old claim and
+a new claim, and prints the writer time it used.
+
+```bash
+$ CN_AGENT_ID=agent-2 cn claim t-eb46ec --steal        # while the lease is live
+Error: the claim on t-eb46ec by agent-1 is live until 2026-12-18T00:50:55.421Z (caller clock 2026-12-18T00:49:57.659Z); wait until it is stale, or `cn release t-eb46ec --force --reason <text>`
+$ CN_AGENT_ID=agent-2 cn claim t-eb46ec --steal --toon # after it expired
+ok:stolen:t-eb46ec:agent-1
+$ CN_AGENT_ID=agent-2 cn claim t-882246 --steal --lease 3600
+Stole task t-882246 from claude:26d74817 (agent: agent-2, at 2026-12-18T00:51:08.532Z)
+$ CN_AGENT_ID=agent-2 cn claim t-675c62 --steal
+Error: task t-675c62 is open, not claimed: nothing to steal; use `cn claim t-675c62`
+```
+
+The stolen claim takes its lease from `--lease`, the config or the default, like
+any claim. agent-2 now holds `t-eb46ec` and can renew it together with its epic:
+
+```bash
+$ CN_AGENT_ID=agent-2 cn claim t-675c62 --toon
+ok:claimed:t-675c62
+$ CN_AGENT_ID=agent-2 cn renew t-675c62 --cascade --toon
+ok:renewed:t-eb46ec:1797556884
+ok:renewed:t-675c62:1797556884
+```
+
+Two actors can steal the same expired claim on different machines. After
+`cn sync` exactly one steal applies; the other actor's `cn claim --steal` fails
+with `StealLost`, or, when the race is seen only after a sync, `cn show` and
+`cn list` print `warning: steal of <id> did not apply: the claim is held by <holder>`.
+
+**Release.** `cn release` of your own claim, a stale claim or an unleased claim
+works as before. Releasing another actor's live leased claim needs `--force`
+and a reason:
+
+```bash
+$ CN_AGENT_ID=agent-2 cn release t-eb46ec
+Error: the claim on t-eb46ec by agent-1 is live until 2026-12-18T00:50:55.421Z (caller clock 2026-12-18T00:49:58.697Z); wait until it is stale, or `cn release t-eb46ec --force --reason <text>`
+$ CN_AGENT_ID=agent-2 cn release t-eb46ec --force
+Error: releasing t-eb46ec with --force needs a non-empty --reason <text>
+$ CN_AGENT_ID=agent-2 cn release t-b0ef6f --force --reason "agent-1 session died" --toon
+ok:released:t-b0ef6f
+```
+
+**Ordering.** Every event this build writes carries the writer's clock as `at`
+(RFC 3339, milliseconds, `Z`) and a random 128-bit `nonce` (lowercase hex). The
+fold orders claims, releases, renewals, completions, field updates, links and
+placements by `(at, nonce)`, never by arrival, so every replica holding the same
+events reaches the same holder, lease and fields. A steal writes its release and
+its claim one millisecond apart so the release orders first. An event without
+`at` and `nonce` (written by cn 0.9.3) orders by record time and event id, which
+is stable on one replica only. Clock skew moves expiry by the skew: a writer
+whose clock runs ahead makes its claims expire later.
+
+## Links
+
+`cn link add` attaches a typed pointer from a record to a document. A target is
+either:
+
+- an `https` URL with a host, no user name or password, at most 2,048 bytes; or
+- a path relative to the repository root: not absolute, no `..` segment, no
+  control character, at most 512 bytes, and the file exists when the link is
+  added.
+
+The kind is one of `adr`, `doc`, `report`, `pr`, `url`. Without `--kind` it is
+inferred:
+
+| Target | Kind |
+|--------|------|
+| path under `docs/adr/` | `adr` |
+| path under `docs/reports/` | `report` |
+| any other path | `doc` |
+| `https://github.com/<owner>/<repo>/pull/<number>` | `pr` |
+| any other `https` URL | `url` |
+
+```bash
+$ cn link add t-b1a988 docs/adr/001-onboarding.md
+Linked task t-b1a988 to docs/adr/001-onboarding.md (adr)
+$ cn link add t-b1a988 https://github.com/acme/app/pull/42
+Linked task t-b1a988 to https://github.com/acme/app/pull/42 (pr)
+$ cn link add t-b1a988 https://example.com/spec --kind doc --toon
+ok:linked:t-b1a988
+$ cn link remove t-b1a988 https://example.com/spec --toon
+ok:unlinked:t-b1a988
+
+$ cn link add t-b1a988 http://example.com/spec
+Error: refusing link "http://example.com/spec": a URL link must use https, not "http"
+$ cn link add t-b1a988 docs/missing.md
+Error: refusing link "docs/missing.md": no file at this path under the repository root
+```
+
+`cn link remove` takes the target as `cn show` prints it, and refuses when there
+is no such link. `cn show` lists links under `Links:`:
+
+```
+$ cn show t-b1a988
+Task: t-b1a988
+Type: epic
+Level: bet
+Confidence: rock
+Placement: candidate
+Title: Self-serve workspace setup
+Priority: p2
+Status: open
+Parent: t-a9b100
+
+Links:
+  [adr] docs/adr/001-onboarding.md
+  [pr] https://github.com/acme/app/pull/42
+...
+```
+
+## Compatibility with cn 0.9.3
+
+cn 0.9.3 (the release on crates.io) keeps listing, readying and showing a store
+written by this build. Every addition is a new payload field or a new `task.*`
+/ `workflow.*` event type, and 0.9.3 ignores both. 0.9.3 shows goals and bets
+as epics and does not see leases, links or placements. In a cross-machine race
+between two steals, or a steal racing a late renewal, a 0.9.3 reader can name a
+different holder than this build; outside a race both agree. Claims written by
+0.9.3 carry no lease and never go stale.
+
+`scripts/compat-0.9.3.sh [path/to/new/cn]` installs 0.9.3 into a cache dir,
+writes a store with this build (levels, links, a leased claim, a renewal, an
+edit), adds writes from 0.9.3 on top, and checks that both versions agree on
+status, holder and parent for every record.
+
+Reads are tolerant. An enum value this build does not know reads as a fallback
+and prints one warning per distinct value to stderr:
+
+```
+warning: unknown level "<raw>" read as absent; a newer cn wrote it
+```
+
+An unknown `task_type` reads as `epic` (the raw value is kept as `task_type_raw`
+and shown by `cn show` and JSON output); an unknown `level` or `confidence`
+reads as absent; an unknown link kind reads as `other`. A payload field the
+fold reads that is missing or ill-typed is dropped from the row with a warning
+(`<id>: <event> field <name> missing or ill-typed; the fold dropped it`); the
+event stays in the stream. Any other malformed row still fails the command and
+names the row.
 
 ## Chronis vs beads_rust
 
@@ -410,16 +872,37 @@ All state is derived from these events:
 
 | Event | Emitted by |
 |-------|-----------|
-| `task.created` | `cn task create` |
-| `task.updated` | `cn task edit`, `cn task reparent` (a present-and-null `parent` clears it) |
+| `task.created` | `cn task create` (may carry `level`, `confidence`) |
+| `task.updated` | `cn task edit`, `cn task reparent` (a present-and-null `parent`, `level` or `confidence` clears it) |
 | `task.dependency.added` | `cn dep add` or `--blocked-by` flag |
 | `task.dependency.removed` | `cn dep remove` |
-| `workflow.claimed` | `cn claim` (first-write-wins) |
-| `workflow.released` | `cn release` (only folds while the task is in-progress) |
+| `task.link.added` | `cn link add`: `{target, kind, agent_id, at, nonce}` |
+| `task.link.removed` | `cn link remove`: `{target, agent_id, at, nonce}` |
+| `task.bet.placed` | `cn bet place`: `{placed_by, agent_id, confirmation: "tty", parent, level: "bet", confidence: "rock", at, nonce}` |
+| `task.bet.withdrawn` | `cn bet withdraw`: `{withdrawn_by, reason, agent_id, confirmation: "tty", at, nonce}` |
+| `workflow.claimed` | `cn claim`, and the second half of `cn claim --steal` |
+| `workflow.released` | `cn release`, and the first half of `cn claim --steal` |
+| `workflow.lease.renewed` | `cn renew`: `{agent_id, claim_id, at, nonce}` |
 | `workflow.step.completed` | `cn done` |
 | `workflow.approval.granted` | `cn approve` |
 | `task.archived` | `cn archive` |
 | `task.unarchived` | `cn unarchive` |
+
+Payload fields this build adds to existing events. cn 0.9.3 ignores them.
+
+| Field | On | Meaning |
+|-------|----|---------|
+| `at` | every event | Writer's clock, RFC 3339, milliseconds, `Z` |
+| `nonce` | every event | Random 128-bit value, lowercase hex; with `at`, the order key |
+| `lease_secs` | `workflow.claimed` | The lease; absent for an unleased claim |
+| `pair` | `workflow.claimed` | For a steal: the `nonce` of its paired release; the claim applies only if that release did |
+| `claim_id` | `workflow.released`, `workflow.lease.renewed` | The `nonce` of the claim being released or renewed; a mismatch does nothing |
+| `steal` | `workflow.released` | `true` for a steal; applies only if the claim is stale at the release's `at` |
+| `released_from`, `reason` | `workflow.released` | The holder released; the `--reason` text, or `lease expired at <expiry>` for a steal |
+
+A claim's id is the `nonce` of its `workflow.claimed`. A claim or release
+written by cn 0.9.3 has no `claim_id` and follows the 0.9.3 rules: the claim
+applies when the record is open, the release when it is in progress.
 
 ## Quality Gates
 
