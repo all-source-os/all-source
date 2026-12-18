@@ -296,6 +296,11 @@ pub struct EventStore {
     /// event can sit in a sealed segment yet miss the flush that retires it.
     durability_gate: RwLock<()>,
 
+    /// Held for a whole `checkpoint`, so an off-site backup's freeze never sees
+    /// a sealed segment deleted after its events reached Parquet files the
+    /// freeze's walk did not list.
+    checkpoint_lock: parking_lot::Mutex<()>,
+
     refresh_state: parking_lot::Mutex<refresh::RefreshState>,
 }
 
@@ -392,6 +397,12 @@ impl EventStore {
             config.storage_dir.as_deref(),
             config.wal_dir.as_deref(),
         )?;
+        for dir in [config.storage_dir.as_deref(), config.wal_dir.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            crate::infrastructure::persistence::restore_marker::require_no_restore(dir)?;
+        }
         let read_only_wal = if config.read_only {
             config
                 .wal_dir
@@ -614,6 +625,7 @@ impl EventStore {
             test_hooks: parking_lot::Mutex::default(),
             read_only: config.read_only,
             durability_gate: RwLock::new(()),
+            checkpoint_lock: parking_lot::Mutex::new(()),
             refresh_state: parking_lot::Mutex::new(refresh::RefreshState::default()),
         };
 
@@ -1837,6 +1849,7 @@ impl EventStore {
         if self.read_only {
             return Ok(());
         }
+        let _checkpoint = self.checkpoint_lock.lock();
 
         // Seal under the gate so every event in a sealed segment has already
         // reached the Parquet batch this flush drains. Events that arrive
@@ -1936,6 +1949,40 @@ impl EventStore {
     }
 
     /// Get the configured checkpoint cadence (used by background tasks).
+    /// Run `stage` while nothing can create, rename, delete or append a file
+    /// of this store: no checkpoint, no compaction or repack, no WAL append or
+    /// Parquet flush. The WAL's buffered bytes are synced first, so the
+    /// on-disk length covers every acknowledged event.
+    ///
+    /// `None` when a checkpoint did not finish within `checkpoint_wait` or the
+    /// archive mutation guard stayed busy for `archive_wait`; the caller retries
+    /// later. Lock order: checkpoint lock, archive guard, durability gate. The
+    /// checkpoint loop takes only the first and last, so it waits on a freeze
+    /// and never on compaction.
+    #[cfg(feature = "offsite-backup")]
+    pub fn with_backup_freeze<R>(
+        &self,
+        checkpoint_wait: std::time::Duration,
+        archive_wait: std::time::Duration,
+        stage: impl FnOnce() -> Result<R>,
+    ) -> Result<Option<R>> {
+        let Some(_checkpoint) = self.checkpoint_lock.try_lock_for(checkpoint_wait) else {
+            return Ok(None);
+        };
+        let Some(_archive) =
+            crate::infrastructure::persistence::archive_repack::archive_mutation_guard(Some(
+                std::time::Instant::now() + archive_wait,
+            ))
+        else {
+            return Ok(None);
+        };
+        let _gate = self.durability_gate.write();
+        if let Some(wal) = &self.wal {
+            wal.sync()?;
+        }
+        stage().map(Some)
+    }
+
     pub fn checkpoint_interval(&self) -> Option<std::time::Duration> {
         self.checkpoint_interval_secs
             .map(std::time::Duration::from_secs)

@@ -98,43 +98,43 @@ COPY --from=planner /app/recipe.json recipe.json
 # This first phase also imports the seed and the chef layers, which took ~60s
 # on a cold runner, so it cooks for 170s; the resume phases below start from
 # the job's local cache and keep 230s of the 285s phase.
-RUN timeout -k 15 170 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
+RUN timeout -k 15 170 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed,offsite-backup; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-warm AS builder-deps-resume
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed,offsite-backup; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume AS builder-deps-resume2
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed,offsite-backup; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume2 AS builder-deps-resume3
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed,offsite-backup; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume3 AS builder-deps-resume4
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed,offsite-backup; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume4 AS builder-deps-resume5
-RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed; \
+RUN timeout -k 15 230 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed,offsite-backup; \
     status=$?; \
     if [ "$status" -eq 124 ]; then echo "dependency cook paused at its deadline"; exit 0; fi; \
     exit "$status"
 
 FROM builder-deps-resume5 AS builder-deps
-RUN timeout -k 15 240 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed
+RUN timeout -k 15 240 cargo chef cook --release --recipe-path recipe.json -p allsource-core --features analytics,search-remote-embed,offsite-backup
 
 FROM builder-deps AS builder-base
 
@@ -193,23 +193,26 @@ RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core
 # =============================================================================
 FROM builder-base AS builder-enterprise-lib
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo build --release -p allsource-core \
-        --lib --features enterprise,analytics,search-remote-embed
+        --lib --features enterprise,analytics,search-remote-embed,offsite-backup
 
 FROM builder-enterprise-lib AS builder-enterprise-core
 # One binary per invocation — see the community stage for why.
 RUN CARGO_BUILD_JOBS=4 RUSTC_LOG=rustc_codegen_ssa::back::link=info,rustc_codegen_ssa::back::write=info \
     timeout -k 15 255 cargo rustc --release -p allsource-core \
-        --bin allsource-core --features enterprise,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16 -C llvm-args=-import-instr-limit=0
+        --bin allsource-core --features enterprise,analytics,search-remote-embed,offsite-backup -- -C lto=thin -C codegen-units=16 -C llvm-args=-import-instr-limit=0
 FROM builder-enterprise-core AS builder-enterprise-migrate
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-migrate-storage --features enterprise,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16
+        --bin allsource-migrate-storage --features enterprise,analytics,search-remote-embed,offsite-backup -- -C lto=thin -C codegen-units=16
 FROM builder-enterprise-migrate AS builder-enterprise-repack
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-repack-archive --features enterprise,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16
-FROM builder-enterprise-repack AS builder-enterprise
+        --bin allsource-repack-archive --features enterprise,analytics,search-remote-embed,offsite-backup -- -C lto=thin -C codegen-units=16
+FROM builder-enterprise-repack AS builder-enterprise-erase
 RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
-        --bin allsource-erase --features enterprise,analytics,search-remote-embed -- -C lto=thin -C codegen-units=16 && \
-    strip /app/target/release/allsource-core /app/target/release/allsource-migrate-storage /app/target/release/allsource-repack-archive /app/target/release/allsource-erase
+        --bin allsource-erase --features enterprise,analytics,search-remote-embed,offsite-backup -- -C lto=thin -C codegen-units=16
+FROM builder-enterprise-erase AS builder-enterprise
+RUN CARGO_BUILD_JOBS=4 timeout -k 15 240 cargo rustc --release -p allsource-core \
+        --bin allsource-restore --features enterprise,analytics,search-remote-embed,offsite-backup -- -C lto=thin -C codegen-units=16 && \
+    strip /app/target/release/allsource-core /app/target/release/allsource-migrate-storage /app/target/release/allsource-repack-archive /app/target/release/allsource-erase /app/target/release/allsource-restore
 
 # =============================================================================
 # Stage 4a: Runtime Community - Distroless (Apache 2.0, open source)
@@ -269,6 +272,7 @@ COPY --from=builder-enterprise /app/target/release/allsource-core ./allsource-co
 COPY --from=builder-enterprise /app/target/release/allsource-migrate-storage ./allsource-migrate-storage
 COPY --from=builder-enterprise /app/target/release/allsource-repack-archive ./allsource-repack-archive
 COPY --from=builder-enterprise /app/target/release/allsource-erase ./allsource-erase
+COPY --from=builder-enterprise /app/target/release/allsource-restore ./allsource-restore
 EXPOSE 3900
 
 ENV RUST_LOG=allsource_core=info,tower_http=info \
@@ -359,6 +363,7 @@ COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/a
 COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/allsource-migrate-storage ./allsource-migrate-storage
 COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/allsource-repack-archive ./allsource-repack-archive
 COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/allsource-erase ./allsource-erase
+COPY --from=builder-enterprise --chown=allsource:allsource /app/target/release/allsource-restore ./allsource-restore
 COPY --chown=allsource:allsource apps/core/docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN chmod +x /app/docker-entrypoint.sh
 USER allsource

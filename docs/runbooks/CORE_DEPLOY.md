@@ -188,6 +188,9 @@ fly deploy -a allsource-core --config apps/core/fly.toml \
   -a allsource-core --region iad --size 10` creates the volume (wait for state
   `created`; if the machine cannot start on that host, `fly volumes fork`
   moves it to one with capacity), then the machine is moved onto it.
+- Fly snapshots go with the app on `fly apps destroy`. When the app, the volume
+  or its snapshots are gone, restore from the off-site backup instead:
+  [CORE_BACKUP_RESTORE](CORE_BACKUP_RESTORE.md).
 
 ## After the window
 

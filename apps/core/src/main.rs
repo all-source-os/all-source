@@ -174,6 +174,8 @@ async fn main() -> Result<()> {
             config.wal_dir
         );
     }
+    #[cfg(feature = "offsite-backup")]
+    let backup_store_dirs = (config.storage_dir.clone(), config.wal_dir.clone());
     let mut store = match EventStore::try_with_config(config) {
         Ok(store) => store,
         Err(error) => {
@@ -235,6 +237,8 @@ async fn main() -> Result<()> {
                 .filter(|s| !s.is_empty())
                 .map(|d| std::path::PathBuf::from(d).join("__system"))
         });
+    #[cfg(feature = "offsite-backup")]
+    let system_data_dir_for_backup = system_data_dir.clone();
     let bootstrap_tenant = std::env::var("ALLSOURCE_BOOTSTRAP_TENANT")
         .ok()
         .filter(|s| !s.is_empty());
@@ -294,6 +298,14 @@ async fn main() -> Result<()> {
             interval
         );
     }
+
+    #[cfg(feature = "offsite-backup")]
+    spawn_offsite_backups(
+        &store,
+        system_repos.as_ref(),
+        backup_store_dirs,
+        system_data_dir_for_backup.as_deref(),
+    );
 
     // Step 4: the only thing that drives the per-tenant compaction sweep,
     // and so the only thing that applies retention — a tenant's TTL is
@@ -672,6 +684,96 @@ fn log_read_model_trim(
 /// Every 60 s: apply the cache budget, which otherwise runs only when a tenant
 /// hydrates, and set the memory gauges. RSS is read once so live and retained
 /// bytes come from the same moment.
+/// Off-site backups (ADR-025), when `ALLSOURCE_BACKUP_URL` is set. A
+/// configuration error stops Core: an operator who set the URL expects backups,
+/// and a silent no-op would leave the one-day bound broken unnoticed.
+#[cfg(feature = "offsite-backup")]
+fn spawn_offsite_backups(
+    store: &Arc<EventStore>,
+    system: Option<
+        &allsource_core::infrastructure::persistence::system_bootstrap::SystemRepositories,
+    >,
+    (storage_dir, wal_dir): (Option<std::path::PathBuf>, Option<std::path::PathBuf>),
+    system_dir: Option<&std::path::Path>,
+) {
+    use allsource_core::infrastructure::persistence::offsite_backup::{
+        schedule::{self, BackupMetrics, Writers},
+        stage::{self, remove_staging},
+        target::{BackupTarget, check_layout},
+    };
+    let fail = |message: String| -> ! {
+        tracing::error!("Off-site backups misconfigured: {message}");
+        std::process::exit(1);
+    };
+    // A crash mid-upload leaves hard links that pin space and make trim and
+    // erase skip or refuse those files, even after backups are turned off.
+    if let Some(dir) = std::env::var_os("ALLSOURCE_DATA_DIR").filter(|d| !d.is_empty())
+        && let Err(error) = remove_staging(std::path::Path::new(&dir))
+    {
+        tracing::warn!("leftover backup staging not removed: {error}");
+    }
+    let target = match BackupTarget::from_env() {
+        Ok(Some(target)) => target,
+        Ok(None) => {
+            tracing::warn!("ALLSOURCE_BACKUP_URL is unset: no off-site backups");
+            return;
+        }
+        Err(error) => fail(error.to_string()),
+    };
+    let Some(data_dir) = std::env::var("ALLSOURCE_DATA_DIR")
+        .ok()
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+    else {
+        fail("ALLSOURCE_DATA_DIR is required".into());
+    };
+    let replication = std::env::var("ALLSOURCE_REPLICATION_ENABLED").is_ok_and(|v| v == "true")
+        || store.is_read_only();
+    if let Err(error) = check_layout(
+        &data_dir,
+        &[
+            ("the storage directory", storage_dir.as_deref()),
+            ("the WAL directory", wal_dir.as_deref()),
+            ("the system directory", system_dir),
+        ],
+        replication,
+    ) {
+        fail(error.to_string());
+    }
+    let metrics = match BackupMetrics::register(store.metrics().registry()) {
+        Ok(metrics) => Some(metrics),
+        Err(error) => {
+            tracing::warn!("backup metrics not registered: {error}");
+            None
+        }
+    };
+    let writers = Writers {
+        store: Arc::clone(store),
+        system: system.map(|r| Arc::clone(&r.system_store)),
+        checkpointer: system.map(|r| Arc::clone(&r.checkpointer)),
+        min_free_percent: stage::MIN_FREE_PERCENT,
+    };
+    let tick = schedule::duration_from(
+        std::env::var(schedule::TICK_VAR).ok(),
+        1,
+        schedule::DEFAULT_TICK,
+    );
+    let max_age = schedule::duration_from(
+        std::env::var(schedule::MAX_AGE_VAR).ok(),
+        3600,
+        schedule::DEFAULT_MAX_AGE,
+    );
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(tick);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            schedule::tick(&writers, &target, &data_dir, max_age, metrics.as_ref()).await;
+        }
+    });
+    tracing::info!(?tick, ?max_age, "✅ Off-site backups scheduled");
+}
+
 fn spawn_memory_upkeep(store: Arc<EventStore>, system_store: Option<Arc<SystemMetadataStore>>) {
     store.metrics().ledger_metrics();
     tokio::spawn(async move {

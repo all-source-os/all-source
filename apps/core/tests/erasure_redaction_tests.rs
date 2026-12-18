@@ -108,6 +108,7 @@ impl Fixture {
             redactions: vec![redaction],
             copies: vec![copy],
             external_copies: vec![],
+            offsite_retention: None,
         };
         Self {
             _temporary: temporary,

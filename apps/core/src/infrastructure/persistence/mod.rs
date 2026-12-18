@@ -8,7 +8,7 @@ pub mod arena_pool;
 pub mod backup;
 pub mod batch_processor;
 pub mod cold_tier;
-#[cfg(feature = "cold-tier-s3")]
+#[cfg(any(feature = "cold-tier-s3", feature = "offsite-backup"))]
 pub mod cold_tier_s3;
 pub mod compaction;
 pub mod erasure;
@@ -21,7 +21,10 @@ pub mod feed_log;
 pub mod hydration_admission;
 pub mod index;
 pub mod lock_free;
+#[cfg(feature = "offsite-backup")]
+pub mod offsite_backup;
 pub mod performance;
+pub mod restore_marker;
 pub mod simd_filter;
 pub mod simd_json;
 pub mod storage;

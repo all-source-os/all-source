@@ -39,8 +39,12 @@ boot needs its `sleep`, which the distroless images lack. Read the current value
    fly machine update 85777d6c1d17d8 -a allsource-core --entrypoint "sleep infinity" --skip-health-checks -y
    ```
    `fly ssh console -a allsource-core -C "pgrep -x allsource-core"` must print nothing.
+   Delete a leftover off-site backup staging directory, whose hard links make the tool refuse:
+   `fly ssh console -a allsource-core -C "rm -rf /app/data/backup-staging"`.
 3. Upload the manifest with production paths (`wal_dir` `/app/data/wal`, `storage_dir`
-   `/app/data/storage`, `backup_dir` `null`, `external_copies` `[]`):
+   `/app/data/storage`, `backup_dir` `null`, `external_copies` `[]`) and the off-site backups it
+   cannot rewrite, `"offsite_retention": {"target": "<ALLSOURCE_BACKUP_URL>", "retained_until":
+   "<now + 8 days, RFC 3339>"}` ([CORE_BACKUP_RESTORE](CORE_BACKUP_RESTORE.md#erasure)):
    ```console
    fly ssh sftp put -a allsource-core manifest.json /app/data/erase-manifest.json
    ```
@@ -56,8 +60,15 @@ boot needs its `sleep`, which the distroless images lack. Read the current value
    ```
    Require `"phase":"verified"`, `"matches":0` and `"local_copies_verified":true`. On any failure, keep
    Core stopped and rerun preview and apply with the same manifest; never delete
-   `.erasure-in-progress.json` to make Core start.
-6. Remove the manifest: `fly ssh console -a allsource-core -C "rm /app/data/erase-manifest.json"`.
+   `.erasure-in-progress.json` to make Core start. The receipt's `offsite_pending_until` is the date
+   the request is complete off-site.
+6. Record the erasure beside the off-site backups, so a restore of an older backup applies it again,
+   and add the date and manifest to the custodian's list:
+   ```console
+   fly ssh console -a allsource-core -C "su -s /bin/sh allsource -c '/app/allsource-restore record-erasure /app/data/erase-manifest.json'"
+   ```
+   The record keeps the tenant id and entity ids off Fly until the bucket's lifecycle rule expires it
+   (8 days). Then remove the manifest: `fly ssh console -a allsource-core -C "rm /app/data/erase-manifest.json"`.
    `fly ssh console -a allsource-core -C "find /app/data ! -user allsource"` then lists only
    `lost+found`.
 7. Restore Core's entrypoint:

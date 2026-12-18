@@ -203,6 +203,7 @@ impl SystemMetadataStore {
 
     pub fn open(data_dir: impl Into<PathBuf>, options: SystemStoreOptions) -> Result<Self> {
         let data_dir = data_dir.into();
+        super::restore_marker::require_no_restore(&data_dir)?;
         let wal_dir = data_dir.join("wal");
 
         // Ensure directories exist
@@ -456,6 +457,16 @@ impl SystemMetadataStore {
             .map(|entry| (entry.sequence, entry.event))
             .filter(|(_, event)| in_domain(event, domain))
             .collect())
+    }
+
+    /// Run `f` with system appends stopped and the WAL's buffered bytes on
+    /// disk, for an off-site backup's freeze. Taken after the event store's
+    /// durability gate and before the checkpointer's write lock.
+    #[cfg(feature = "offsite-backup")]
+    pub fn with_appends_frozen<R>(&self, f: impl FnOnce() -> Result<R>) -> Result<R> {
+        let _appends = self.append_lock.lock();
+        self.wal.sync()?;
+        f()
     }
 
     /// Append a system event to the store.

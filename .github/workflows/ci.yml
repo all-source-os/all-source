@@ -523,7 +523,7 @@ jobs:
       # run really says "N passed" for it.
       - name: Run integration tests
         timeout-minutes: 5
-        run: timeout -k 15 285 cargo test --locked --tests --features embedded-phase2,embedded-sync,embedded-replicant,embedded-streaming,embedded-projections,embedded-toon,prime-recall,replication,multi-tenant,cold-tier-s3
+        run: timeout -k 15 285 cargo test --locked --tests --features embedded-phase2,embedded-sync,embedded-replicant,embedded-streaming,embedded-projections,embedded-toon,prime-recall,replication,multi-tenant,cold-tier-s3,offsite-backup
 
       - name: Compile release dependencies
         timeout-minutes: 5

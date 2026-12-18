@@ -182,6 +182,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 ### Core
 
 - [Deploying Core](runbooks/CORE_DEPLOY.md): one machine on one volume; preflight, deploy window, checkpoint verify and rollback.
+- [Core off-site backup and restore](runbooks/CORE_BACKUP_RESTORE.md): daily signed copies of the data directory outside Fly, backup age alerting, and restoring every tenant after the app, volume and snapshots are gone.
 - [System checkpoints](runbooks/SYSTEM_CHECKPOINTS.md): Core boots from a CRC-sealed checkpoint of the system store and replays the WAL after it.
 - [Core memory and compaction](runbooks/CORE_MEMORY_AND_COMPACTION.md): how Core bounds its memory, what refuses work, and the memory tunables.
 - [Bounded archive output and recovery](runbooks/BOUNDED_ARCHIVE_REPACK.md): finalised output bounds, preserved originals, crash recovery and rollback.

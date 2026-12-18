@@ -1005,6 +1005,7 @@ fn offline_erasure_of_a_trimmed_tenant_and_a_recreated_model_index_afresh() {
             backup_dir: None,
         }],
         external_copies: vec![],
+        offsite_retention: None,
     };
     let deadline = || Instant::now() + Duration::from_secs(240);
     let previewed = preview(&manifest, deadline()).unwrap();

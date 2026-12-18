@@ -5,6 +5,7 @@ use allsource_core::{
     infrastructure::persistence::{
         archive_budget::ArchiveReadLimits,
         archive_repack::{read_repack_receipt, repack_archive_file, rollback_archive_repack},
+        restore_marker::require_no_restore,
     },
 };
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
@@ -83,7 +84,8 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let path = Path::new(&args[1]);
-    let result = match args[0].as_str() {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let result = require_no_restore(&absolute).and_then(|()| match args[0].as_str() {
         "inspect" => inspect_archive_file(path),
         "repack" => repack_archive_file(path, Some(Instant::now() + Duration::from_secs(240)))
             .and_then(|receipt| {
@@ -95,7 +97,7 @@ fn main() -> ExitCode {
         "rollback" => rollback_archive_repack(path)
             .map(|()| serde_json::json!({"restored": true, "receipt": path})),
         _ => unreachable!(),
-    };
+    });
     match result {
         Ok(value) => {
             println!("{value}");

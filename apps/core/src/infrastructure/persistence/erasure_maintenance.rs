@@ -46,6 +46,20 @@ pub struct ErasureManifest {
     pub redactions: Vec<EventRedaction>,
     pub copies: Vec<LocalCopy>,
     pub external_copies: Vec<String>,
+    /// Off-site backups (ADR-025) that hold pre-erasure copies until their
+    /// retention ends. Absent from the JSON when unset, so manifests without
+    /// it keep their fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offsite_retention: Option<OffsiteRetention>,
+}
+
+/// Retained off-site copies an erasure cannot rewrite. The erasure verifies
+/// locally and is complete off-site once `retained_until` has passed.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OffsiteRetention {
+    pub target: String,
+    pub retained_until: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,6 +75,10 @@ pub struct MaintenanceReport {
     /// System store directories under a storage root. Not inventoried: their
     /// audit records are outside tenant erasure scope.
     pub excluded_system_dirs: Vec<String>,
+    /// When the manifest declares off-site retention: the erasure is complete
+    /// off-site only after this time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offsite_pending_until: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl ErasureManifest {
@@ -168,6 +186,10 @@ fn plan(
             redactions,
             local_copies_verified: false,
             excluded_system_dirs,
+            offsite_pending_until: manifest
+                .offsite_retention
+                .as_ref()
+                .map(|r| r.retained_until),
         },
         items,
         roots,

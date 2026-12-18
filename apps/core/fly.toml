@@ -93,6 +93,13 @@ kill_timeout = 65
   ALLSOURCE_SEARCH_MAX_BYTES = "1073741824"
   ALLSOURCE_SEARCH_IDLE_DAYS = "30"
 
+  # Off-site backups (docs/adr/025-off-site-core-backup.md,
+  # docs/runbooks/CORE_BACKUP_RESTORE.md). Off until ALLSOURCE_BACKUP_URL is
+  # set; it and ALLSOURCE_BACKUP_S3_* and ALLSOURCE_BACKUP_SIGNING_KEY are Fly
+  # secrets. Set the bucket's lifecycle rules and retention lock first.
+  # ALLSOURCE_BACKUP_MAX_AGE_HOURS = "20"
+  # ALLSOURCE_BACKUP_TICK_SECONDS = "900"
+
 # Core is internal-only (bead t-0ff8). Public ingress removed 2026-04-17.
 # All user-facing traffic enters through Control Plane's delegation layer.
 # Internal .fly network (http://allsource-core.internal:3900) still works

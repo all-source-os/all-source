@@ -48,6 +48,11 @@ path = "src/bin/allsource-repack-archive.rs"
 name = "allsource-erase"
 path = "src/bin/allsource-erase.rs"
 
+[[bin]]
+name = "allsource-restore"
+path = "src/bin/allsource-restore.rs"
+required-features = ["offsite-backup"]
+
 [features]
 default = ["server", "community"]
 # Edition features: community is the open-source edition, enterprise adds replication + multi-tenant
@@ -99,6 +104,9 @@ prime-bundled-model = ["prime-vectors", "dep:allsource-prime-models"]
 # async, so the bridge uses block_in_place, which panics on a current-thread
 # runtime. See cold_tier_s3.rs.
 cold-tier-s3 = ["dep:object_store", "tokio/rt-multi-thread"]
+# Off-site storage backups of the whole data directory (ADR-025). `fs` gives the
+# file:// target used by tests and restore rehearsals.
+offsite-backup = ["dep:object_store", "object_store/fs", "tokio/rt-multi-thread"]
 embedded = []
 embedded-phase2 = ["embedded"]
 embedded-sync = ["embedded", "dep:reqwest"]

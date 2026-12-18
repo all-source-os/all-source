@@ -1,7 +1,8 @@
 //! Explicit offline maintenance; never connects to a running Core or remote storage.
 
-use allsource_core::infrastructure::persistence::erasure_maintenance::{
-    ErasureManifest, apply, preview,
+use allsource_core::infrastructure::persistence::{
+    erasure_maintenance::{ErasureManifest, apply, preview},
+    restore_marker::require_no_restore,
 };
 use std::{
     path::Path,
@@ -37,6 +38,10 @@ fn main() -> ExitCode {
     }
     let deadline = Instant::now() + Duration::from_secs(240);
     let result = ErasureManifest::read(Path::new(args[1])).and_then(|manifest| {
+        for copy in &manifest.copies {
+            require_no_restore(&copy.wal_dir)?;
+            require_no_restore(&copy.storage_dir)?;
+        }
         if args[0] == "preview" {
             preview(&manifest, deadline)
         } else {

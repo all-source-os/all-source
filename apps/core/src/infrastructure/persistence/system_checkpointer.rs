@@ -223,6 +223,15 @@ impl SystemCheckpointer {
         }
     }
 
+    /// Run `f` while no checkpoint is written or retired, for an off-site
+    /// backup's freeze. The checkpointer never takes the system store's append
+    /// lock while holding this one, so taking this after it cannot deadlock.
+    #[cfg(feature = "offsite-backup")]
+    pub fn with_writes_frozen<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _writes = self.write_lock.lock();
+        f()
+    }
+
     fn persist(
         &self,
         checkpoint: &SystemCheckpoint,

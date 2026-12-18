@@ -377,7 +377,9 @@ async fn main() -> Result<()> {
             let _manager = BackupManager::new(config)?;
             // Note: In real usage, you'd pass actual events from the store
             println!("Backup creation requires event store access");
-            println!("    Use the API endpoint: POST /api/v1/backups");
+            println!(
+                "    Hosted Core backs itself up off-site; see docs/runbooks/CORE_BACKUP_RESTORE.md"
+            );
         }
 
         Command::BackupList => {

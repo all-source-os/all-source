@@ -121,6 +121,7 @@ impl Fixture {
                 redactions: vec![],
                 copies,
                 external_copies: vec![],
+                offsite_retention: None,
             },
             kept,
             other_tenant,
@@ -659,6 +660,7 @@ fn wal_segment_over_the_archive_byte_cap_is_erasable() {
             backup_dir: None,
         }],
         external_copies: vec![],
+        offsite_retention: None,
     };
     let long = || Instant::now() + Duration::from_secs(240);
     let p = preview(&manifest, long()).unwrap();
