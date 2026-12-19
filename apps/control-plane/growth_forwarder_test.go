@@ -29,6 +29,8 @@ type forwarderCore struct {
 	commits   []clients.ReadModelCommit
 	failPut   error
 	rejectPut bool
+	// afterPage runs once, outside the lock, after the first forwarded page.
+	afterPage func()
 }
 
 func newForwarderCore() *forwarderCore { return &forwarderCore{epoch: 1} }
@@ -70,7 +72,17 @@ func (c *forwarderCore) EventFeed(_ context.Context, req clients.FeedRequest) (*
 	}
 	page.Cursor = clients.FeedCursor{Epoch: c.epoch, Position: pos}
 	page.CaughtUp = pos >= uint64(len(c.events))
+	if hook := c.afterPage; hook != nil && !onlyErased(req.Prefixes) && len(page.Events) > 0 {
+		c.afterPage = nil
+		c.mu.Unlock()
+		hook()
+		c.mu.Lock()
+	}
 	return page, nil
+}
+
+func onlyErased(prefixes []string) bool {
+	return len(prefixes) == 1 && prefixes[0] == growth.EventErased
 }
 
 func matchesAnyPrefix(eventType string, prefixes []string) bool {
@@ -388,6 +400,30 @@ func TestForwarderHonoursErasureRecordedWhileBehind(t *testing.T) {
 		if item["distinct_id"] == aidA {
 			t.Fatalf("backlog sent an aid erased after the forwarder started: %v", item)
 		}
+	}
+}
+
+func TestForwarderHonoursErasureRecordedMidTick(t *testing.T) {
+	core, ph := newForwarderCore(), newFakePostHog(t)
+	for i := 0; i < growthForwarderPage; i++ {
+		core.add(fmt.Sprintf("10000000-0000-0000-0000-%012d", i), growth.EventFirstEvent, aidB, nil)
+	}
+	core.add("20000000-0000-0000-0000-000000000000", growth.EventSignup, aidA, nil)
+	for i := 1; i < growthForwarderPage; i++ {
+		core.add(fmt.Sprintf("30000000-0000-0000-0000-%012d", i), growth.EventFirstQuery, aidB, nil)
+	}
+	// The owner erases aid A while the forwarder is between its pages.
+	core.afterPage = func() {
+		core.add("99999999-9999-9999-9999-999999999999", growth.EventErased, aidA, nil)
+	}
+	newTestForwarder(core, ph).tick(t.Context())
+	for _, item := range ph.sent(t) {
+		if item["distinct_id"] == aidA {
+			t.Fatalf("an erasure recorded mid-tick did not stop a later page: %v", item)
+		}
+	}
+	if len(ph.sent(t)) == 0 {
+		t.Fatal("nothing forwarded")
 	}
 }
 

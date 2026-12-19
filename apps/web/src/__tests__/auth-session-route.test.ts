@@ -114,6 +114,18 @@ describe("GET /api/auth/session", () => {
     }
   });
 
+  it("reports an erased workspace without an analytics id", async () => {
+    vi.stubGlobal(
+      "fetch",
+      backend(() => Promise.resolve(Response.json({ error: "growth_erased" }, { status: 410 })))
+    );
+    const response = await GET(sessionRequest(tokenWith({ sub: "user-1" })));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.data.analytics_erased).toBe(true);
+    expect(body.data).not.toHaveProperty("analytics_id");
+  });
+
   it("rejects legacy sessions that embedded an API key", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

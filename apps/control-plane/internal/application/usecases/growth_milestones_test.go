@@ -289,3 +289,41 @@ func TestTrialExpiredWrittenOnlyBySweepSuspension(t *testing.T) {
 		}
 	}
 }
+
+// flakyFeed fails its first n EventFeed calls.
+type flakyFeed struct {
+	*growthLog
+	failures int
+}
+
+func (f *flakyFeed) EventFeed(ctx context.Context, req clients.FeedRequest) (*clients.FeedPage, error) {
+	if f.failures > 0 {
+		f.failures--
+		return nil, fmt.Errorf("core unavailable")
+	}
+	return f.growthLog.EventFeed(ctx, req)
+}
+
+func TestTrialExpiredRetriedAfterFeedFailure(t *testing.T) {
+	f := newSweepFixture(t)
+	seedTrialTenant(t, f.repo, "expired-trial", quotas(0, 0))
+	f.outbox.RecordSignup(context.Background(), GrowthSignup{TenantID: "expired-trial", Method: growth.MethodEmail})
+	feed := &flakyFeed{growthLog: f.log, failures: 1}
+	uc := NewTrackGrowthMilestonesUseCase(feed, f.repo, f.outbox)
+
+	uc.RecordTrialExpired(context.Background(), "expired-trial", time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC))
+	if n := f.log.Count(growth.EventTrialExpired); n != 0 {
+		t.Fatalf("written despite the feed failure: %d", n)
+	}
+	// The tenant is suspended now, so the trial sweep never offers it again;
+	// the next milestone sweep must finish the job.
+	uc.Execute(context.Background())
+	if n := f.log.Count(growth.EventTrialExpired); n != 1 {
+		t.Fatalf("trial_expired after retry = %d, want 1", n)
+	}
+	for _, e := range f.log.events {
+		if e.EventType == growth.EventTrialExpired && e.Payload["occurred_at"] != "2026-06-20T00:00:00Z" {
+			t.Fatalf("retry lost the suspension time: %v", e.Payload)
+		}
+	}
+}

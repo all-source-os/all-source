@@ -22,7 +22,13 @@ const ANALYTICS_ID = /^t_[a-z2-7]{26}$/;
  * secret it is derived from. Any failure leaves the session anonymous to
  * analytics; it never fails the session.
  */
-async function fetchAnalyticsId(token: string): Promise<string | undefined> {
+interface AnalyticsIdentityResult {
+  id?: string;
+  /** The workspace was erased from analytics; the browser must forget it. */
+  erased?: boolean;
+}
+
+async function fetchAnalyticsId(token: string): Promise<AnalyticsIdentityResult> {
   try {
     const controlPlane = process.env.CONTROL_PLANE_INTERNAL_URL || "http://localhost:3901";
     const response = await fetch(`${controlPlane}/api/v1/growth/analytics-id`, {
@@ -30,13 +36,14 @@ async function fetchAnalyticsId(token: string): Promise<string | undefined> {
       cache: "no-store",
       signal: AbortSignal.timeout(3_000),
     });
-    if (!response.ok) return undefined;
+    if (response.status === 410) return { erased: true };
+    if (!response.ok) return {};
     const body = (await response.json()) as { analytics_id?: unknown };
     return typeof body.analytics_id === "string" && ANALYTICS_ID.test(body.analytics_id)
-      ? body.analytics_id
-      : undefined;
+      ? { id: body.analytics_id }
+      : {};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -77,7 +84,7 @@ export async function GET(request: NextRequest) {
 
     // These reads are independent. Running them together removes one backend
     // round trip from every cold dashboard load.
-    const [meResponse, tenantResponse, analyticsId] = await Promise.all([
+    const [meResponse, tenantResponse, analytics] = await Promise.all([
       fetch(`${apiUrl}/api/auth/me`, requestOptions),
       fetch(`${apiUrl}/api/tenant`, requestOptions),
       fetchAnalyticsId(token),
@@ -115,7 +122,8 @@ export async function GET(request: NextRequest) {
       data: {
         user: userData.data?.user || userData.data,
         tenant: tenantData?.data || null,
-        ...(analyticsId && { analytics_id: analyticsId }),
+        ...(analytics.id && { analytics_id: analytics.id }),
+        ...(analytics.erased && { analytics_erased: true }),
       },
     });
   } catch {

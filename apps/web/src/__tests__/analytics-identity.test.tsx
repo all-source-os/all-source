@@ -149,7 +149,7 @@ describe("logout", () => {
 });
 
 describe("AnalyticsIdentity", () => {
-  function sessionFetch(analyticsId?: string) {
+  function sessionFetch(analyticsId?: string, erased = false) {
     return vi.fn((input: string) =>
       Promise.resolve(
         input === "/api/auth/session"
@@ -158,12 +158,45 @@ describe("AnalyticsIdentity", () => {
                 user: { id: "u" },
                 tenant: { subscription_tier: "trial" },
                 ...(analyticsId && { analytics_id: analyticsId }),
+                ...(erased && { analytics_erased: true }),
               },
             })
           : new Response(null)
       )
     );
   }
+
+  it("forgets a browser still identified as an erased workspace", async () => {
+    stubStorage(GRANTED);
+    vi.stubGlobal("fetch", sessionFetch(undefined, true));
+    posthog.get_property.mockReturnValue("identified");
+    posthog.get_distinct_id.mockReturnValue(AID);
+    render(<AnalyticsIdentity />);
+    await act(async () => {});
+    await act(async () => {});
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
+    expect(posthog.identify).not.toHaveBeenCalled();
+  });
+
+  it("checks an already identified browser even outside the app routes", async () => {
+    stubStorage(GRANTED);
+    const anonymous = sessionFetch(AID);
+    vi.stubGlobal("fetch", anonymous);
+    render(<AnalyticsIdentity onlyIfIdentified />);
+    await act(async () => {});
+    await act(async () => {});
+    expect(anonymous).not.toHaveBeenCalledWith("/api/auth/session", expect.anything());
+
+    const erased = sessionFetch(undefined, true);
+    vi.stubGlobal("fetch", erased);
+    posthog.get_property.mockReturnValue("identified");
+    posthog.get_distinct_id.mockReturnValue(AID);
+    render(<AnalyticsIdentity onlyIfIdentified />);
+    await act(async () => {});
+    await act(async () => {});
+    expect(erased).toHaveBeenCalledWith("/api/auth/session", expect.anything());
+    expect(posthog.reset).toHaveBeenCalledTimes(1);
+  });
 
   it("reads nothing and identifies no one without consent", async () => {
     stubStorage();

@@ -314,6 +314,26 @@ export async function identifyAnalytics(
   scrubPersistedUrls(posthog);
 }
 
+/** True when this browser is identified as a workspace analytics id. */
+export async function isIdentifiedAsWorkspace(): Promise<boolean> {
+  if (readAnalyticsConsent() !== "granted") return false;
+  const posthog = await initProductAnalytics();
+  return (
+    !!posthog &&
+    posthog.get_property("$user_state") === "identified" &&
+    ANALYTICS_ID.test(posthog.get_distinct_id())
+  );
+}
+
+/**
+ * Called when the control plane reports the workspace erased: a browser still
+ * identified as it would keep sending under its id and recreate the deleted
+ * PostHog person.
+ */
+export async function forgetErasedWorkspace(): Promise<void> {
+  if (await isIdentifiedAsWorkspace()) resetAnalytics();
+}
+
 /** Forgets the identified workspace, keeping the visitor's consent choice. */
 export function resetAnalytics(): void {
   const posthog = analyticsState()?.client;

@@ -81,6 +81,10 @@ type TrackGrowthMilestonesUseCase struct {
 
 	mu    sync.Mutex
 	index *growthIndex
+	// pendingTrialExpiry holds suspensions whose trial_expired could not be
+	// recorded yet. The trial sweep never offers a suspended tenant again, so
+	// the milestone sweep retries them.
+	pendingTrialExpiry map[string]time.Time
 }
 
 // NewTrackGrowthMilestonesUseCase wires the sweep.
@@ -98,6 +102,9 @@ func (uc *TrackGrowthMilestonesUseCase) Execute(ctx context.Context) {
 	if err := uc.catchUp(ctx); err != nil {
 		log.Printf("[growth] milestone sweep: feed read failed: %v", err)
 		return
+	}
+	for tenantID, at := range uc.pendingTrialExpiry {
+		uc.recordTrialExpired(ctx, tenantID, at)
 	}
 	tenants, err := uc.tenants.FindAll()
 	if err != nil {
@@ -180,12 +187,22 @@ func (uc *TrackGrowthMilestonesUseCase) RecordTrialExpired(ctx context.Context, 
 	uc.mu.Lock()
 	defer uc.mu.Unlock()
 	if err := uc.catchUp(ctx); err != nil {
-		log.Printf("[growth] trial_expired: feed read failed: %v", err)
+		log.Printf("[growth] trial_expired: feed read failed, retried on the next sweep: %v", err)
+		if uc.pendingTrialExpiry == nil {
+			uc.pendingTrialExpiry = map[string]time.Time{}
+		}
+		uc.pendingTrialExpiry[tenantID] = at
 		return
 	}
+	uc.recordTrialExpired(ctx, tenantID, at)
+}
+
+// recordTrialExpired runs with uc.mu held and the index caught up.
+func (uc *TrackGrowthMilestonesUseCase) recordTrialExpired(ctx context.Context, tenantID string, at time.Time) {
 	aid := uc.outbox.AID(tenantID)
 	signup, ok := uc.index.tracked[aid]
 	if !ok || uc.index.erased[aid] || uc.index.done[aid][growth.EventTrialExpired] {
+		delete(uc.pendingTrialExpiry, tenantID)
 		return
 	}
 	result := uc.outbox.Append(ctx, tenantID, growth.EventTrialExpired, map[string]any{
@@ -196,7 +213,13 @@ func (uc *TrackGrowthMilestonesUseCase) RecordTrialExpired(ctx context.Context, 
 	})
 	if result == GrowthWritten || result == GrowthAlreadyWritten {
 		uc.index.markDone(aid, growth.EventTrialExpired)
+		delete(uc.pendingTrialExpiry, tenantID)
+		return
 	}
+	if uc.pendingTrialExpiry == nil {
+		uc.pendingTrialExpiry = map[string]time.Time{}
+	}
+	uc.pendingTrialExpiry[tenantID] = at
 }
 
 // growthQuotaUsage reads the "quotas" mirror the usage syncs maintain. The

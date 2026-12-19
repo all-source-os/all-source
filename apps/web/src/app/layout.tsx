@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { AnalyticsIdentity } from "@/components/analytics-identity";
 import { GeoReferralTracker } from "@/components/geo-referral-tracker";
 import { GoogleAnalytics } from "@/components/google-analytics";
 import { PostHogAnalytics } from "@/components/posthog-analytics";
@@ -86,6 +87,7 @@ export default function RootLayout({
       <body className={cn("min-h-screen bg-background antialiased w-full mx-auto scroll-smooth")}>
         <GoogleAnalytics />
         <PostHogAnalytics />
+        <AnalyticsIdentity onlyIfIdentified />
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
           {children}
           <TailwindIndicator />

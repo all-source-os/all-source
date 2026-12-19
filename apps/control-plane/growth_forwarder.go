@@ -155,6 +155,12 @@ func (f *growthForwarder) tick(ctx context.Context) {
 			continue
 		}
 		if len(page.Events) > 0 {
+			// Re-read erasures before each page: one recorded mid-tick may sit
+			// beyond this page, behind the workspace's older events in it.
+			if err := f.loadErased(ctx); err != nil {
+				log.Printf("[growth] forwarder: erased set read failed: %v", err)
+				return
+			}
 			next, ok := f.forward(ctx, page, revision, stored)
 			if !ok {
 				return
