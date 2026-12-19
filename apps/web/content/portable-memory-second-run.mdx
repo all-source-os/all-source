@@ -1,0 +1,145 @@
+---
+title: "ChatGPT called our memory server suspicious. It was right."
+publishedAt: "2026-12-19"
+summary: "We ran the four-vendor memory demo again on a fresh store: Claude, ChatGPT, Gemini and Grok sharing one AllSource Prime memory, 12 of 12 checks passed. ChatGPT flagged our tool descriptions as a suspicious instruction, Gemini asked before every write, and a copied 32 KB folder reopened with every author intact."
+author: "Decebal Dobrica"
+category: "use-cases"
+image: "/assets/blog/one-memory-four-ai-vendors-week.webp"
+---
+
+Halfway through the second run, ChatGPT stopped and asked permission to write to our memory server. Under the request sat a red box: **Suspicious Instruction**. "Tool documentation attempts to prescribe when this memory tool must be used and how to pair it with other tools."
+
+It asked four times, once for every write, before it would save a migration plan and a risk.
+
+We had written those tool descriptions. ChatGPT had a point.
+
+*Northwind Freight, its people and its card-vault vendor VaultCo are fictional. The run is real: four consumer web apps, one AllSource Prime store, recorded on 19 December 2026.*
+
+## What we ran
+
+Four days earlier we published [One memory, four AI vendors](/blog/one-memory-four-ai-vendors). It is a CTO's week in four acts:
+
+- Claude records three decisions.
+- ChatGPT plans a migration around them.
+- Gemini reviews the plan and rejects a vendor.
+- Grok briefs the board from all of it.
+
+Every app connects to one AllSource Prime memory on a laptop, through its own custom-connector screen. Nobody pastes context between apps.
+
+A demo that passes once might have been luck. So on 19 December we ran it again:
+
+- a fresh, empty store;
+- new connectors in all four apps;
+- the same four prompts, word for word.
+
+## The result
+
+The store received seven records, in order, between 16:08 and 16:25 UTC:
+
+| App | Role | Read from memory | Wrote |
+|---|---|---|---|
+| Claude | CTO | nothing, the store was empty | 3 decisions: Frankfurt, a EUR 400k cap, Security sign-off |
+| ChatGPT | staff engineer | Claude's 3 decisions, cited by node ID | a plan and the VaultCo risk |
+| Gemini | security lead | the plan and risk, cited by node ID | "Reject VaultCo, tokenize in Frankfurt" |
+| Grok | CTO | all 7 records | a board brief naming each writer |
+
+The verifier passed **12 of 12**. It reads the store through Prime's own tools and fails unless:
+
+- every app wrote at least one record;
+- the writes landed in order;
+- each app's facts reached the next app's answer.
+
+The [report](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/RESULTS-2026-12-19.md) lists every node ID and timestamp. The [answers](https://github.com/all-source-os/all-source/tree/main/docs/use-cases/portable-memory/transcripts-2026-12-19) are saved beside it.
+
+Gemini's write is the clearest proof that facts crossed between vendors. Before saving its decision, it listed what the decision was derived from:
+
+- ChatGPT's risk, `node:insight:acaede8c…`
+- Claude's Frankfurt decision, `node:decision:8978beac…`
+
+Those are IDs from writes made in two other companies' products.
+
+## Four things changed since the first run
+
+### 1. ChatGPT read our tool descriptions as steering
+
+These are lines Prime shipped until today:
+
+- `prime_index`: "Call this FIRST at the start of every conversation to orient yourself."
+- `prime_embed`: "Always pair with prime_add_node."
+- `prime_stats`: "if local-only, warn the user that nothing will appear…"
+
+To a model, a tool description is a prompt. A third-party server that tells the model when it must call the server is doing what a prompt injection does, even when the server means well. ChatGPT now reviews custom connectors for that pattern. It flagged ours and gated every write on a click.
+
+One of those lines was also wrong. "Always pair with prime_add_node" told models to embed every node by hand. Prime already embeds unembedded nodes in a background loop.
+
+**The fix.** Each tool description now says what the tool does, not when to call it. For example, `prime_add_node` reads: "The server embeds new nodes for semantic recall in the background."
+
+A test, `tool_descriptions_do_not_prescribe_when_to_call`, walks every tool and parameter description. It fails if phrases like "call this first", "always pair" or "warn the user" come back.
+
+The change ships in the next Prime release. If you write MCP servers, read your descriptions the way a reviewer of untrusted input would.
+
+### 2. Gemini asks before every tool call
+
+Gemini asked five times for one decision:
+
+- one node;
+- one embedding;
+- three edges.
+
+Each prompt offers "Always allow". We clicked "Allow once" every time.
+
+The asking is a vendor setting, not a defect. It does mean a memory that writes richly, with edges and embeddings, costs a Gemini user more clicks than one that writes a single record.
+
+### 3. Grok read the story labels literally
+
+The four acts carry the labels Monday to Thursday, but all of them ran within 17 minutes. Grok checked the timestamps, found every record dated the same day, and answered "Changes since Monday: None".
+
+It still listed Gemini's rejection, so the brief was right and the framing was wrong. A memory that keeps real timestamps will contradict a story that doesn't.
+
+### 4. Claude's connector had to be added by hand
+
+Claude's connector settings are closed to browser automation. The person running the demo added the connector themselves, and the act ran unchanged after that.
+
+## The recording
+
+The recorder kept the last 50 actions, so it covers two parts of the run:
+
+- Gemini's five permission prompts in Act 3;
+- Grok's connector picker in Act 4.
+
+It does not show Acts 1 and 2. Click to play (0:53):
+
+[![Play the recording: Gemini's permission prompts and Grok's connector picker](/assets/blog/one-memory-four-ai-vendors-week.webp)](/assets/blog/portable-memory-rerun-2026-12-19.mp4)
+
+## The folder test
+
+The first post claimed you can copy the memory folder and start Prime on the copy. Earlier the same day, we tested that on one machine:
+
+1. Three roles each wrote one fact.
+2. Prime stopped.
+3. `cp -R` copied the data folder. It held 32 KB: a `wal/` and a `storage/` directory.
+4. A new Prime opened the copy.
+
+| On the copy | Result |
+|---|---|
+| Search for decisions | 3 of 3 |
+| `prime_recall` for "where must card data live" | same order and scores: 0.73, 0.65, 0.60 |
+| `prime_node_provenance` on Gemini's fact | `actor: security-lead`, `model: gemini` |
+
+Authorship lives in the events, not in the vendor's chat history, so it moves with the folder.
+
+Restoring on a different machine was not tested. Neither was cloud sync.
+
+## Limits
+
+- One operator played all three roles, so separate identities and access control were not tested.
+- Authorship comes from fields each app sets at write time. Prime records what the app says about itself; it cannot prove which vendor sent the request.
+- We approved every ChatGPT and Gemini permission prompt ourselves.
+- The verifier checks that facts and attribution crossed between apps. It does not grade the plan.
+- The fixed tool descriptions were not re-run through ChatGPT's review in this session. Whether the flag clears is still unmeasured.
+
+## Run it yourself
+
+The demo is one Rust binary in [tooling/portable-memory-demo](https://github.com/all-source-os/all-source/tree/main/tooling/portable-memory-demo). It starts Prime, a gate that exposes only the MCP endpoint, and an ngrok tunnel. Paste the printed URL into each app's connector screen, run the four prompts from the [use case](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md), then run `verify`.
+
+Hand it to an engineer, or to whoever is choosing your next AI vendor. Then ask what your organisation would still have if that vendor went away tomorrow.
