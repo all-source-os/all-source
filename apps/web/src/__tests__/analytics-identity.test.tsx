@@ -108,14 +108,21 @@ describe("identifyAnalytics", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
     posthog.get_property.mockReturnValue("identified");
     posthog.get_distinct_id.mockReturnValue(OTHER);
-    await initProductAnalytics();
-    posthog.get_explicit_consent_status.mockReturnValueOnce("pending");
-    posthog.opt_in_capturing.mockClear();
+    posthog.get_explicit_consent_status.mockReturnValue("pending");
+    posthog.reset.mockImplementation(() => {
+      posthog.get_property.mockReturnValue("anonymous");
+      posthog.get_distinct_id.mockReturnValue("anon-2");
+    });
     await identifyAnalytics(AID, {});
-    expect(posthog.reset).toHaveBeenCalledTimes(1);
-    const resetAt = posthog.reset.mock.invocationCallOrder[0] ?? 0;
-    expect(posthog.opt_in_capturing.mock.invocationCallOrder[0]).toBeGreaterThan(resetAt);
+    // No live session confirms the old workspace, so it is forgotten, and
+    // identify starts from the reset browser with consent re-applied.
+    expect(posthog.reset).toHaveBeenCalled();
+    const resetAt = posthog.reset.mock.invocationCallOrder.at(-1) ?? 0;
+    expect(posthog.opt_in_capturing.mock.invocationCallOrder.at(-1)).toBeGreaterThan(resetAt);
+    expect(posthog.identify).toHaveBeenCalledWith(AID, {}, {});
     expect(posthog.identify.mock.invocationCallOrder[0]).toBeGreaterThan(resetAt);
+    posthog.reset.mockReset();
+    posthog.get_explicit_consent_status.mockReturnValue("granted");
   });
 
   it("does nothing more for a visitor already identified as this workspace", async () => {

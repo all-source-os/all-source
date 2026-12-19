@@ -19,6 +19,16 @@ interface AnalyticsState {
   initialization: Promise<PostHogClient | null> | null;
   initialized: boolean;
   testTraffic?: boolean;
+  /** When this page load last confirmed the identified workspace id. */
+  workspaceVerdict?: { aid: string; at: number } | null;
+  heldEvents?: HeldEvent[];
+  verifying?: Promise<void> | null;
+}
+
+interface HeldEvent {
+  event: string;
+  properties: Record<string, unknown>;
+  timestamp?: Date;
 }
 
 declare global {
@@ -166,11 +176,14 @@ export function applyAnalyticsConsent(
 ): void {
   // A captured $set makes posthog-js reload flags on its own, so /flags stays
   // switched off entirely until the visitor allows analytics.
-  posthog.set_config({ advanced_disable_feature_flags: consent !== "granted" });
+  // A workspace id this page load has not confirmed must not reach /flags either.
+  const unconfirmed = consent === "granted" && unconfirmedWorkspace(posthog) !== null;
+  posthog.set_config({ advanced_disable_feature_flags: consent !== "granted" || unconfirmed });
   if (consent === "granted") {
     if (posthog.get_explicit_consent_status() !== "granted") posthog.opt_in_capturing();
     scrubPersistedUrls(posthog);
-    posthog.reloadFeatureFlags();
+    if (unconfirmed) void verifyWorkspace();
+    else posthog.reloadFeatureFlags();
   } else if (consent === "denied") {
     if (posthog.get_explicit_consent_status() !== "denied") posthog.opt_out_capturing();
   } else if (posthog.get_explicit_consent_status() !== "pending") {
@@ -244,6 +257,7 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
       advanced_disable_feature_flags_on_first_load: true,
       before_send: (event) => {
         if (!event?.properties) return event;
+        if (holdForWorkspaceVerdict(event)) return null;
         Object.assign(event.properties, commonProperties(), eventAttribution());
 
         if (event.event === "$exception") {
@@ -308,10 +322,100 @@ export async function identifyAnalytics(
     posthog.reset();
     applyAnalyticsConsent(posthog, "granted");
   }
+  // The caller read this id from the live session just now.
+  const state = analyticsState();
+  if (state) state.workspaceVerdict = { aid: analyticsId, at: Date.now() };
   posthog.identify(analyticsId, properties, eventAttribution());
   // identify stores person properties and schedules a flag reload a few
   // milliseconds later; scrub synchronously so that reload sends clean URLs.
   scrubPersistedUrls(posthog);
+}
+
+// A browser identified as a workspace sends under that workspace's id only
+// while this page load holds a fresh confirmation, from a live session, that
+// the id is still the session's. Anything else (an erased workspace, an ended
+// session, another workspace, an unreadable session) forgets the identity, so
+// no browser recreates a PostHog person the owner deleted.
+const WORKSPACE_VERDICT_TTL_MS = 10 * 60_000;
+const HELD_EVENT_LIMIT = 50;
+
+/** The workspace id this browser is identified as, when not confirmed for this page load. */
+function unconfirmedWorkspace(posthog: PostHogClient | null | undefined): string | null {
+  if (!posthog || posthog.get_property("$user_state") !== "identified") return null;
+  const aid = posthog.get_distinct_id();
+  if (!ANALYTICS_ID.test(aid)) return null;
+  const verdict = analyticsState()?.workspaceVerdict;
+  if (verdict && verdict.aid === aid && Date.now() - verdict.at < WORKSPACE_VERDICT_TTL_MS) {
+    return null;
+  }
+  return aid;
+}
+
+function holdForWorkspaceVerdict(event: {
+  event: string;
+  properties: Record<string, unknown>;
+  timestamp?: Date;
+}): boolean {
+  const state = analyticsState();
+  if (!state || !unconfirmedWorkspace(state.client)) return false;
+  // Replay snapshots are large and replay restarts on its own; drop them.
+  if (event.event !== "$snapshot") {
+    state.heldEvents ??= [];
+    if (state.heldEvents.length < HELD_EVENT_LIMIT) {
+      state.heldEvents.push({
+        event: event.event,
+        properties: { ...event.properties },
+        timestamp: event.timestamp,
+      });
+    }
+  }
+  void verifyWorkspace();
+  return true;
+}
+
+function confirmWorkspace(posthog: PostHogClient, aid: string): void {
+  const state = analyticsState();
+  if (!state) return;
+  state.workspaceVerdict = { aid, at: Date.now() };
+  posthog.set_config({ advanced_disable_feature_flags: false });
+  posthog.reloadFeatureFlags();
+  const held = state.heldEvents ?? [];
+  state.heldEvents = [];
+  for (const event of held)
+    posthog.capture(event.event, event.properties, { timestamp: event.timestamp });
+}
+
+/**
+ * Confirms or forgets the workspace this browser is identified as, against
+ * the live session. A no-op for an anonymous visitor and for a confirmation
+ * still fresh in this page load.
+ */
+export function verifyWorkspace(): Promise<void> {
+  const state = analyticsState();
+  if (!state) return Promise.resolve();
+  state.verifying ??= (async () => {
+    try {
+      if (readAnalyticsConsent() !== "granted") return;
+      const posthog = await initProductAnalytics();
+      const aid = unconfirmedWorkspace(posthog);
+      if (!posthog || !aid) return;
+      let confirmed = false;
+      try {
+        const response = await fetch("/api/auth/session", { cache: "no-store" });
+        if (response.ok) {
+          const body = (await response.json()) as { data?: { analytics_id?: unknown } };
+          confirmed = body.data?.analytics_id === aid;
+        }
+      } catch {
+        // An unreadable session is not a confirmation.
+      }
+      if (confirmed) confirmWorkspace(posthog, aid);
+      else resetAnalytics();
+    } finally {
+      state.verifying = null;
+    }
+  })();
+  return state.verifying;
 }
 
 /** True when this browser is identified as a workspace analytics id. */
@@ -325,19 +429,13 @@ export async function isIdentifiedAsWorkspace(): Promise<boolean> {
   );
 }
 
-/**
- * Called when the control plane reports the workspace erased: a browser still
- * identified as it would keep sending under its id and recreate the deleted
- * PostHog person.
- */
-export async function forgetErasedWorkspace(): Promise<void> {
-  if (await isIdentifiedAsWorkspace()) resetAnalytics();
-}
-
 /** Forgets the identified workspace, keeping the visitor's consent choice. */
 export function resetAnalytics(): void {
-  const posthog = analyticsState()?.client;
-  if (!posthog) return;
+  const state = analyticsState();
+  const posthog = state?.client;
+  if (!state || !posthog) return;
+  state.heldEvents = [];
+  state.workspaceVerdict = null;
   posthog.reset();
   applyAnalyticsConsent(posthog, readAnalyticsConsent());
 }

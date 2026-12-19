@@ -293,6 +293,7 @@ jobs:
           src/__tests__/onboarding-survey.test.tsx
           src/__tests__/session-replay.test.ts
           src/__tests__/privacy-posthog.test.tsx
+          src/__tests__/workspace-verdict.test.ts
       - name: Production build
         working-directory: apps/web
         env:

@@ -3,6 +3,8 @@ import { writeAnalyticsConsent } from "@/lib/analytics-consent";
 import { initProductAnalytics, scrubUrls } from "@/lib/product-analytics";
 
 const posthog = vi.hoisted(() => ({
+  get_property: vi.fn((_key: string): unknown => "anonymous"),
+  get_distinct_id: vi.fn(() => "anon-1"),
   init: vi.fn(),
   opt_in_capturing: vi.fn(),
   opt_out_capturing: vi.fn(),

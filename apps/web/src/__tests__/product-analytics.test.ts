@@ -6,6 +6,8 @@ vi.mock("posthog-js", () => ({
   posthog: {
     init: posthogInit,
     get_explicit_consent_status: () => "pending",
+    get_property: () => "anonymous",
+    get_distinct_id: () => "anon-1",
     set_config: () => {},
   },
 }));

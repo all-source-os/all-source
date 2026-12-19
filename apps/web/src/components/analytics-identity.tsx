@@ -3,29 +3,26 @@
 import { useEffect } from "react";
 import { ANALYTICS_CONSENT_EVENT, readAnalyticsConsent } from "@/lib/analytics-consent";
 import {
-  forgetErasedWorkspace,
   identifyAnalytics,
   isIdentifiedAsWorkspace,
+  verifyWorkspace,
 } from "@/lib/product-analytics";
 
 const PLAN_TIER = /^[a-z_]{1,32}$/;
 
 interface SessionBody {
-  data?: {
-    analytics_id?: unknown;
-    analytics_erased?: unknown;
-    tenant?: { subscription_tier?: unknown } | null;
-  };
+  data?: { analytics_id?: unknown; tenant?: { subscription_tier?: unknown } | null };
 }
 
 /**
  * Identifies a signed-in visitor who allowed analytics with their workspace's
- * analytics id, and forgets it in a browser still identified as a workspace
- * that has since been erased. Nothing is fetched for anyone else.
+ * analytics id. A browser already identified as a workspace is confirmed or
+ * forgotten against the live session (verifyWorkspace). Nothing is fetched
+ * for anyone else.
  *
- * `onlyIfIdentified` is for the site-wide mount: it reads the session only in
- * a browser already identified as a workspace, so an erasure is honoured on
- * every page without a session read for anonymous visitors.
+ * `onlyIfIdentified` is for the site-wide mount: it only confirms or forgets
+ * an existing identity, so every page is covered without a session read for
+ * anonymous visitors.
  */
 export function AnalyticsIdentity({
   onlyIfIdentified = false,
@@ -38,16 +35,17 @@ export function AnalyticsIdentity({
     const identify = async () => {
       if (readAnalyticsConsent() !== "granted") return;
       try {
-        if (onlyIfIdentified && !(await isIdentifiedAsWorkspace())) return;
+        if (await isIdentifiedAsWorkspace()) {
+          await verifyWorkspace();
+          // Confirmed, it stays identified; forgotten, the app routes re-identify below.
+          if (onlyIfIdentified || (await isIdentifiedAsWorkspace())) return;
+        } else if (onlyIfIdentified) {
+          return;
+        }
         const response = await fetch("/api/auth/session", { cache: "no-store" });
         if (!response.ok || cancelled) return;
         const { data } = (await response.json()) as SessionBody;
-        if (cancelled) return;
-        if (data?.analytics_erased === true) {
-          await forgetErasedWorkspace();
-          return;
-        }
-        if (onlyIfIdentified || typeof data?.analytics_id !== "string") return;
+        if (cancelled || typeof data?.analytics_id !== "string") return;
         const tier = data.tenant?.subscription_tier;
         await identifyAnalytics(
           data.analytics_id,
