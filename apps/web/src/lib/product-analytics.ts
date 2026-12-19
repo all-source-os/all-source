@@ -127,26 +127,33 @@ interface ScrubbableEvent {
 export function scrubUrls<T extends ScrubbableEvent>(event: T): T {
   for (const key of ["properties", "$set", "$set_once"] as const) {
     const value = event[key];
-    if (value && typeof value === "object") scrubValue(value, 4);
+    if (value && typeof value === "object") scrubValue(value, SCRUB_DEPTH);
   }
   return event;
 }
 
-/**
- * posthog-js sends these persisted person properties with every /flags
- * request, outside before_send, so their URLs are reduced in place.
- */
-const PERSISTED_URL_KEYS = ["$initial_person_info", "$stored_person_properties"];
+// Deeper than any shape posthog-js persists; the walk is bounded only so a
+// pathological value cannot exhaust the stack.
+const SCRUB_DEPTH = 32;
 
+/**
+ * posthog-js sends persisted properties with every /flags request, outside
+ * before_send, and which keys it persists varies by version, so every key in
+ * the store is walked and its URLs reduced in place.
+ */
 function scrubPersistedUrls(posthog: PostHogClient | null | undefined): void {
   const persistence = posthog?.persistence;
   if (!persistence) return;
   const changes: Record<string, unknown> = {};
-  for (const key of PERSISTED_URL_KEYS) {
-    const value = persistence.props[key];
-    if (!value || typeof value !== "object") continue;
-    const before = JSON.stringify(value);
-    const scrubbed = scrubValue(JSON.parse(before), 4);
+  for (const [key, value] of Object.entries(persistence.props)) {
+    if (value === null || (typeof value !== "object" && typeof value !== "string")) continue;
+    let before: string;
+    try {
+      before = JSON.stringify(value);
+    } catch {
+      continue;
+    }
+    const scrubbed = scrubValue(JSON.parse(before), SCRUB_DEPTH);
     if (JSON.stringify(scrubbed) !== before) changes[key] = scrubbed;
   }
   if (Object.keys(changes).length > 0) persistence.register(changes);
@@ -302,6 +309,9 @@ export async function identifyAnalytics(
     applyAnalyticsConsent(posthog, "granted");
   }
   posthog.identify(analyticsId, properties, eventAttribution());
+  // identify stores person properties and schedules a flag reload a few
+  // milliseconds later; scrub synchronously so that reload sends clean URLs.
+  scrubPersistedUrls(posthog);
 }
 
 /** Forgets the identified workspace, keeping the visitor's consent choice. */

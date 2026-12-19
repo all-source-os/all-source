@@ -139,6 +139,28 @@ describe("PostHog consent modes", () => {
     });
   });
 
+  it("scrubs every persisted property at any depth, leaving non-URL values alone", async () => {
+    posthog.persistence.props = {
+      $initial_referrer_info: {
+        referrer: "https://ref.test/p?token=a",
+        referring_domain: "ref.test",
+      },
+      $initial_campaign_params: { utm_source: "github" },
+      $initial_referrer: "https://ref.test/p?token=b",
+      distinct_id: "anon-1",
+      deep: { a: { b: { c: { d: { e: { url: "https://deep.test/x?token=c#frag" } } } } } },
+    };
+    await initProductAnalytics();
+    writeAnalyticsConsent("granted");
+    expect(posthog.persistence.props).toEqual({
+      $initial_referrer_info: { referrer: "https://ref.test/p", referring_domain: "ref.test" },
+      $initial_campaign_params: { utm_source: "github" },
+      $initial_referrer: "https://ref.test/p",
+      distinct_id: "anon-1",
+      deep: { a: { b: { c: { d: { e: { url: "https://deep.test/x" } } } } } },
+    });
+  });
+
   it("applies a stored grant at start-up", async () => {
     stubStorage({ "allsource.analytics-consent.v1": "granted" });
     await initProductAnalytics();

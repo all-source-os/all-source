@@ -23,6 +23,13 @@ const posthog = vi.hoisted(() => ({
   sessionRecordingStarted: vi.fn(() => false),
   startSessionRecording: vi.fn(),
   stopSessionRecording: vi.fn(),
+  persistence: {
+    props: {} as Record<string, unknown>,
+    register: vi.fn((props: Record<string, unknown>) => {
+      Object.assign(posthog.persistence.props, props);
+      return true;
+    }),
+  },
 }));
 vi.mock("posthog-js", () => ({ posthog }));
 
@@ -72,6 +79,21 @@ describe("identifyAnalytics", () => {
     expect(posthog.identify).toHaveBeenCalledTimes(1);
     expect(posthog.identify).toHaveBeenCalledWith(AID, { plan_tier: "trial" }, {});
     expect(posthog.reset).not.toHaveBeenCalled();
+  });
+
+  it("scrubs persisted URLs right after identify, before its flag reload", async () => {
+    stubStorage(GRANTED);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
+    posthog.identify.mockImplementationOnce(() => {
+      posthog.persistence.props.$stored_person_properties = {
+        $current_url: "https://www.all-source.xyz/verify-email?token=secret",
+      };
+    });
+    await identifyAnalytics(AID, { plan_tier: "trial" });
+    expect(posthog.persistence.props.$stored_person_properties).toEqual({
+      $current_url: "https://www.all-source.xyz/verify-email",
+    });
+    posthog.persistence.props = {};
   });
 
   it("refuses anything that is not an analytics id", async () => {
