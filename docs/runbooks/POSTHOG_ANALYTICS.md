@@ -282,3 +282,30 @@ off locally; the project must not turn them back on remotely:
   posthog-js record `console.*` calls under the visitor's id whatever the code
   says.
 - **Conversations.** The client sets `disable_conversations: true`.
+
+## Production setup (2026-12-19)
+
+What is configured, so a change can be checked against it.
+
+- **Control plane Fly secrets:** `GROWTH_ID_SECRET`, `POSTHOG_PROJECT_TOKEN`,
+  `GROWTH_TEST_EMAIL_DOMAINS=test.all-source.xyz,example.com`, and
+  `GROWTH_TEST_TENANTS` listing the owner's own accounts.
+- **Growth tenant:** `growth`, never registered; Core keeps its events from
+  the first write.
+- **Backfill:** run once on 2026-12-19, 23 signups written. Not backfilled by
+  the rules: two anonymous trials whose metadata lacks `is_trial` and two
+  legacy email-slug workspaces without subscription metadata.
+- **Project 405546 settings:** session recording on; console logs and network
+  timing in recordings off (`capture_console_log_opt_in`,
+  `capture_performance_opt_in` false); logs product and conversations off.
+- **Activation funnel:** insight `RH8Bsixn`.
+- **Experiment:** 129122, flag `homepage-hero-cta` (control / docs-first,
+  50/50), metric `first_event`, started 2026-12-19.
+- **Survey:** `01a28e4e-1688-0000-8b83-a4941bfca934`, API type, `/onboarding`,
+  three choice and rating questions, started 2026-12-19.
+
+The forwarder logs one line on its first tick after start and one per page it
+forwards: `[growth] forwarder: tenant=… events=… cursor=…/… head=…/… erased=…`.
+A cursor equal to the head with events in Core means everything was handed to
+PostHog. PostHog makes events queryable a few minutes after it accepts them,
+so query by `created_at` and wait before concluding events are missing.

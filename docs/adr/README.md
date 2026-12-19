@@ -32,7 +32,7 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [024](024-chronis-roadmap-goals-bets-leases.md) | Chronis Roadmap: Goals, Bets, Confidence, Links and Leased Claims | Proposed | 2026-12-17 | unreleased |
 | [025](025-off-site-core-backup.md) | Off-Site Storage Backups of Hosted Core | Accepted; off in hosted production | 2026-12-16 | unreleased |
 | [026](026-approval-gated-signing.md) | Approval-Gated Signing in Core's KMS | Proposed | 2026-12-16 | unreleased |
-| [027](027-posthog-growth-engine.md) | PostHog as the Growth Instrument, Fed by a Core Outbox | Proposed | 2026-12-18 | unreleased |
+| [027](027-posthog-growth-engine.md) | PostHog as the Growth Instrument, Fed by a Core Outbox | Accepted, implemented and deployed | 2026-12-18 | 2026-12-19 (control plane v157+, allsource-web v53) |
 
 ## Format
 

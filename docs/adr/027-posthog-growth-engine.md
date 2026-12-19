@@ -1,6 +1,6 @@
 # ADR-027: PostHog as the Growth Instrument, Fed by a Core Outbox
 
-**Status:** Proposed
+**Status:** Accepted, implemented and deployed (2026-12-19)
 **Date:** 2026-12-18
 **Builds on:** [ADR-005](005-postgresql-removal-event-sourced-metadata.md) (event-sourced system metadata) · [ADR-021](021-views-folded-by-query-service.md) (event feed and read models) · `docs/runbooks/POSTHOG_ANALYTICS.md` (privacy contract) · `docs/runbooks/GEO_MEASUREMENT.md` (AI-referral capture)
 
@@ -169,8 +169,10 @@ and no id.
 workspace's id only while the current page load holds a confirmation, at most
 10 minutes old, that the live session's analytics id is that same id. Until
 then `before_send` holds its events (up to 50; replay snapshots are dropped)
-and flags stay disabled. `verifyWorkspace` reads the session: the same id
-confirms, and the held events are sent and flags load; anything else (an
+and flags stay disabled. `verifyWorkspace` reads the session and then re-reads consent and the
+browser's current id; if either changed while the session was being read, it
+releases nothing and drops the held events. Otherwise the same id confirms,
+and the held events are sent and flags load; anything else (an
 erased workspace, an ended or rejected session, another workspace's id, an
 unreadable session) calls `posthog.reset()` and drops the held events. It runs
 when posthog-js starts with consent granted, on every client navigation once
@@ -192,7 +194,8 @@ from `acquisitionAttributionForUrl` and the `ai_referral` surface id from the
 GEO classifier are validated against the contract and kept in
 `allsource.attribution.v1` in sessionStorage (enum values, no identifier,
 tab-scoped like the GEO tracker's keys). `before_send` adds them to every event.
-With consent, the first values are also set once on the person (`$set_once`).
+With consent, the first values are set once on the person (`$set_once`) by
+the `identify` call, so no anonymous person is created for them.
 
 ### 2. Signup carries attribution
 
@@ -419,8 +422,9 @@ blocked.
 
 ### 8. Rollout
 
-1. Create the growth tenant through the control plane's admin tenant API, as
-   the GEO tenant was.
+1. No tenant registration is needed: Core accepts writes to a tenant id it has
+   no record of (`apps/core/src/infrastructure/web/api.rs:262`), and the
+   growth tenant exists from its first event.
 2. Fly secrets on `allsource-control-plane`: `GROWTH_ID_SECRET` (32 random bytes,
    generated into `fly secrets import` from stdin) and `POSTHOG_PROJECT_TOKEN`
    (the public token in `apps/web/fly.toml`); `GROWTH_TEST_TENANTS` for internal
