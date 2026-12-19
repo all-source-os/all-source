@@ -78,7 +78,15 @@ Cloudflare: Containers need the Workers Paid plan.
 - **Single instance per tenant.** A Durable Object gives one container per
   name; there is no replica to fail over to.
 - **Workers AI is billed per use.** Each embedded event and each search query
-  is a Workers AI call.
+  is a Workers AI call. Past 10,000 free neurons a day, bge-small-en-v1.5 costs
+  $0.020 per million input tokens
+  ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)).
+- **Containers bill while they run.** Billing is per 10 ms of running time:
+  memory and disk by the provisioned size, CPU by actual use. Workers Paid
+  includes 25 GiB-hours of memory, 375 vCPU-minutes and 200 GB-hours of disk a
+  month; each container also runs behind its own Durable Object
+  ([pricing](https://developers.cloudflare.com/containers/pricing/)). None of
+  this was measured here.
 
 ## Embedding Core in a Worker instead
 

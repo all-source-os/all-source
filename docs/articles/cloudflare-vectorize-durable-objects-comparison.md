@@ -42,7 +42,7 @@ script checks either of them.
 | Verified here | smoke PASS, 1 run (`wrangler dev`, remote AI + Vectorize) | smoke PASS against `api.all-source.xyz` (2 runs, `@allsourcedev/client` 0.32.0 from npm); 5 of 5 runs and a restart on a self-hosted Core |
 
 Cloudflare facts below come from Cloudflare's developer docs as read on
-2026-12-15 (pages linked inline). AllSource facts come from this repository at
+2026-12-15 and rechecked on 2026-12-19 (pages linked inline). AllSource facts come from this repository at
 the commit that adds this article.
 
 ---
@@ -99,6 +99,12 @@ dimensions ([model page](https://developers.cloudflare.com/workers-ai/models/bge
 Vectorize has no local simulation, so `wrangler dev` needs `"remote": true` on
 the binding and a real index in your account
 ([client API](https://developers.cloudflare.com/vectorize/reference/client-api/)).
+The Durable Object and its SQLite database are simulated locally, but every
+Workers AI and Vectorize call from `wrangler dev` runs in your account and
+bills at normal usage prices
+([local development](https://developers.cloudflare.com/workers/local-development/)).
+`wrangler dev --local` turns the remote calls off, and search with them.
+Point-in-time restore has no local equivalent.
 
 ### The parts that matter
 
@@ -154,6 +160,14 @@ hand.
 
 - **No servers, global placement.** A Durable Object runs near its first
   caller; a Worker runs everywhere.
+- **Deploy, roll back and test from one CLI.** `wrangler versions upload`
+  and `wrangler versions deploy` split traffic between two versions by
+  percentage; `wrangler rollback` returns to any of the last 100 versions,
+  except across a Durable Object class migration; the Vitest plugin runs tests
+  inside the Workers runtime
+  ([gradual deployments](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/gradual-deployments/),
+  [rollbacks](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/rollbacks/),
+  [Vitest](https://developers.cloudflare.com/workers/testing/vitest-integration/)).
 - **Strong consistency per entity.** Each object is single-threaded with its
   own SQLite database: up to 10 GB per object on Workers Paid (1 GB on Free),
   and point-in-time restore of that database to any moment in the last 30 days
@@ -164,10 +178,18 @@ hand.
   operators) over up to 10 metadata indexes, and 50,000 namespaces per index on
   Paid ([limits](https://developers.cloudflare.com/vectorize/platform/limits/),
   [filtering](https://developers.cloudflare.com/vectorize/reference/metadata-filtering/)).
-- **Usage pricing with a free tier.** Vectorize bills queried and stored
-  vector dimensions: Paid includes 50 M queried and 10 M stored dimensions per
-  month, then $0.01 per million queried and $0.05 per 100 M stored
+- **Usage pricing on a $5 base.** Workers Paid has a minimum charge of $5
+  per account per month
+  ([Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)).
+  Vectorize bills queried and stored vector dimensions: Paid includes 50 M
+  queried and 10 M stored dimensions per month, then $0.01 per million queried
+  and $0.05 per 100 M stored
   ([pricing](https://developers.cloudflare.com/vectorize/platform/pricing/)).
+  That page also lists a Free allowance (30 M queried, 5 M stored), while the
+  Workers pricing page says Vectorize is currently Paid-only. Workers AI bills
+  in neurons, 10,000 a day free and then $0.011 per 1,000; bge-base-en-v1.5
+  comes to $0.067 per million input tokens
+  ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)).
   Durable Objects bill requests ($0.15 per million past 1 M), duration
   ($12.50 per million GB-s past 400,000), and SQLite rows and storage
   ([pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
@@ -176,7 +198,10 @@ hand.
 
 - **Two writes, no transaction across them.** The SQLite row and the vector
   live in different products. If the upsert fails after the insert, the note
-  is listed but not searchable until something retries. There is no log to
+  is listed but not searchable until something retries. Cloudflare Workflows
+  (Free and Paid plans) can run the insert and the upsert as durable steps
+  with automatic retries, which closes that gap at the cost of a fourth
+  product ([Workflows](https://developers.cloudflare.com/workflows/)). There is no log to
   replay to rebuild the index; the rows are the only record, and they hold
   text, not the vectors.
 - **Search lags writes.** "Vectorize inserts are asynchronous… It typically
@@ -419,7 +444,7 @@ as the container until the WAL leaves it.
 | Search modes | vector | hybrid vector + keyword |
 | Operations | serverless, global | hosted API in one region, or a container you run, on Cloudflare Containers too (ephemeral disk: WAL must be replicated off it) |
 | Lock-in | Cloudflare-only storage and index | Apache-2.0 core, self-hostable, same image on any container host |
-| Price model | per request, GB-s, rows, dimensions | hosted plan (a search counts as one query), or your infrastructure |
+| Price model | $5/month Workers Paid base, then per request, GB-s, rows, dimensions, neurons | hosted plan (a search counts as one query), or your infrastructure |
 
 ---
 
@@ -480,5 +505,5 @@ container, which that run did not have.
   holds resident; events moved to the cold archive are not in the index.
 - **No request latency or throughput numbers.** Neither MVP was
   load-tested; the table compares documented limits and behaviour.
-- **Pricing is Cloudflare's list price on 2026-12-15** and will change. The
+- **Pricing is Cloudflare's list price on 2026-12-19** and will change. The
   AllSource side has no list price for self-hosting; it is your hosting bill.
