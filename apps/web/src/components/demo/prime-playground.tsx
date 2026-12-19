@@ -439,6 +439,7 @@ function BuildPanel({
             <input
               id={`${fieldId}-domain`}
               type="text"
+              value={nodeDomain}
               onChange={(e) => setNodeDomain(e.target.value)}
               placeholder="auto"
               className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm placeholder:text-muted-foreground"
