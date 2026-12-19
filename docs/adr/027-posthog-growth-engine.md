@@ -162,13 +162,20 @@ differs from `aid` it calls `posthog.reset()` first. It also runs when consent
 changes to `granted` on one of those pages. Logout calls `posthog.reset()`. The
 raw tenant id, email and name never reach posthog-js. The endpoint answers
 `410` for a workspace with a `growth.erased` event and `503` when it cannot
-read that state. On `410` the session route returns `analytics_erased: true`
-instead of an id, and `AnalyticsIdentity` resets posthog-js in a browser still
-identified as a workspace, so no browser keeps sending under an erased id
-(which would recreate the deleted PostHog person). A second `AnalyticsIdentity`
-mount in the root layout reads the session only in a browser already
-identified as a workspace, so the reset happens on any page, not only the
-dashboard and onboarding. A failed fetch leaves
+read that state; on `410` the session route returns `analytics_erased: true`
+and no id.
+
+**Workspace verdict.** A browser identified as a workspace sends under that
+workspace's id only while the current page load holds a confirmation, at most
+10 minutes old, that the live session's analytics id is that same id. Until
+then `before_send` holds its events (up to 50; replay snapshots are dropped)
+and flags stay disabled. `verifyWorkspace` reads the session: the same id
+confirms, and the held events are sent and flags load; anything else (an
+erased workspace, an ended or rejected session, another workspace's id, an
+unreadable session) calls `posthog.reset()` and drops the held events. It runs
+when posthog-js starts with consent granted, on every client navigation once
+the confirmation is stale, and from the site-wide `AnalyticsIdentity` mount, so
+no browser recreates a PostHog person the owner deleted. A failed fetch leaves
 the visitor anonymous.
 
 **Attribution in the browser.** On the landing page view the campaign fields
@@ -471,6 +478,9 @@ blocked.
   experiments, the visit-to-signup join, or replay.
 - The growth stream can be replayed into a new PostHog project, or another tool,
   by resetting the read-model cursor.
+- A transient session outage de-identifies a consented browser (the workspace
+  verdict fails closed); it is identified again on its next dashboard or
+  onboarding visit. Events held during the check are sent late or dropped.
 - Milestone times lag by up to about 15 minutes, and milestones of tenants from
   before the release carry `backfilled: true`.
 - A new outcome is a new outbox write or milestone row plus a forwarder
@@ -619,9 +629,9 @@ enum, already cleared upstream.
 | `core.append_growth` | `VERIFY(attribution_in_contract)` + `VERIFY(growth_event_shape)` | each attribution value is in the contract or dropped; payload keys are exactly the schema's; `aid` matches `^t_[a-z2-7]{26}$`; no string value equals the tenant id or contains `@`; the request's `tenant_id` equals `GROWTH_TENANT_ID` |
 | `core.put_cursor` | revision CAS + reset rule | `expected_revision` is the revision read in step 1 of the same tick; `reset` is true exactly when the checkpoint's epoch differs from the stored one |
 | `posthog.batch` | `VERIFY(growth_event_shape)` on each mapped event, erased-aid filter | properties rebuilt from the allowlist; a failing event is skipped and logged; the erased set was fully read for the current epoch before the batch, and erased aids are never sent |
-| `posthog.capture` | `VERIFY(urls_scrubbed)` in `before_send` | every absolute URL in `properties`, the top-level `$set` and `$set_once`, and `properties.$set`/`$set_once` reduced to origin+path, both modes |
-| `posthog.flags` | `VERIFY(consent_granted)` + `VERIFY(urls_scrubbed)` over persisted properties | flags stay disabled until consent is `granted`; persisted person properties are scrubbed before each reload |
-| `posthog.identify` | `VERIFY(consent_granted)` + erasure refusal | `readAnalyticsConsent() === "granted"` at call time and the id matches the aid pattern; the id comes only from `GET /api/v1/growth/analytics-id`, which answers `410` for a workspace with `growth.erased` and `503` when that state is unreadable; on `410` a browser identified as a workspace is reset |
+| `posthog.capture` | `VERIFY(urls_scrubbed)` in `before_send` | every absolute URL in `properties`, the top-level `$set` and `$set_once`, and `properties.$set`/`$set_once` reduced to origin+path, both modes; an event under a workspace id without a fresh verdict for this page load is held, then sent on confirmation or dropped on reset |
+| `posthog.flags` | `VERIFY(consent_granted)` + `VERIFY(urls_scrubbed)` over persisted properties | flags stay disabled until consent is `granted`; persisted person properties are scrubbed before each reload; flags stay disabled for a workspace id without a fresh verdict |
+| `posthog.identify` | `VERIFY(consent_granted)` + workspace verdict | `readAnalyticsConsent() === "granted"` at call time and the id matches the aid pattern; the id comes only from `GET /api/v1/growth/analytics-id` through the live session, which answers `410` for an erased workspace and `503` when that state is unreadable |
 | `posthog.survey_sent` | `VERIFY(consent_granted)` + `VERIFY(survey_answer_in_choices)` | consent granted; question type in the three allowed; each value in the question's choices or the integer scale |
 | `posthog.record_session` | `VERIFY(consent_granted)` + route check | consent granted and `pathname` is one of the two onboarding routes; the mask config is a constant |
 
@@ -638,5 +648,6 @@ enum, already cleared upstream.
 | feed returns `409 version_conflict` | log with old and new epoch | rebuild the erased set, restart at position 0 of the new epoch, next commit carries `reset: true` |
 | PostHog 4xx/5xx or timeout | log with status | cursor unchanged; retried next tick |
 | identify, survey or replay attempted without consent | none | call not made |
+| event under a workspace id the session no longer confirms | none (the event is not sent) | `posthog.reset()`; held events dropped |
 | survey question of a disallowed type, or answer outside choices | none | question not rendered; answer not sent |
 | missing `GROWTH_ID_SECRET` or `POSTHOG_PROJECT_TOKEN` | one startup log line | outbox, sweep and forwarder disabled; product unaffected |
