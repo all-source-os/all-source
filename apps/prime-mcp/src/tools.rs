@@ -222,12 +222,12 @@ fn base_tool_definitions() -> Value {
         // ─── Graph CRUD ─────────────────────────────────────────────
         {
             "name": "prime_add_node",
-            "description": "Create a node in the knowledge graph. Use whenever you learn a new fact, meet a new entity, or discover a concept. Always include a 'domain' property to enable cross-domain reasoning. Pair with prime_embed to make the node searchable by meaning, and prime_add_edge to connect it to existing knowledge.",
+            "description": "Create a node in the knowledge graph: a fact, an entity or a concept. A 'domain' property groups the node with related knowledge in the compressed index. The server embeds new nodes for semantic recall in the background; prime_embed sets the text or vector explicitly, and prime_add_edge connects the node to others.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "type": { "type": "string", "description": "Node type: 'person', 'concept', 'project', 'metric', 'decision', 'event', 'insight'" },
-                    "properties": { "type": "object", "description": "Node data. Always include 'name' and 'domain'. Example: {\"name\": \"Alice\", \"role\": \"engineer\", \"domain\": \"engineering\"}" },
+                    "properties": { "type": "object", "description": "Node data. 'name' labels the node in search results and 'domain' groups it in the index. Example: {\"name\": \"Alice\", \"role\": \"engineer\", \"domain\": \"engineering\"}" },
                     "valid_from": { "type": "string", "description": "Optional RFC 3339 instant the node became true in the world (VALID time). Omit for a fact true from now. Set it for something that was already true before you recorded it. This does not change when it was recorded." }
                 },
                 "required": ["type", "properties"]
@@ -334,7 +334,7 @@ fn base_tool_definitions() -> Value {
         },
         {
             "name": "prime_stats",
-            "description": "Quick overview of memory state: total nodes, edges, types, relations, AND sync status. Call this at conversation start to orient yourself. The 'sync' field tells you whether your writes are reaching the AllSource dashboard ('enabled': true) or are stranded local-only ('enabled': false) — if local-only, warn the user that nothing will appear at all-source.xyz/dashboard/memory until they relaunch prime with --sync-to and --api-key. Low cost, no parameters needed.",
+            "description": "Overview of memory state: total nodes, edges, types, relations and sync status. The 'sync' field says whether writes reach the AllSource dashboard ('enabled': true) or stay local-only ('enabled': false); local-only writes appear at all-source.xyz/dashboard/memory once prime is relaunched with --sync-to and --api-key. Low cost, no parameters.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -343,7 +343,7 @@ fn base_tool_definitions() -> Value {
         // ─── Compressed Index & Recall ───────────────────────────────
         {
             "name": "prime_index",
-            "description": "Get your compressed knowledge index — a token-efficient markdown summary of everything you know, organized by domain with cross-references. Call this FIRST at the start of every conversation to orient yourself. The index shows: which domains exist, how many facts per domain, and which domains are connected. Use it as navigational scaffolding before searching for specifics.",
+            "description": "Compressed knowledge index: a token-efficient markdown summary of the memory, organized by domain with cross-references. The index shows which domains exist, how many facts each holds, and which domains are connected, as an outline to search from.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -373,7 +373,7 @@ fn base_tool_definitions() -> Value {
         // ─── Vector Operations ───────────────────────────────────────
         {
             "name": "prime_embed",
-            "description": "Store a vector embedding for semantic search. Always pair with prime_add_node — create the node first, then embed it using the node's entity_id. This makes the node findable by meaning, not just by type or graph position. Supply 'text' alone and the server will embed it in-process via fastembed (AllMiniLML6V2, 384 dims). Supply 'vector' if you already have a precomputed embedding. At least one of 'text' or 'vector' is required.",
+            "description": "Store a vector embedding for an existing node, by the entity_id prime_add_node returned. Nodes without one are embedded in the background; this sets the text or vector explicitly so the node is findable by meaning right away. Supply 'text' alone and the server will embed it in-process via fastembed (AllMiniLML6V2, 384 dims). Supply 'vector' if you already have a precomputed embedding. At least one of 'text' or 'vector' is required.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -492,7 +492,7 @@ fn base_tool_definitions() -> Value {
         // ─── Entity Templates ──────────────────────────────────────────
         {
             "name": "prime_list_templates",
-            "description": "List bundled entity-type templates (person, contact, organization, task, decision, transaction, meeting, document). Call this FIRST when starting to model a new domain — pick one whose shape matches what you're trying to remember, then use prime_load_template to read its full property + relation schema. Templates are descriptive guides, not enforced contracts; you can still create any shape via prime_add_node.",
+            "description": "List bundled entity-type templates (person, contact, organization, task, decision, transaction, meeting, document). Each is a starting shape for modelling a new domain; prime_load_template returns one template's full property and relation schema. Templates are descriptive guides, not enforced contracts; you can still create any shape via prime_add_node.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -538,7 +538,7 @@ fn base_tool_definitions() -> Value {
         // ─── Hound (code graph) ────────────────────────────────────────
         {
             "name": "hound_ingest",
-            "description": "Prime Hound: extract a codebase into the graph. Walk a directory (or a single file) with Tree-sitter — on-device, no LLM, no upload — and fold every function/type/trait/module into nodes with `defines` and `calls` edges, each confidence-tagged (EXTRACTED = AST-certain, INFERRED, AMBIGUOUS). Set `embed: true` to also embed each symbol (in-process, no LLM) so the graph is searchable by meaning via prime_recall — the hybrid-retrieval edge a flat graph file can't offer. Runs where your code is (local stdio mode). If sync is enabled the graph also reaches your AllSource tenant. Phase 1 parses Rust; more languages follow. Call this first, then hound_report / hound_impact / prime_recall.",
+            "description": "Prime Hound: extract a codebase into the graph. Walk a directory (or a single file) with Tree-sitter — on-device, no LLM, no upload — and fold every function/type/trait/module into nodes with `defines` and `calls` edges, each confidence-tagged (EXTRACTED = AST-certain, INFERRED, AMBIGUOUS). Set `embed: true` to also embed each symbol (in-process, no LLM) so the graph is searchable by meaning via prime_recall — the hybrid-retrieval edge a flat graph file can't offer. Runs where your code is (local stdio mode). If sync is enabled the graph also reaches your AllSource tenant. Phase 1 parses Rust; more languages follow. hound_report, hound_impact and prime_recall read the graph this builds.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

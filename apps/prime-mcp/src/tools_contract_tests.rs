@@ -641,3 +641,50 @@ async fn update_of_a_missing_node_is_refused() {
         .await,
     );
 }
+
+/// ChatGPT's connector review flags descriptions that prescribe when a tool
+/// must be called or what to pair it with as "Suspicious Instruction" and
+/// asks the user before every write. Descriptions state what a tool does.
+#[test]
+fn tool_descriptions_do_not_prescribe_when_to_call() {
+    const STEERING: [&str; 8] = [
+        "call this first",
+        "call this at",
+        "use whenever",
+        "always include",
+        "always pair",
+        "pair with",
+        "warn the user",
+        "you must",
+    ];
+    fn walk(v: &Value, path: &str, hits: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                for (k, child) in map {
+                    if k == "description" {
+                        if let Some(text) = child.as_str() {
+                            let lower = text.to_lowercase();
+                            for phrase in STEERING {
+                                if lower.contains(phrase) {
+                                    hits.push(format!("{path}: {phrase}"));
+                                }
+                            }
+                        }
+                    }
+                    walk(child, &format!("{path}.{k}"), hits);
+                }
+            }
+            Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    let name = child["name"].as_str().map_or(i.to_string(), str::to_owned);
+                    walk(child, &format!("{path}[{name}]"), hits);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut hits = Vec::new();
+    walk(&tool_definitions(), "tools", &mut hits);
+    walk(&replica_tool_definitions(), "replica", &mut hits);
+    assert!(hits.is_empty(), "steering wording in tool descriptions: {hits:#?}");
+}
