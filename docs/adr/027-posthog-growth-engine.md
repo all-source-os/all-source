@@ -62,7 +62,7 @@ Outcomes happen in the control plane, which has no analytics client:
 | Events ingested | Core's all-time count, synced every 5 minutes into `metadata.quotas.events_used` (`sync_events_usage.go:13-25,66-80`; field `internal/domain/entities/subscription.go:105`) |
 | Queries run | `query_meter.go:23` `recordQueryUsage`, mirrored as `metadata.quotas.queries_used` (`subscription.go:106`) |
 | Paid | Stripe `internal/application/usecases/stripe_subscription.go:82` and Lemon Squeezy `internal/application/usecases/webhook_lemonsqueezy.go:93`; both land in tenant metadata read by `tenantHasActivePaidSubscription` (`internal/application/usecases/expire_trials.go`) |
-| Trial expired | `expire_trials.go:103-129` decides and suspends, `:138` writes `billing.trial.expired` |
+| Trial expired | `expire_trials.go:103-129` decides and suspends, `:153-165` writes `billing.trial.expired` |
 
 UTM fields are parsed by `acquisitionAttributionForUrl`
 (`apps/web/src/lib/acquisition-attribution.ts:35`) and sent only to GA4
@@ -161,9 +161,14 @@ session and calls `identifyAnalytics(aid, {plan_tier})`. That function calls
 differs from `aid` it calls `posthog.reset()` first. It also runs when consent
 changes to `granted` on one of those pages. Logout calls `posthog.reset()`. The
 raw tenant id, email and name never reach posthog-js. The endpoint answers
-`410` for a workspace with a `growth.erased` event, so an erased workspace is
-never re-identified in a browser (which would recreate the deleted PostHog
-person), and `503` when it cannot read that state. A failed fetch leaves
+`410` for a workspace with a `growth.erased` event and `503` when it cannot
+read that state. On `410` the session route returns `analytics_erased: true`
+instead of an id, and `AnalyticsIdentity` resets posthog-js in a browser still
+identified as a workspace, so no browser keeps sending under an erased id
+(which would recreate the deleted PostHog person). A second `AnalyticsIdentity`
+mount in the root layout reads the session only in a browser already
+identified as a workspace, so the reset happens on any page, not only the
+dashboard and onboarding. A failed fetch leaves
 the visitor anonymous.
 
 **Attribution in the browser.** On the landing page view the campaign fields
@@ -233,12 +238,15 @@ environment is not production, or the tenant id is in `GROWTH_TEST_TENANTS`.
 written. The demo start handler is not a signup and writes nothing.
 
 **Trial expired.** `ExpireTrialsUseCase.evaluate`, immediately after its
-`billing.trial.expired` write (`expire_trials.go:138`), asks the milestone
+`billing.trial.expired` write, asks the milestone
 sweep to record `growth.milestone.trial_expired`, so only the trial sweep's own
 decision counts and an admin suspension never does. The sweep applies the
 same rule as every milestone: the tenant must be tracked and not erased, the
 event is written at most once, and it carries the signup's `traffic_role` and
-`backfilled` flag.
+`backfilled` flag. A suspension the sweep cannot record (feed or append
+failure) is kept in memory with its time and retried at the start of every
+milestone sweep, because the trial sweep never offers a suspended tenant
+again; a control-plane restart before the retry loses it.
 
 **Milestone sweep.** A new `TrackGrowthMilestonesUseCase` runs on the
 `OperationScheduler` (`internal/application/usecases/scheduler.go`) every 10
@@ -306,8 +314,9 @@ funnels.
 `growthForwarder` runs as a goroutine owned by the control plane's lifecycle,
 modelled on `heartbeatEmitter.run` (`heartbeat.go:219`), every 60 seconds:
 
-0. **Erased set first.** At the start of every tick, and again whenever the
-   feed's epoch changes, read the whole `prefixes=growth.erased` feed of the
+0. **Erased set first.** At the start of every tick, before every page it
+   forwards, and whenever the feed's epoch changes, read the whole
+   `prefixes=growth.erased` feed of the
    growth tenant from position 0 to its head into an in-memory set of aids. No
    event is forwarded until this read completes, so an erasure recorded while
    the forwarder is behind is honoured before that workspace's queued events.
@@ -612,7 +621,7 @@ enum, already cleared upstream.
 | `posthog.batch` | `VERIFY(growth_event_shape)` on each mapped event, erased-aid filter | properties rebuilt from the allowlist; a failing event is skipped and logged; the erased set was fully read for the current epoch before the batch, and erased aids are never sent |
 | `posthog.capture` | `VERIFY(urls_scrubbed)` in `before_send` | every absolute URL in `properties`, the top-level `$set` and `$set_once`, and `properties.$set`/`$set_once` reduced to origin+path, both modes |
 | `posthog.flags` | `VERIFY(consent_granted)` + `VERIFY(urls_scrubbed)` over persisted properties | flags stay disabled until consent is `granted`; persisted person properties are scrubbed before each reload |
-| `posthog.identify` | `VERIFY(consent_granted)` + erasure refusal | `readAnalyticsConsent() === "granted"` at call time and the id matches the aid pattern; the id comes only from `GET /api/v1/growth/analytics-id`, which answers `410` for a workspace with `growth.erased` and `503` when that state is unreadable |
+| `posthog.identify` | `VERIFY(consent_granted)` + erasure refusal | `readAnalyticsConsent() === "granted"` at call time and the id matches the aid pattern; the id comes only from `GET /api/v1/growth/analytics-id`, which answers `410` for a workspace with `growth.erased` and `503` when that state is unreadable; on `410` a browser identified as a workspace is reset |
 | `posthog.survey_sent` | `VERIFY(consent_granted)` + `VERIFY(survey_answer_in_choices)` | consent granted; question type in the three allowed; each value in the question's choices or the integer scale |
 | `posthog.record_session` | `VERIFY(consent_granted)` + route check | consent granted and `pathname` is one of the two onboarding routes; the mask config is a constant |
 
