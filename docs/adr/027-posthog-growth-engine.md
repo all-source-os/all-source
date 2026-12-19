@@ -174,8 +174,17 @@ confirms, and the held events are sent and flags load; anything else (an
 erased workspace, an ended or rejected session, another workspace's id, an
 unreadable session) calls `posthog.reset()` and drops the held events. It runs
 when posthog-js starts with consent granted, on every client navigation once
-the confirmation is stale, and from the site-wide `AnalyticsIdentity` mount, so
-no browser recreates a PostHog person the owner deleted. A failed fetch leaves
+the confirmation is stale, from the site-wide `AnalyticsIdentity` mount, and
+before a survey answer is captured (its `$set` makes posthog-js call `/flags`
+with the distinct id before `before_send` runs). When a confirmation lapses a
+timer switches flags off again, and posthog-js's background flag refresh is
+disabled (`remote_config_refresh_interval_ms: 0`). A reset also empties
+posthog-js's retry and request queues, which would otherwise resend requests
+made under the old id. Together these keep any browser from recreating a
+PostHog person the owner deleted. posthog-js channels that send the distinct
+id outside `before_send` are off: conversations (`disable_conversations:
+true`) and console-log capture (`logs.captureConsoleLogs: false` locally; the
+remote switch is the project's console-log setting, which stays off). A failed fetch leaves
 the visitor anonymous.
 
 **Attribution in the browser.** On the landing page view the campaign fields
@@ -278,8 +287,10 @@ query path.
 `growth-erased:<aid>`. The sweep drops the aid from its index and writes
 nothing more for it. The forwarder skips every event of an erased aid, and it
 learns the erased set before it forwards anything (§4), so a replay from any
-position never restores an erased aid to PostHog. The PostHog person is deleted by the
-existing erasure procedure.
+position never restores an erased aid to PostHog. The PostHog person is deleted
+11 minutes after the erasure, once every browser's workspace confirmation
+(10 minutes at most) has lapsed and the forwarder has run, by the existing
+erasure procedure.
 
 **Backfill.** A one-shot `growth-backfill` subcommand of the control plane
 writes `growth.signup` with `backfilled: true`, `occurred_at` = the tenant's
