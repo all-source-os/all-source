@@ -20,15 +20,18 @@ type GrowthConfig struct {
 	// Tenant is GROWTH_TENANT_ID, the Core tenant the outbox stream lives in.
 	Tenant      string
 	TestTenants map[string]bool
+	// TestEmailDomains is GROWTH_TEST_EMAIL_DOMAINS, lowercase.
+	TestEmailDomains []string
 	// Production is false outside GIN_MODE=release; every event is then test traffic.
 	Production   bool
 	PostHogBatch string
 }
 
 const (
-	defaultGrowthTenant       = "growth"
-	defaultPostHogBatchURL    = "https://eu.i.posthog.com/batch/"
-	growthDisabledLogTemplate = "growth outbox disabled: %s not set (signup events, milestone sweep and PostHog forwarder off)"
+	defaultGrowthTenant          = "growth"
+	defaultGrowthTestEmailDomain = "test.all-source.xyz"
+	defaultPostHogBatchURL       = "https://eu.i.posthog.com/batch/"
+	growthDisabledLogTemplate    = "growth outbox disabled: %s not set (signup events, milestone sweep and PostHog forwarder off)"
 )
 
 // GrowthConfigFromEnv reads the growth configuration. ok is false, after one
@@ -54,13 +57,20 @@ func GrowthConfigFromEnv() (GrowthConfig, bool) {
 			testTenants[id] = true
 		}
 	}
+	testDomains := []string{}
+	for _, domain := range strings.Split(growthTestEmailDomainsEnv(), ",") {
+		if domain = strings.ToLower(strings.TrimSpace(domain)); domain != "" {
+			testDomains = append(testDomains, domain)
+		}
+	}
 	return GrowthConfig{
-		Secret:       []byte(secret),
-		Token:        token,
-		Tenant:       tenant,
-		TestTenants:  testTenants,
-		Production:   os.Getenv("GIN_MODE") == "release",
-		PostHogBatch: defaultPostHogBatchURL,
+		Secret:           []byte(secret),
+		Token:            token,
+		Tenant:           tenant,
+		TestTenants:      testTenants,
+		TestEmailDomains: testDomains,
+		Production:       os.Getenv("GIN_MODE") == "release",
+		PostHogBatch:     defaultPostHogBatchURL,
 	}, true
 }
 
@@ -106,12 +116,28 @@ func (o *GrowthOutbox) AID(tenantID string) string {
 }
 
 // TrafficRole is "test" when the request said analytics_test, the environment
-// is not production, or the tenant is listed in GROWTH_TEST_TENANTS.
-func (o *GrowthOutbox) TrafficRole(tenantID string, analyticsTest bool) string {
-	if analyticsTest || !o.cfg.Production || o.cfg.TestTenants[tenantID] {
+// is not production, the tenant is listed in GROWTH_TEST_TENANTS, or the
+// signup email is on a GROWTH_TEST_EMAIL_DOMAINS domain (the production smoke
+// scripts sign up as *@test.all-source.xyz with timestamped ids).
+func (o *GrowthOutbox) TrafficRole(tenantID string, analyticsTest bool, email string) string {
+	if analyticsTest || !o.cfg.Production || o.cfg.TestTenants[tenantID] || o.testEmail(email) {
 		return growth.TrafficTest
 	}
 	return growth.TrafficProduction
+}
+
+func (o *GrowthOutbox) testEmail(email string) bool {
+	at := strings.LastIndex(email, "@")
+	if at < 0 {
+		return false
+	}
+	domain := strings.ToLower(strings.TrimSpace(email[at+1:]))
+	for _, d := range o.cfg.TestEmailDomains {
+		if domain == d {
+			return true
+		}
+	}
+	return false
 }
 
 // GrowthSignup describes one new workspace.
@@ -123,6 +149,8 @@ type GrowthSignup struct {
 	// Attribution must already be cleared by VERIFY(attribution_in_contract).
 	Attribution   map[string]string
 	AnalyticsTest bool
+	// Email decides traffic_role only; it is never written.
+	Email string
 	// OccurredAt defaults to now.
 	OccurredAt time.Time
 	Backfilled bool
@@ -146,7 +174,7 @@ func (o *GrowthOutbox) RecordSignup(ctx context.Context, s GrowthSignup) GrowthA
 		"plan_tier":       tier,
 		"events_baseline": s.EventsBaseline,
 		"occurred_at":     occurred.UTC().Format(time.RFC3339),
-		"traffic_role":    o.TrafficRole(s.TenantID, s.AnalyticsTest),
+		"traffic_role":    o.TrafficRole(s.TenantID, s.AnalyticsTest, s.Email),
 		"backfilled":      s.Backfilled,
 	}
 	// A backfilled signup has no known method; the schema makes it optional.
@@ -157,6 +185,13 @@ func (o *GrowthOutbox) RecordSignup(ctx context.Context, s GrowthSignup) GrowthA
 		payload["attribution"] = s.Attribution
 	}
 	return o.Append(ctx, s.TenantID, growth.EventSignup, payload)
+}
+
+func growthTestEmailDomainsEnv() string {
+	if v, set := os.LookupEnv("GROWTH_TEST_EMAIL_DOMAINS"); set {
+		return v
+	}
+	return defaultGrowthTestEmailDomain
 }
 
 // Append writes one growth event for subjectTenant at most once. Failures are

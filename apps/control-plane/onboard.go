@@ -152,6 +152,7 @@ func (cp *ControlPlane) OnboardHandler(c *gin.Context) {
 	}
 
 	growthFields := req.growthSignupFields
+	growthFields.Email = req.Email
 	if _, given := growthFields.Attribution["discovery_source"]; !given && req.DiscoverySource != "" {
 		growthFields.Attribution = map[string]any{"discovery_source": strings.TrimSpace(req.DiscoverySource)}
 		for k, v := range req.Attribution {

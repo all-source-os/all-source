@@ -86,6 +86,7 @@ func (cp *ControlPlane) emailAuthService(c *gin.Context, signup bool, name, emai
 		return
 	}
 	if signup && isNewUser {
+		growthFields.Email = result.User.Email
 		cp.recordGrowthSignup(ctx, tenantID, growth.MethodEmail, 0, growthFields)
 	}
 	now := time.Now()

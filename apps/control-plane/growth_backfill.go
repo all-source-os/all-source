@@ -8,15 +8,18 @@ import (
 	"io"
 	"log"
 	"os"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/allsource/control-plane/internal/application/usecases"
+	"github.com/allsource/control-plane/internal/domain/growth"
 	"github.com/allsource/control-plane/internal/infrastructure/clients"
 )
 
 // growth-backfill (ADR-027 §3): one-shot growth.signup with backfilled: true
-// for every tenant that existed before the release. Rerunning it is safe:
+// for every customer tenant that existed before the release. Rerunning it is safe:
 // each signup entity takes expected_version 0, so a repeat is a 409.
 
 const growthBackfillCommand = "growth-backfill"
@@ -25,45 +28,115 @@ type growthBackfillCounts struct {
 	Eligible, Written, AlreadyWritten, Failed int
 }
 
-// growthBackfillEligible excludes the growth, GEO, system and demo tenants and
-// any tenant without metadata.email.
-func growthBackfillEligible(t clients.TenantResponse, growthTenant string) bool {
-	if t.IsDemo || t.ID == growthTenant || t.ID == geoTenantID() || t.ID == "system" {
-		return false
-	}
-	email, ok := t.Metadata["email"].(string)
-	return ok && strings.TrimSpace(email) != ""
+// growthBackfillReport is what a run prints: totals, and the tenant ids per
+// class and per exclusion reason, so the owner can read the set before the
+// real run.
+type growthBackfillReport struct {
+	Counts   growthBackfillCounts
+	Classes  map[string][]string
+	Excluded map[string][]string
 }
 
-func growthBackfill(ctx context.Context, tenants []clients.TenantResponse, outbox *usecases.GrowthOutbox, dryRun bool) growthBackfillCounts {
-	var counts growthBackfillCounts
+// Backfill classes and exclusion reasons (ADR-027 §3).
+const (
+	backfillClassOnboard        = "onboard"
+	backfillClassAgent          = "agent"
+	backfillClassTrial          = "trial"
+	backfillClassOAuthWorkspace = "oauth_workspace"
+	backfillClassEmailWorkspace = "email_workspace"
+	backfillClassLegacy         = "legacy_workspace"
+
+	backfillExcludedInternal = "internal"
+	backfillExcludedDemo     = "demo"
+	backfillExcludedNoClass  = "no_class"
+)
+
+var trialTenantIDPattern = regexp.MustCompile(`^trial-[0-9a-f]{16}$`)
+
+// growthBackfillClass names the customer class a pre-release tenant belongs
+// to, or the reason it is excluded. Rules are tried in order and the first
+// match wins: agent and trial come before the legacy email-slug rule because
+// an agent named with "@" also gets an "-at-" id.
+func growthBackfillClass(t clients.TenantResponse, growthTenant string) (class, method, excluded string) {
+	switch {
+	case t.ID == growthTenant || t.ID == geoTenantID() || t.ID == "system" || t.ID == "default":
+		return "", "", backfillExcludedInternal
+	case t.IsDemo:
+		return "", "", backfillExcludedDemo
+	}
+	if email, ok := t.Metadata["email"].(string); ok && strings.TrimSpace(email) != "" {
+		return backfillClassOnboard, growth.MethodOnboard, ""
+	}
+	if agentType, ok := t.Metadata["agent_type"].(string); ok && agentType != "" {
+		return backfillClassAgent, growth.MethodAgentRegister, ""
+	}
+	if isTrial, _ := t.Metadata["is_trial"].(bool); isTrial && trialTenantIDPattern.MatchString(t.ID) {
+		return backfillClassTrial, growth.MethodAgentTrial, ""
+	}
+	if workspaceIDPattern.MatchString(t.ID) {
+		return backfillClassOAuthWorkspace, "", ""
+	}
+	if subject, ok := strings.CutPrefix(t.ID, "email-"); ok && authUserIDPattern.MatchString(subject) && !strings.Contains(t.ID, "-at-") {
+		return backfillClassEmailWorkspace, growth.MethodEmail, ""
+	}
+	if _, hasSubscription := t.Metadata["subscription"]; hasSubscription && strings.Contains(t.ID, "-at-") {
+		return backfillClassLegacy, "", ""
+	}
+	return "", "", backfillExcludedNoClass
+}
+
+func growthBackfill(ctx context.Context, tenants []clients.TenantResponse, outbox *usecases.GrowthOutbox, dryRun bool) growthBackfillReport {
+	report := growthBackfillReport{Classes: map[string][]string{}, Excluded: map[string][]string{}}
 	for _, t := range tenants {
-		if !growthBackfillEligible(t, outbox.Config().Tenant) {
+		class, method, excluded := growthBackfillClass(t, outbox.Config().Tenant)
+		if class == "" {
+			report.Excluded[excluded] = append(report.Excluded[excluded], t.ID)
 			continue
 		}
-		counts.Eligible++
+		report.Classes[class] = append(report.Classes[class], t.ID)
+		report.Counts.Eligible++
 		if dryRun {
 			continue
 		}
+		email, _ := t.Metadata["email"].(string)
 		switch outbox.RecordSignup(ctx, usecases.GrowthSignup{
 			TenantID:   t.ID,
+			Method:     method,
+			Email:      email,
 			OccurredAt: t.CreatedAt,
 			Backfilled: true,
 		}) {
 		case usecases.GrowthWritten:
-			counts.Written++
+			report.Counts.Written++
 		case usecases.GrowthAlreadyWritten:
-			counts.AlreadyWritten++
+			report.Counts.AlreadyWritten++
 		case usecases.GrowthFailed, usecases.GrowthDisabled:
-			counts.Failed++
+			report.Counts.Failed++
 		}
 	}
-	return counts
+	return report
 }
 
-func reportGrowthBackfill(w io.Writer, c growthBackfillCounts, dryRun bool) {
+// reportGrowthBackfill prints totals, then tenant ids per class and per
+// exclusion reason. Tenant ids can embed an email slug; this is operator
+// console output, never sent anywhere.
+func reportGrowthBackfill(w io.Writer, r growthBackfillReport, dryRun bool) {
+	c := r.Counts
 	_, _ = fmt.Fprintf(w, "growth-backfill: eligible=%d written=%d already_written=%d failed=%d dry_run=%t\n", //nolint:errcheck // operator console output
 		c.Eligible, c.Written, c.AlreadyWritten, c.Failed, dryRun)
+	for _, group := range []struct {
+		label string
+		ids   map[string][]string
+	}{{"class", r.Classes}, {"excluded", r.Excluded}} {
+		keys := make([]string, 0, len(group.ids))
+		for k := range group.ids {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			_, _ = fmt.Fprintf(w, "  %s %s (%d): %s\n", group.label, k, len(group.ids[k]), strings.Join(group.ids[k], " ")) //nolint:errcheck // operator console output
+		}
+	}
 }
 
 func parseGrowthBackfillArgs(args []string) (bool, error) {
@@ -107,9 +180,9 @@ func runGrowthBackfill(ctx context.Context, args []string) int {
 		log.Printf("%s: tenant list failed: %v", growthBackfillCommand, err)
 		return 1
 	}
-	counts := growthBackfill(ctx, list.Tenants, usecases.NewGrowthOutbox(core, cfg), dryRun)
-	reportGrowthBackfill(os.Stdout, counts, dryRun)
-	if counts.Failed > 0 {
+	report := growthBackfill(ctx, list.Tenants, usecases.NewGrowthOutbox(core, cfg), dryRun)
+	reportGrowthBackfill(os.Stdout, report, dryRun)
+	if report.Counts.Failed > 0 {
 		return 1
 	}
 	return 0

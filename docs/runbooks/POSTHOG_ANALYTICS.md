@@ -102,8 +102,9 @@ forwarder tick). Events of workspaces that existed before the release carry
 `backfilled: true`.
 
 Every server event has `source: "server"`, `traffic_role` (`test` when the
-signup sent `analytics_test`, the control plane is not production, or the
-tenant is in `GROWTH_TEST_TENANTS`) and `analytics_test`.
+signup sent `analytics_test`, the control plane is not production, the
+tenant is in `GROWTH_TEST_TENANTS`, or the signup email is on a
+`GROWTH_TEST_EMAIL_DOMAINS` domain) and `analytics_test`.
 
 ## Forwarder and cursor
 
@@ -134,12 +135,27 @@ short-lived spike right after a replay as real activity.
 
 ## Backfill
 
-`growth-backfill` is a one-shot control-plane subcommand (`--dry-run` prints
-counts only). It writes `growth.signup` with `backfilled: true`, the tenant's
-creation time and `events_baseline: 0` for every pre-existing tenant with an
-email, excluding the growth, GEO, `system` and demo tenants. A second run
-writes nothing (each signup is already written). Run it once after the first
-deploy with the secrets set.
+`growth-backfill` is a one-shot control-plane subcommand. It writes
+`growth.signup` with `backfilled: true`, the tenant's creation time and
+`events_baseline: 0` for every pre-existing customer tenant, classed by the
+first rule that matches (ADR-027 §3):
+
+| Class | Rule | `method` |
+|---|---|---|
+| `onboard` | `metadata.email` present | `onboard` |
+| `agent` | `metadata.agent_type` present | `agent_register` |
+| `trial` | id `trial-` + 16 hex and `metadata.is_trial` | `agent_trial` |
+| `oauth_workspace` | id `ws-` + 32 hex | omitted |
+| `email_workspace` | id `email-` + auth user id, no `-at-` | `email` |
+| `legacy_workspace` | id contains `-at-` and `metadata.subscription` present | omitted |
+
+The growth, GEO, `system` and `default` tenants and every tenant with Core's
+`is_demo` flag are excluded first. `--dry-run` writes nothing and prints the
+totals, then the tenant ids per class and per exclusion reason: read them
+before the real run (admin-created tenants can match `onboard` or
+`legacy_workspace`; add any internal ones to `GROWTH_TEST_TENANTS`). A second
+run writes nothing (each signup is already written). Run it once after the
+first deploy with the secrets set.
 
 ## Experiments
 
@@ -210,6 +226,7 @@ Every production insight must filter `bet=allsource`,
 | `POSTHOG_PROJECT_TOKEN` | control plane (Fly secret) | same public `phc_` token as the web build |
 | `GROWTH_TENANT_ID` | control plane | growth tenant id, default `growth` |
 | `GROWTH_TEST_TENANTS` | control plane | comma-separated tenant ids whose events are `traffic_role=test` |
+| `GROWTH_TEST_EMAIL_DOMAINS` | control plane | comma-separated email domains whose signups are `traffic_role=test`, default `test.all-source.xyz` (the production smoke scripts' domain); set empty to disable |
 | `GIN_MODE` | control plane | anything but `release` marks every server event `traffic_role=test` |
 | `CORE_SERVICE_URL` | control plane | Core base URL the `growth-backfill` subcommand writes to |
 | `JWT_SECRET` | control plane (Fly secret) | signs the service token `growth-backfill` uses against Core |

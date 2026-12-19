@@ -161,7 +161,7 @@ func (uc *ExpireTrialsUseCase) evaluate(ctx context.Context, t *entities.Tenant,
 		uc.growth.Append(ctx, t.ID, growth.EventTrialExpired, map[string]any{
 			"aid":          uc.growth.AID(t.ID),
 			"occurred_at":  now.UTC().Format(time.RFC3339),
-			"traffic_role": uc.growth.TrafficRole(t.ID, false),
+			"traffic_role": uc.growth.TrafficRole(t.ID, false, ""),
 		})
 	}
 

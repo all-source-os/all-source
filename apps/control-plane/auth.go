@@ -921,7 +921,9 @@ func (cp *ControlPlane) RegisterHandler(c *gin.Context) {
 	}
 
 	if result.IsNewUser {
-		cp.recordGrowthSignup(c.Request.Context(), result.TenantID, growth.MethodEmail, 0, req.growthSignupFields)
+		fields := req.growthSignupFields
+		fields.Email = req.Email
+		cp.recordGrowthSignup(c.Request.Context(), result.TenantID, growth.MethodEmail, 0, fields)
 	}
 	c.JSON(201, gin.H{
 		"token":    result.Token,

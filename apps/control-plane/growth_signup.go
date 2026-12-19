@@ -21,6 +21,9 @@ const oauthAttributionCookie = "oauth_attribution"
 type growthSignupFields struct {
 	Attribution   map[string]any `json:"attribution,omitempty"`
 	AnalyticsTest bool           `json:"analytics_test,omitempty"`
+	// Email is set by the handler from the signup request; it only decides
+	// traffic_role and is never written.
+	Email string `json:"-"`
 }
 
 // recordGrowthSignup appends growth.signup for a new workspace. It never
@@ -32,6 +35,7 @@ func (cp *ControlPlane) recordGrowthSignup(ctx context.Context, tenantID, method
 		EventsBaseline: eventsBaseline,
 		Attribution:    ValidateAttribution(fields.Attribution),
 		AnalyticsTest:  fields.AnalyticsTest,
+		Email:          fields.Email,
 	})
 }
 

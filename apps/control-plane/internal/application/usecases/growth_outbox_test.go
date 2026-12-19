@@ -64,12 +64,13 @@ func (f *growthCoreFake) Appended() []map[string]any {
 
 func testGrowthConfig() GrowthConfig {
 	return GrowthConfig{
-		Secret:       []byte("test-growth-secret"),
-		Token:        "phc_test",
-		Tenant:       "growth",
-		TestTenants:  map[string]bool{"internal-tenant": true},
-		Production:   true,
-		PostHogBatch: "http://posthog.invalid/batch/",
+		Secret:           []byte("test-growth-secret"),
+		Token:            "phc_test",
+		Tenant:           "growth",
+		TestTenants:      map[string]bool{"internal-tenant": true},
+		TestEmailDomains: []string{"test.all-source.xyz"},
+		Production:       true,
+		PostHogBatch:     "http://posthog.invalid/batch/",
 	}
 }
 
@@ -195,18 +196,38 @@ func TestVerifyAppendRefusesOtherTenant(t *testing.T) {
 
 func TestTrafficRole(t *testing.T) {
 	o := NewGrowthOutbox(nil, testGrowthConfig())
-	if o.TrafficRole("t", false) != growth.TrafficProduction {
+	if o.TrafficRole("t", false, "real@example.com") != growth.TrafficProduction {
 		t.Fatal("production tenant not production")
 	}
-	if o.TrafficRole("t", true) != growth.TrafficTest {
+	if o.TrafficRole("t", true, "") != growth.TrafficTest {
 		t.Fatal("analytics_test ignored")
 	}
-	if o.TrafficRole("internal-tenant", false) != growth.TrafficTest {
+	if o.TrafficRole("internal-tenant", false, "") != growth.TrafficTest {
 		t.Fatal("GROWTH_TEST_TENANTS ignored")
+	}
+	if o.TrafficRole("t", false, "billing-smoke-1@Test.All-Source.xyz") != growth.TrafficTest {
+		t.Fatal("GROWTH_TEST_EMAIL_DOMAINS ignored")
+	}
+	if o.TrafficRole("t", false, "x@nottest.all-source.xyz") != growth.TrafficProduction {
+		t.Fatal("suffix match must not count as a test domain")
 	}
 	cfg := testGrowthConfig()
 	cfg.Production = false
-	if NewGrowthOutbox(nil, cfg).TrafficRole("t", false) != growth.TrafficTest {
+	if NewGrowthOutbox(nil, cfg).TrafficRole("t", false, "") != growth.TrafficTest {
 		t.Fatal("non-production environment not test")
+	}
+}
+
+func TestGrowthConfigTestEmailDomainsDefault(t *testing.T) {
+	t.Setenv("GROWTH_ID_SECRET", "s")
+	t.Setenv("POSTHOG_PROJECT_TOKEN", "phc_x")
+	cfg, ok := GrowthConfigFromEnv()
+	if !ok || len(cfg.TestEmailDomains) != 1 || cfg.TestEmailDomains[0] != "test.all-source.xyz" {
+		t.Fatalf("default test domains = %v", cfg.TestEmailDomains)
+	}
+	t.Setenv("GROWTH_TEST_EMAIL_DOMAINS", " QA.example.com , ")
+	cfg, _ = GrowthConfigFromEnv()
+	if len(cfg.TestEmailDomains) != 1 || cfg.TestEmailDomains[0] != "qa.example.com" {
+		t.Fatalf("configured test domains = %v", cfg.TestEmailDomains)
 	}
 }

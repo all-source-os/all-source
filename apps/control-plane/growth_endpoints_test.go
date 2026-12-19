@@ -130,7 +130,7 @@ func (f *fakeGrowthCore) Growth(eventType string) []map[string]any {
 func testGrowthOutbox(f *fakeGrowthCore) *usecases.GrowthOutbox {
 	return usecases.NewGrowthOutbox(clients.NewCoreClientWithJWT(f.server.URL, "t"), usecases.GrowthConfig{
 		Secret: []byte("test-growth-secret"), Token: "phc_test", Tenant: "growth",
-		TestTenants: map[string]bool{}, Production: true,
+		TestTenants: map[string]bool{}, TestEmailDomains: []string{"test.all-source.xyz"}, Production: true,
 	})
 }
 
