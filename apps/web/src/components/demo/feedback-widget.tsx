@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { ThumbsUp, ThumbsDown } from "lucide-react";
 import { cn } from "@allsource/ui/utils";
+import { ThumbsDown, ThumbsUp } from "lucide-react";
+import { useState } from "react";
 
 export function FeedbackWidget() {
   const [submitted, setSubmitted] = useState(false);
@@ -52,6 +52,7 @@ export function FeedbackWidget() {
       <p className="mb-2 text-sm font-medium">Did this show the power?</p>
       <div className="flex items-center gap-2">
         <button
+          type="button"
           data-testid="feedback-thumbs-up"
           onClick={() => handleFeedback(true)}
           disabled={submitting}
@@ -65,6 +66,7 @@ export function FeedbackWidget() {
           <ThumbsUp className="h-5 w-5" />
         </button>
         <button
+          type="button"
           data-testid="feedback-thumbs-down"
           onClick={() => handleFeedback(false)}
           disabled={submitting}

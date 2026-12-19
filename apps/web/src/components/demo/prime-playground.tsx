@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 
 // =============================================================================
 // Types
@@ -54,15 +54,7 @@ type PlaygroundTab = "build" | "query" | "stats";
 
 const PRIME_API = "/api/v1/prime";
 
-const NODE_TYPES = [
-  "person",
-  "concept",
-  "project",
-  "metric",
-  "decision",
-  "event",
-  "insight",
-];
+const NODE_TYPES = ["person", "concept", "project", "metric", "decision", "event", "insight"];
 
 const RELATION_TYPES = [
   "works_on",
@@ -94,8 +86,14 @@ const SAMPLE_GRAPHS = [
     name: "Decision Chain",
     description: "Decisions with dependencies",
     nodes: [
-      { type: "decision", properties: { name: "Use Rust", rationale: "Performance", domain: "engineering" } },
-      { type: "decision", properties: { name: "Event Sourcing", rationale: "Audit trail", domain: "engineering" } },
+      {
+        type: "decision",
+        properties: { name: "Use Rust", rationale: "Performance", domain: "engineering" },
+      },
+      {
+        type: "decision",
+        properties: { name: "Event Sourcing", rationale: "Audit trail", domain: "engineering" },
+      },
       { type: "concept", properties: { name: "Durability", domain: "engineering" } },
       { type: "metric", properties: { name: "99.9% uptime", domain: "operations" } },
     ],
@@ -167,6 +165,7 @@ export function PrimePlayground() {
         <div className="flex items-center rounded-lg border border-border bg-muted/50 p-0.5">
           {tabs.map((tab) => (
             <button
+              type="button"
               key={tab.id}
               onClick={() => {
                 setActiveTab(tab.id);
@@ -200,12 +199,8 @@ export function PrimePlayground() {
             refreshStats={refreshStats}
           />
         )}
-        {activeTab === "query" && (
-          <QueryPanel nodes={nodes} />
-        )}
-        {activeTab === "stats" && (
-          <StatsPanel stats={stats} onRefresh={refreshStats} />
-        )}
+        {activeTab === "query" && <QueryPanel nodes={nodes} />}
+        {activeTab === "stats" && <StatsPanel stats={stats} onRefresh={refreshStats} />}
       </CardContent>
     </Card>
   );
@@ -245,6 +240,7 @@ function BuildPanel({
   const [edgeTarget, setEdgeTarget] = useState("");
   const [edgeRelation, setEdgeRelation] = useState("works_on");
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const fieldId = useId();
 
   const addNode = useCallback(async () => {
     if (!nodeName.trim()) return;
@@ -365,9 +361,7 @@ function BuildPanel({
       try {
         await primeDelete(`/nodes/${encodeURIComponent(entityId)}`);
         setNodes((prev) => prev.filter((n) => n.entity_id !== entityId));
-        setEdges((prev) =>
-          prev.filter((e) => e.source !== entityId && e.target !== entityId)
-        );
+        setEdges((prev) => prev.filter((e) => e.source !== entityId && e.target !== entityId));
         setMessage("Deleted node");
         await refreshStats();
       } catch {
@@ -404,20 +398,28 @@ function BuildPanel({
         </h4>
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex-1 min-w-[120px]">
-            <label className="mb-1 block text-xs text-muted-foreground">Type</label>
+            <label htmlFor={`${fieldId}-type`} className="mb-1 block text-xs text-muted-foreground">
+              Type
+            </label>
             <select
+              id={`${fieldId}-type`}
               value={nodeType}
               onChange={(e) => setNodeType(e.target.value)}
               className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
             >
               {NODE_TYPES.map((t) => (
-                <option key={t} value={t}>{t}</option>
+                <option key={t} value={t}>
+                  {t}
+                </option>
               ))}
             </select>
           </div>
           <div className="flex-[2] min-w-[150px]">
-            <label className="mb-1 block text-xs text-muted-foreground">Name</label>
+            <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs text-muted-foreground">
+              Name
+            </label>
             <input
+              id={`${fieldId}-name`}
               ref={nameInputRef}
               type="text"
               value={nodeName}
@@ -428,10 +430,15 @@ function BuildPanel({
             />
           </div>
           <div className="flex-1 min-w-[120px]">
-            <label className="mb-1 block text-xs text-muted-foreground">Domain</label>
+            <label
+              htmlFor={`${fieldId}-domain`}
+              className="mb-1 block text-xs text-muted-foreground"
+            >
+              Domain
+            </label>
             <input
+              id={`${fieldId}-domain`}
               type="text"
-              value={nodeDomain}
               onChange={(e) => setNodeDomain(e.target.value)}
               placeholder="auto"
               className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm placeholder:text-muted-foreground"
@@ -451,8 +458,14 @@ function BuildPanel({
           </h4>
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex-1 min-w-[130px]">
-              <label className="mb-1 block text-xs text-muted-foreground">Source</label>
+              <label
+                htmlFor={`${fieldId}-source`}
+                className="mb-1 block text-xs text-muted-foreground"
+              >
+                Source
+              </label>
               <select
+                id={`${fieldId}-source`}
                 value={edgeSource}
                 onChange={(e) => setEdgeSource(e.target.value)}
                 className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
@@ -469,14 +482,22 @@ function BuildPanel({
               <ChevronRight className="h-4 w-4 text-muted-foreground" />
             </div>
             <div className="flex-1 min-w-[100px]">
-              <label className="mb-1 block text-xs text-muted-foreground">Relation</label>
+              <label
+                htmlFor={`${fieldId}-relation`}
+                className="mb-1 block text-xs text-muted-foreground"
+              >
+                Relation
+              </label>
               <select
+                id={`${fieldId}-relation`}
                 value={edgeRelation}
                 onChange={(e) => setEdgeRelation(e.target.value)}
                 className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
               >
                 {RELATION_TYPES.map((r) => (
-                  <option key={r} value={r}>{r}</option>
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
                 ))}
               </select>
             </div>
@@ -484,8 +505,14 @@ function BuildPanel({
               <ChevronRight className="h-4 w-4 text-muted-foreground" />
             </div>
             <div className="flex-1 min-w-[130px]">
-              <label className="mb-1 block text-xs text-muted-foreground">Target</label>
+              <label
+                htmlFor={`${fieldId}-target`}
+                className="mb-1 block text-xs text-muted-foreground"
+              >
+                Target
+              </label>
               <select
+                id={`${fieldId}-target`}
                 value={edgeTarget}
                 onChange={(e) => setEdgeTarget(e.target.value)}
                 className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
@@ -498,11 +525,7 @@ function BuildPanel({
                 ))}
               </select>
             </div>
-            <Button
-              onClick={addEdge}
-              disabled={loading || !edgeSource || !edgeTarget}
-              size="sm"
-            >
+            <Button onClick={addEdge} disabled={loading || !edgeSource || !edgeTarget} size="sm">
               <GitBranch className="h-4 w-4" />
             </Button>
           </div>
@@ -520,7 +543,7 @@ function BuildPanel({
           )}
         >
           <span>{message}</span>
-          <button onClick={() => setMessage(null)}>
+          <button type="button" aria-label="Dismiss message" onClick={() => setMessage(null)}>
             <X className="h-3 w-3" />
           </button>
         </div>
@@ -550,6 +573,8 @@ function BuildPanel({
                   </span>
                 </div>
                 <button
+                  type="button"
+                  aria-label="Delete node"
                   onClick={() => deleteNode(node.entity_id)}
                   className="text-muted-foreground hover:text-destructive"
                 >
@@ -619,9 +644,7 @@ function QueryPanel({ nodes }: { nodes: PrimeNode[] }) {
         const data = await primeGet<{ nodes: RecallResult[] }>(
           `/nodes/${encodeURIComponent(queryInput)}/neighbors`
         );
-        setResults(
-          (data.nodes || []).map((n) => ({ ...n, score: 1, depth: 1 }))
-        );
+        setResults((data.nodes || []).map((n) => ({ ...n, score: 1, depth: 1 })));
       } else if (queryType === "search") {
         // Search nodes by type
         const data = await primeGet<{ nodes: RecallResult[] }>(
@@ -650,6 +673,7 @@ function QueryPanel({ nodes }: { nodes: PrimeNode[] }) {
       <div className="flex items-center gap-2">
         {(["neighbors", "search", "recall"] as const).map((qt) => (
           <button
+            type="button"
             key={qt}
             onClick={() => setQueryType(qt)}
             className={cn(
@@ -695,11 +719,7 @@ function QueryPanel({ nodes }: { nodes: PrimeNode[] }) {
             type="text"
             value={queryInput}
             onChange={(e) => setQueryInput(e.target.value)}
-            placeholder={
-              queryType === "search"
-                ? "Node type (e.g. person)"
-                : "Node type to recall"
-            }
+            placeholder={queryType === "search" ? "Node type (e.g. person)" : "Node type to recall"}
             className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm placeholder:text-muted-foreground"
           />
         )}
@@ -725,18 +745,13 @@ function QueryPanel({ nodes }: { nodes: PrimeNode[] }) {
           </div>
         )}
         {results.map((r, i) => (
-          <div
-            key={`${r.id}-${i}`}
-            className="rounded-md border border-border bg-background p-3"
-          >
+          <div key={`${r.id}-${i}`} className="rounded-md border border-border bg-background p-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Badge variant="secondary" className="text-[10px]">
                   {r.type}
                 </Badge>
-                <span className="text-sm font-medium">
-                  {String(r.properties?.name || r.id)}
-                </span>
+                <span className="text-sm font-medium">{String(r.properties?.name || r.id)}</span>
               </div>
               {r.score < 1 && (
                 <Badge
@@ -755,9 +770,7 @@ function QueryPanel({ nodes }: { nodes: PrimeNode[] }) {
               )}
             </div>
             {r.depth > 0 && (
-              <span className="mt-1 block text-[10px] text-muted-foreground">
-                depth: {r.depth}
-              </span>
+              <span className="mt-1 block text-[10px] text-muted-foreground">depth: {r.depth}</span>
             )}
           </div>
         ))}
@@ -789,9 +802,7 @@ function StatsPanel({
     return (
       <div className="flex flex-col items-center justify-center py-12">
         <Sparkles className="mb-3 h-10 w-10 text-muted-foreground/30" />
-        <p className="mb-4 text-sm text-muted-foreground">
-          No stats yet — add some nodes first
-        </p>
+        <p className="mb-4 text-sm text-muted-foreground">No stats yet — add some nodes first</p>
         <Button onClick={handleRefresh} variant="outline" size="sm">
           {refreshing ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -839,9 +850,7 @@ function StatsPanel({
       {/* Node types */}
       {Object.keys(stats.nodes_by_type).length > 0 && (
         <div>
-          <h4 className="mb-2 text-xs font-semibold text-muted-foreground">
-            Nodes by Type
-          </h4>
+          <h4 className="mb-2 text-xs font-semibold text-muted-foreground">Nodes by Type</h4>
           <div className="space-y-1">
             {Object.entries(stats.nodes_by_type)
               .sort(([, a], [, b]) => b - a)
@@ -863,9 +872,7 @@ function StatsPanel({
       {/* Relation types */}
       {Object.keys(stats.edges_by_relation).length > 0 && (
         <div>
-          <h4 className="mb-2 text-xs font-semibold text-muted-foreground">
-            Edges by Relation
-          </h4>
+          <h4 className="mb-2 text-xs font-semibold text-muted-foreground">Edges by Relation</h4>
           <div className="space-y-1">
             {Object.entries(stats.edges_by_relation)
               .sort(([, a], [, b]) => b - a)

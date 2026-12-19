@@ -13,7 +13,7 @@ interface EventTimelineProps {
 }
 
 export function EventTimeline({ events, onEventClick, selectedEventId }: EventTimelineProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLElement>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -75,6 +75,14 @@ export function EventTimeline({ events, onEventClick, selectedEventId }: EventTi
     setPan(Math.max(-maxPan, Math.min(maxPan, newPan)));
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (zoom <= 1 || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    const step = e.key === "ArrowLeft" ? 40 : -40;
+    const maxPan = (containerRef.current?.offsetWidth || 0) * (zoom - 1) * 0.5;
+    setPan((p) => Math.max(-maxPan, Math.min(maxPan, p + step)));
+  };
+
   const handleMouseUp = () => {
     setIsDragging(false);
   };
@@ -132,7 +140,7 @@ export function EventTimeline({ events, onEventClick, selectedEventId }: EventTi
         ) : (
           <>
             {/* Timeline container */}
-            <div
+            <section
               ref={containerRef}
               className={cn(
                 "relative h-24 overflow-hidden rounded-lg bg-muted/30",
@@ -143,6 +151,9 @@ export function EventTimeline({ events, onEventClick, selectedEventId }: EventTi
               onMouseMove={handleMouseMove}
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseUp}
+              onKeyDown={handleKeyDown}
+              aria-label="Event timeline. When zoomed, drag or use the arrow keys to pan."
+              tabIndex={zoom > 1 ? 0 : -1}
             >
               {/* Timeline content */}
               <div
@@ -162,7 +173,10 @@ export function EventTimeline({ events, onEventClick, selectedEventId }: EventTi
 
                   return (
                     <button
+                      type="button"
                       key={event.id}
+                      aria-label={`${event.event_type} on ${event.entity_id}`}
+                      aria-pressed={isSelected}
                       className={cn(
                         "absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all hover:scale-150",
                         getEventColor(event.event_type),
@@ -176,7 +190,7 @@ export function EventTimeline({ events, onEventClick, selectedEventId }: EventTi
                   );
                 })}
               </div>
-            </div>
+            </section>
 
             {/* Time labels */}
             <div className="mt-2 flex justify-between text-xs text-muted-foreground">

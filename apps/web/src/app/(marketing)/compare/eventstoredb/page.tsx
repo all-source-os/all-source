@@ -111,8 +111,8 @@ export default function CompareEventStoreDBPage() {
           <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground">
             AllSource and EventStoreDB are both event stores. AllSource's published reference
             benchmark measured 11.9µs p99 reads; its default tenant MCP exposes 55 tools, rising to
-            73 with fleet controls. This page compares
-            architecture, published performance, AI integration, and licensing.
+            73 with fleet controls. This page compares architecture, published performance, AI
+            integration, and licensing.
           </p>
           <div className="mt-8 flex items-center justify-center gap-4">
             <Link href="/signup" className={cn(buttonVariants({ variant: "default" }))}>

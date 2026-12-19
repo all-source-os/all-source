@@ -65,7 +65,7 @@ export function historyRedirect(path: string) {
 export function historyLogin(path: string, clear = false) {
   const next = historyReturnPath(path);
   if (!next) return historyError(400);
-  const response = historyRedirect("/login?next=" + encodeURIComponent(next));
+  const response = historyRedirect(`/login?next=${encodeURIComponent(next)}`);
   response.cookies.set(historyReturnCookie, next, { ...cookieOptions, path: "/api/auth/callback" });
   if (clear) response.cookies.set("auth_token", "", { ...cookieOptions, path: "/", maxAge: 0 });
   return response;
@@ -101,7 +101,7 @@ export async function historyQuery(
       : "http://localhost:3902");
   const form = data instanceof URLSearchParams;
   const deadline = AbortSignal.timeout(action === "evidence" ? 18_000 : 9_000);
-  const result = await fetch(new URL("/api/event-history/" + action, base), {
+  const result = await fetch(new URL(`/api/event-history/${action}`, base), {
     method: "POST",
     redirect: "error",
     cache: "no-store",

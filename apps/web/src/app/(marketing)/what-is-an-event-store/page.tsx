@@ -6,9 +6,9 @@ import { breadcrumbSchema } from "@/lib/structured-data";
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
-  title: "What Is an Event Store Database? Uses and Trade-offs",
+  title: "Event Store Database: The Stored Record of Events",
   description:
-    "Learn how an event store database preserves immutable streams for replay, projections, provenance, and point-in-time state—and when simpler storage is better.",
+    "An event store database keeps a stored record of events: ordered, immutable facts that rebuild current state, earlier state and read models on replay.",
   canonical: "/what-is-an-event-store",
 });
 

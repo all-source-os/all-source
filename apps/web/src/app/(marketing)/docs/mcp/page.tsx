@@ -296,8 +296,9 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \\
             views (<Code>get_latest_state</Code>, <Code>list_latest</Code>,{" "}
             <Code>list_changes</Code>) from the hosted gateway. It can authenticate with a
             registered client key instead of an API key: your tenant's owner registers its P-256
-            public key on the dashboard's Client Keys page, and the binary signs a fresh 60-second ES256 assertion for
-            every request. When these variables are set, <Code>ALLSOURCE_API_KEY</Code> is ignored.
+            public key on the dashboard's Client Keys page, and the binary signs a fresh 60-second
+            ES256 assertion for every request. When these variables are set,{" "}
+            <Code>ALLSOURCE_API_KEY</Code> is ignored.
           </p>
           <CodeBlock>{`{
   "mcpServers": {

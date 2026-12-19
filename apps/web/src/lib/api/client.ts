@@ -233,12 +233,12 @@ export class ApiClient {
   // API Keys endpoints
   async listApiKeys(): Promise<ApiResponse<ApiKey[]>> {
     // Backend wraps response in {keys: [...], count: N}
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const response = await this.request<any>("/api/api-keys");
-    if (response.data?.keys && Array.isArray(response.data.keys)) {
-      return { data: response.data.keys };
-    }
-    return { data: response.data ?? [] };
+    const response = await this.request<{ keys?: ApiKey[]; count?: number } | ApiKey[]>(
+      "/api/api-keys"
+    );
+    const body = response.data;
+    if (Array.isArray(body)) return { data: body };
+    return { data: Array.isArray(body?.keys) ? body.keys : [] };
   }
 
   async createApiKey(data: CreateApiKeyRequest): Promise<ApiResponse<ApiKeyWithSecret>> {

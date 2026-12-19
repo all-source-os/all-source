@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
   if (!session)
     return request.cookies.has("auth_token") ? signInAgain() : historyLogin(historyManage);
   try {
-    const result = await historyQuery("connections", {}, "Bearer " + session);
+    const result = await historyQuery("connections", {}, `Bearer ${session}`);
     if (result.status === 401) return signInAgain();
     if (!result.ok || !Array.isArray(result.data.connections))
       return historyUnavailable(historyManage);
@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
     const id = form?.get("id");
     const workspace_id = form?.get("workspace_id");
     if (!validHistoryId(id) || !validHistoryId(workspace_id)) return historyError(400);
-    const result = await historyQuery("revoke", { id, workspace_id }, "Bearer " + session);
+    const result = await historyQuery("revoke", { id, workspace_id }, `Bearer ${session}`);
     if (result.status === 401) return signInAgain();
     return result.ok ? historyRedirect(historyManage) : historyUnavailable(historyManage);
   } catch {

@@ -84,6 +84,7 @@ export function C4Graph() {
   // null on the first effect pass — poll briefly until d3Force is available.
   // We set the forces BEFORE the simulation settles and do NOT reheat, so the
   // single initial cooldown produces a stable layout that zoomToFit can frame.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a level switch loads new graph data, so the forces are re-applied before that layout settles
   useEffect(() => {
     let tries = 0;
     const apply = () => {

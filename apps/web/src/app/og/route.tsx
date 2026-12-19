@@ -87,6 +87,7 @@ export async function GET(req: NextRequest) {
         </div>
       </div>
 
+      {/* biome-ignore lint/performance/noImgElement: ImageResponse renders with Satori, which supports only a plain img element */}
       <img
         src={`${siteConfig.url}/dashboard.png`}
         alt="Dashboard preview"

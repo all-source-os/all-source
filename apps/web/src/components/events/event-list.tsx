@@ -55,18 +55,13 @@ function EventRow({
   return (
     <div className={cn("border-b border-border transition-colors", isSelected && "bg-primary/5")}>
       {/* Main row */}
-      <div
-        className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-muted/50"
-        onClick={() => {
-          onClick?.();
-        }}
-      >
+      <div className="flex items-center gap-3 px-4 py-3 hover:bg-muted/50">
         {/* Expand toggle */}
         <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setIsExpanded(!isExpanded);
-          }}
+          type="button"
+          aria-label={isExpanded ? "Collapse event" : "Expand event"}
+          aria-expanded={isExpanded}
+          onClick={() => setIsExpanded(!isExpanded)}
           className="shrink-0 p-1 hover:bg-muted rounded"
         >
           {isExpanded ? (
@@ -76,30 +71,37 @@ function EventRow({
           )}
         </button>
 
-        {/* Event type badge */}
-        <span
-          className={cn(
-            "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium",
-            getEventTypeColor(event.event_type)
-          )}
+        <button
+          type="button"
+          aria-pressed={isSelected}
+          onClick={() => onClick?.()}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
         >
-          {event.event_type}
-        </span>
+          {/* Event type badge */}
+          <span
+            className={cn(
+              "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium",
+              getEventTypeColor(event.event_type)
+            )}
+          >
+            {event.event_type}
+          </span>
 
-        {/* Entity ID */}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{event.entity_id}</span>
+          {/* Entity ID */}
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{event.entity_id}</span>
 
-        {/* Timestamp */}
-        <div className="hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground sm:flex">
-          <Clock className="h-3 w-3" />
-          <span>{date}</span>
-          <span className="text-muted-foreground/60">{time}</span>
-        </div>
+          {/* Timestamp */}
+          <span className="hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground sm:flex">
+            <Clock className="h-3 w-3" />
+            <span>{date}</span>
+            <span className="text-muted-foreground/60">{time}</span>
+          </span>
 
-        {/* Version */}
-        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-          v{event.version}
-        </span>
+          {/* Version */}
+          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+            v{event.version}
+          </span>
+        </button>
       </div>
 
       {/* Expanded content */}

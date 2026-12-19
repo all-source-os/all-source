@@ -16,7 +16,7 @@ function getDemoUrl(): string {
   return `${controlPlane}/api/v1/demo/start`;
 }
 
-export async function POST(request: NextRequest) {
+export async function POST(_request: NextRequest) {
   const url = getDemoUrl();
 
   try {

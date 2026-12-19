@@ -201,7 +201,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   return (
     <div className="fixed inset-0 z-50">
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-background/80 backdrop-blur-sm" onClick={onClose} />
+      <button
+        type="button"
+        aria-label="Close command palette"
+        tabIndex={-1}
+        className="absolute inset-0 cursor-default bg-background/80 backdrop-blur-sm"
+        onClick={onClose}
+      />
 
       {/* Dialog */}
       <div className="relative mx-auto mt-[20vh] w-full max-w-lg px-4">
@@ -237,6 +243,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
                     return (
                       <button
+                        type="button"
                         key={command.id}
                         onClick={() => {
                           command.action();

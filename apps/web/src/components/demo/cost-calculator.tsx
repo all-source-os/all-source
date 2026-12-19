@@ -1,8 +1,8 @@
 "use client";
 
 import { Card, CardContent } from "@allsource/ui";
-import { useEffect, useState, useCallback } from "react";
-import { Calculator, DollarSign, Zap, ArrowDown, Layers, Scissors, Package } from "lucide-react";
+import { ArrowDown, Calculator, DollarSign, Layers, Package, Scissors } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 interface CostFormulas {
   raw_cost_per_million_tokens_usd: number;
@@ -21,20 +21,14 @@ function sliderToEventsPerDay(value: number): number {
   // 0 → 1M, 100 → 100M (log scale)
   const minLog = Math.log10(1_000_000);
   const maxLog = Math.log10(100_000_000);
-  return Math.round(Math.pow(10, minLog + (value / 100) * (maxLog - minLog)));
-}
-
-function eventsPerDayToSlider(events: number): number {
-  const minLog = Math.log10(1_000_000);
-  const maxLog = Math.log10(100_000_000);
-  return ((Math.log10(events) - minLog) / (maxLog - minLog)) * 100;
+  return Math.round(10 ** (minLog + (value / 100) * (maxLog - minLog)));
 }
 
 // Logarithmic scale: map slider 0-100 to 1-10k
 function sliderToVectorsPerEvent(value: number): number {
   const minLog = Math.log10(1);
   const maxLog = Math.log10(10_000);
-  return Math.round(Math.pow(10, minLog + (value / 100) * (maxLog - minLog)));
+  return Math.round(10 ** (minLog + (value / 100) * (maxLog - minLog)));
 }
 
 function formatNumber(n: number): string {
@@ -74,10 +68,12 @@ export function CostCalculator() {
       const eventsPerMonth = eventsPerDay * 30;
       const tokensRaw = eventsPerMonth * f.tokens_per_event_raw;
       const tokensMcp = eventsPerMonth * f.tokens_per_event_mcp;
-      const vectorMultiplier = 1 + (vectorsPerEvent - 1) * (f.vectors_cost_multiplier - 1) / 9999;
+      const vectorMultiplier = 1 + ((vectorsPerEvent - 1) * (f.vectors_cost_multiplier - 1)) / 9999;
 
-      const rawCost = (tokensRaw / 1_000_000) * f.raw_cost_per_million_tokens_usd * vectorMultiplier;
-      const mcpCost = (tokensMcp / 1_000_000) * f.mcp_cost_per_million_tokens_usd * vectorMultiplier;
+      const rawCost =
+        (tokensRaw / 1_000_000) * f.raw_cost_per_million_tokens_usd * vectorMultiplier;
+      const mcpCost =
+        (tokensMcp / 1_000_000) * f.mcp_cost_per_million_tokens_usd * vectorMultiplier;
       const savings = rawCost > 0 ? Math.round(((rawCost - mcpCost) / rawCost) * 100) : 0;
 
       return { rawCost, mcpCost, savings };
@@ -224,7 +220,8 @@ export function CostCalculator() {
                 <div>
                   <p className="text-sm font-medium">Smart Caching</p>
                   <p className="text-xs text-muted-foreground">
-                    MCP caches repeated query patterns — identical queries skip tokenization entirely.
+                    MCP caches repeated query patterns — identical queries skip tokenization
+                    entirely.
                   </p>
                 </div>
               </div>
@@ -233,7 +230,8 @@ export function CostCalculator() {
                 <div>
                   <p className="text-sm font-medium">Context Pruning</p>
                   <p className="text-xs text-muted-foreground">
-                    Strips irrelevant context before sending to the model — 10x fewer tokens per event.
+                    Strips irrelevant context before sending to the model — 10x fewer tokens per
+                    event.
                   </p>
                 </div>
               </div>
@@ -242,7 +240,8 @@ export function CostCalculator() {
                 <div>
                   <p className="text-sm font-medium">Batch Routing</p>
                   <p className="text-xs text-muted-foreground">
-                    Groups similar events into batched requests — reduces per-event overhead dramatically.
+                    Groups similar events into batched requests — reduces per-event overhead
+                    dramatically.
                   </p>
                 </div>
               </div>

@@ -30,7 +30,7 @@ async function inspect(request: NextRequest) {
     !result.ok ||
     !["Claude", "ChatGPT"].includes(result.data.host) ||
     !historyOrigin() ||
-    result.data.issuer !== historyOrigin() + "/event-history" ||
+    result.data.issuer !== `${historyOrigin()}/event-history` ||
     result.data.scope !== "allsource.history.read" ||
     typeof result.data.state !== "string" ||
     typeof result.data.redirect_uri !== "string"
@@ -70,7 +70,7 @@ export async function GET(request: NextRequest) {
     const session = historySession(request);
     if (!session)
       return request.cookies.has("auth_token") ? signInAgain() : historyLogin(historyConnect);
-    const result = await historyQuery("workspaces", {}, "Bearer " + session);
+    const result = await historyQuery("workspaces", {}, `Bearer ${session}`);
     if (result.status === 401) return signInAgain();
     if (!result.ok || !Array.isArray(result.data.workspaces))
       return historyUnavailable(historyConnect);
@@ -84,7 +84,7 @@ export async function GET(request: NextRequest) {
       );
     }
     return historyPage(
-      "Connect " + host,
+      `Connect ${host}`,
       `<p>${host} will receive the name and ID of the workspace you choose. It can look up event IDs, timestamps, entity names and recorded release changes there. Each history lookup uses one workspace query unit. Viewing a cited event uses one more.</p>
 <form method="post"><input type="hidden" name="request" value="${consentBinding(connection.token, session)}">
 ${choices.length ? `<fieldset><legend>Choose a workspace</legend>${choices.join("")}</fieldset><button name="decision" value="allow">Allow read access</button>` : "<p>Your account has no eligible workspaces. Ask your workspace owner for event-read access and the Event History entitlement.</p>"}${cancel}</form>
@@ -125,7 +125,7 @@ export async function POST(request: NextRequest) {
           decision: "allow",
           workspace_id: workspace,
         },
-        "Bearer " + session
+        `Bearer ${session}`
       );
       if (result.status === 401) return signInAgain();
       if (

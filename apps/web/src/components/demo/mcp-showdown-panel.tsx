@@ -1,17 +1,17 @@
 "use client";
 
 import { Button, Card, CardContent } from "@allsource/ui";
+import { Clock, DollarSign, Hash, Play, RotateCcw, Square, Trophy, Zap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Square, Zap, Clock, DollarSign, Hash, Trophy, RotateCcw } from "lucide-react";
 import {
-  LineChart,
+  CartesianGrid,
   Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  ReferenceLine,
 } from "recharts";
 
 interface SideMetrics {
@@ -233,33 +233,60 @@ export function McpShowdownPanel() {
     };
   }, []);
 
-  const testProgress = running ? Math.min((elapsedSec / (TEST_DURATION_MS / 1000)) * 100, 100) : completed ? 100 : 0;
+  const testProgress = running
+    ? Math.min((elapsedSec / (TEST_DURATION_MS / 1000)) * 100, 100)
+    : completed
+      ? 100
+      : 0;
 
   return (
-    <div data-testid="mcp-showdown-panel" className="space-y-4" role="region" aria-label="MCP Showdown comparison">
+    <section
+      data-testid="mcp-showdown-panel"
+      className="space-y-4"
+      aria-label="MCP Showdown comparison"
+    >
       {/* Shared controls */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <h2 className="text-lg font-semibold">MCP Showdown</h2>
           {running && (
-            <span className="text-sm text-muted-foreground" data-testid="test-running-label" aria-live="polite">
+            <span
+              className="text-sm text-muted-foreground"
+              data-testid="test-running-label"
+              aria-live="polite"
+            >
               {elapsedSec}s / {TEST_DURATION_MS / 1000}s
             </span>
           )}
           {completed && (
-            <span className="text-sm text-muted-foreground" data-testid="test-complete-label" aria-live="polite">
+            <span
+              className="text-sm text-muted-foreground"
+              data-testid="test-complete-label"
+              aria-live="polite"
+            >
               Test complete
             </span>
           )}
         </div>
         <div className="flex items-center gap-2">
           {running ? (
-            <Button variant="destructive" size="sm" onClick={stopTest} data-testid="stop-test-button" aria-label="Stop test">
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={stopTest}
+              data-testid="stop-test-button"
+              aria-label="Stop test"
+            >
               <Square className="mr-2 h-4 w-4" />
               Stop Test
             </Button>
           ) : (
-            <Button size="sm" onClick={startTest} data-testid="start-test-button" aria-label={completed ? "Restart test" : "Start test"}>
+            <Button
+              size="sm"
+              onClick={startTest}
+              data-testid="start-test-button"
+              aria-label={completed ? "Restart test" : "Start test"}
+            >
               <Play className="mr-2 h-4 w-4" />
               {completed ? "Restart Test" : "Start Test"}
             </Button>
@@ -322,7 +349,12 @@ export function McpShowdownPanel() {
                       color: "var(--color-foreground)",
                     }}
                   />
-                  <ReferenceLine y={100} stroke="var(--color-muted-foreground)" strokeDasharray="5 5" opacity={0.4} />
+                  <ReferenceLine
+                    y={100}
+                    stroke="var(--color-muted-foreground)"
+                    strokeDasharray="5 5"
+                    opacity={0.4}
+                  />
                   <Line
                     type="monotone"
                     dataKey="raw"
@@ -368,13 +400,24 @@ export function McpShowdownPanel() {
             </div>
             <div className="flex items-center gap-2">
               {raceComplete && (
-                <Button variant="ghost" size="sm" onClick={reRunRace} data-testid="rerun-race-button" aria-label="Try another speed race query">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={reRunRace}
+                  data-testid="rerun-race-button"
+                  aria-label="Try another speed race query"
+                >
                   <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
                   Try Another
                 </Button>
               )}
               {!raceRunning && !raceComplete && (
-                <Button size="sm" onClick={startRace} data-testid="speed-race-button" aria-label="Start speed race">
+                <Button
+                  size="sm"
+                  onClick={startRace}
+                  data-testid="speed-race-button"
+                  aria-label="Start speed race"
+                >
                   <Zap className="mr-1.5 h-3.5 w-3.5" />
                   Speed Race
                 </Button>
@@ -394,7 +437,11 @@ export function McpShowdownPanel() {
               <div className="mb-1 flex items-center justify-between text-xs">
                 <span className="font-medium text-orange-500">Raw Mode</span>
                 {rawRaceLatency > 0 && (
-                  <span className="tabular-nums font-bold text-orange-500" data-testid="raw-race-latency" aria-live="polite">
+                  <span
+                    className="tabular-nums font-bold text-orange-500"
+                    data-testid="raw-race-latency"
+                    aria-live="polite"
+                  >
                     {rawRaceLatency}ms
                   </span>
                 )}
@@ -420,7 +467,11 @@ export function McpShowdownPanel() {
               <div className="mb-1 flex items-center justify-between text-xs">
                 <span className="font-medium text-green-500">MCP Mode</span>
                 {mcpRaceLatency > 0 && (
-                  <span className="tabular-nums font-bold text-green-500" data-testid="mcp-race-latency" aria-live="polite">
+                  <span
+                    className="tabular-nums font-bold text-green-500"
+                    data-testid="mcp-race-latency"
+                    aria-live="polite"
+                  >
                     {mcpRaceLatency}ms
                   </span>
                 )}
@@ -444,7 +495,11 @@ export function McpShowdownPanel() {
 
           {/* Completion label */}
           {raceComplete && rawRaceLatency > 0 && mcpRaceLatency > 0 && (
-            <p className="mt-3 text-center text-sm font-semibold text-green-500" data-testid="race-completion-label" aria-live="polite">
+            <p
+              className="mt-3 text-center text-sm font-semibold text-green-500"
+              data-testid="race-completion-label"
+              aria-live="polite"
+            >
               Tokens slashed. Speed {Math.round(rawRaceLatency / mcpRaceLatency)}x. No code tweaks.
             </p>
           )}
@@ -454,11 +509,18 @@ export function McpShowdownPanel() {
       {/* Split screen */}
       <div className="grid gap-4 md:grid-cols-2" data-testid="showdown-split">
         {/* Left: Raw Mode */}
-        <Card className="border-orange-500/30" data-testid="raw-mode-panel" role="region" aria-label="Raw Mode metrics">
+        <Card
+          className="border-orange-500/30"
+          data-testid="raw-mode-panel"
+          role="region"
+          aria-label="Raw Mode metrics"
+        >
           <CardContent className="p-6">
             <div className="mb-4 flex items-center gap-2">
               <div className="h-3 w-3 rounded-full bg-orange-500" aria-hidden="true" />
-              <h3 className="text-lg font-semibold" data-testid="raw-mode-label">Raw Mode</h3>
+              <h3 className="text-lg font-semibold" data-testid="raw-mode-label">
+                Raw Mode
+              </h3>
               <span className="ml-auto text-xs text-muted-foreground">Direct Core queries</span>
             </div>
             <MetricsGrid metrics={rawMetrics} accentColor="orange" running={running} />
@@ -466,11 +528,18 @@ export function McpShowdownPanel() {
         </Card>
 
         {/* Right: MCP Mode */}
-        <Card className="border-green-500/30" data-testid="mcp-mode-panel" role="region" aria-label="MCP Mode metrics">
+        <Card
+          className="border-green-500/30"
+          data-testid="mcp-mode-panel"
+          role="region"
+          aria-label="MCP Mode metrics"
+        >
           <CardContent className="p-6">
             <div className="mb-4 flex items-center gap-2">
               <div className="h-3 w-3 rounded-full bg-green-500" aria-hidden="true" />
-              <h3 className="text-lg font-semibold" data-testid="mcp-mode-label">MCP Mode</h3>
+              <h3 className="text-lg font-semibold" data-testid="mcp-mode-label">
+                MCP Mode
+              </h3>
               <span className="ml-auto text-xs text-muted-foreground">MCP-routed queries</span>
             </div>
             <MetricsGrid metrics={mcpMetrics} accentColor="green" running={running} />
@@ -482,7 +551,9 @@ export function McpShowdownPanel() {
       {completed && (
         <Card data-testid="showdown-summary">
           <CardContent className="p-4">
-            <h3 className="mb-3 text-center text-sm font-medium text-muted-foreground">Test Results</h3>
+            <h3 className="mb-3 text-center text-sm font-medium text-muted-foreground">
+              Test Results
+            </h3>
             <div className="grid grid-cols-3 gap-4 text-center text-sm">
               <div>
                 <p className="text-muted-foreground">Token Savings</p>
@@ -497,8 +568,10 @@ export function McpShowdownPanel() {
                 <p className="text-2xl font-bold text-green-500" data-testid="latency-improvement">
                   {latencyHistory.length > 0
                     ? (() => {
-                        const avgRaw = latencyHistory.reduce((sum, d) => sum + d.raw, 0) / latencyHistory.length;
-                        const avgMcp = latencyHistory.reduce((sum, d) => sum + d.mcp, 0) / latencyHistory.length;
+                        const avgRaw =
+                          latencyHistory.reduce((sum, d) => sum + d.raw, 0) / latencyHistory.length;
+                        const avgMcp =
+                          latencyHistory.reduce((sum, d) => sum + d.mcp, 0) / latencyHistory.length;
                         return `${(avgRaw / Math.max(avgMcp, 1)).toFixed(1)}x faster`;
                       })()
                     : "—"}
@@ -516,7 +589,7 @@ export function McpShowdownPanel() {
           </CardContent>
         </Card>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -584,12 +657,15 @@ interface MetricCardProps {
 
 function MetricCard({ icon, label, value, colorClass, bgClass, testId, animate }: MetricCardProps) {
   return (
-    <div className={`rounded-lg p-3 ${bgClass}`} data-testid={testId} aria-label={`${label}: ${value}`}>
-      <div className={`mb-1 flex items-center gap-1.5 ${colorClass}`} aria-hidden="true">
-        {icon}
+    <div className={`rounded-lg p-3 ${bgClass}`} data-testid={testId}>
+      <div className={`mb-1 flex items-center gap-1.5 ${colorClass}`}>
+        <span aria-hidden="true">{icon}</span>
         <span className="text-xs font-medium">{label}</span>
       </div>
-      <p className={`text-xl font-bold tabular-nums ${animate ? "transition-all duration-200" : ""}`} aria-live={animate ? "off" : undefined}>
+      <p
+        className={`text-xl font-bold tabular-nums ${animate ? "transition-all duration-200" : ""}`}
+        aria-live={animate ? "off" : undefined}
+      >
         {value}
       </p>
     </div>

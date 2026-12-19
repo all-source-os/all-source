@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
-import { forwardMcp } from "@/lib/server/forward-mcp";
 import { remoteEnabled, remoteIssuer } from "@/lib/server/customer-agent-http";
+import { forwardMcp } from "@/lib/server/forward-mcp";
 
 function forward(request: NextRequest) {
   return forwardMcp(request, {

@@ -1,7 +1,7 @@
 "use client";
 
+import { type Channel, Socket } from "phoenix";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Socket, Channel } from "phoenix";
 
 // ─── Singleton socket ────────────────────────────────────────────────────────
 
@@ -81,8 +81,7 @@ function acquireSocket(): Socket | null {
   // onError handler refreshes it on auth failures.
   const socket = new Socket(url, {
     params: () => (currentToken ? { token: currentToken } : {}),
-    reconnectAfterMs: (tries: number) =>
-      [1000, 2000, 5000, 10000][Math.min(tries - 1, 3)] ?? 10000,
+    reconnectAfterMs: (tries: number) => [1000, 2000, 5000, 10000][Math.min(tries - 1, 3)] ?? 10000,
   });
 
   socket.onError(() => {
@@ -160,11 +159,7 @@ export function usePhoenixChannel(
   // #6 fix: build the full handler map, merging the onEvent shorthand with generic `on`.
   // Stored in a ref so channel.on() always calls the latest handler without re-subscribing.
   const handlersRef = useRef<EventHandlers>({});
-  handlersRef.current = on
-    ? { ...on }
-    : onEvent
-      ? { new_event: onEvent }
-      : {};
+  handlersRef.current = on ? { ...on } : onEvent ? { new_event: onEvent } : {};
 
   const connect = useCallback(() => {
     // #4 fix: reject if already connected or a connect is in flight

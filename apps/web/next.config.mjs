@@ -57,12 +57,9 @@ const nextConfig = {
         ],
       },
     ];
-    const policy = headers[0].headers.find(
-      (header) => header.key === "Content-Security-Policy",
-    );
+    const policy = headers[0].headers.find((header) => header.key === "Content-Security-Policy");
     const pagePolicy = (header) =>
-      header.key === "Content-Security-Policy" ||
-      header.key === "Referrer-Policy";
+      header.key === "Content-Security-Policy" || header.key === "Referrer-Policy";
     return [
       {
         source: "/(.*)",
@@ -91,7 +88,7 @@ const nextConfig = {
             key: "Content-Security-Policy",
             value: policy.value.replace(
               "form-action 'self'",
-              "form-action 'self' https://claude.ai/api/mcp/auth_callback",
+              "form-action 'self' https://claude.ai/api/mcp/auth_callback"
             ),
           },
           { key: "Referrer-Policy", value: "no-referrer" },

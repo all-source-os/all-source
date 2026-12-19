@@ -11,9 +11,9 @@ import { breadcrumbSchema, faqPageSchema, productVerticalListSchema } from "@/li
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata = constructMetadata({
-  title: "What Is AllSource? Event Store Database Explained",
+  title: "AllSource: Event Store Database, Explained",
   description:
-    "AllSource is an event store database for immutable streams, replay, projections, and temporal queries. See where Core, Query Service, and Prime fit.",
+    "AllSource is an event store database with a Rust core for immutable events, replay and point-in-time reads. Not Esri ArcGIS AllSource. See its five parts.",
   canonical: "/what-is-allsource",
 });
 

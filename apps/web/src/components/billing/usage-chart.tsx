@@ -86,6 +86,8 @@ export function UsageChart({
               viewBox={`0 0 ${chartData.length * 4} 100`}
               className="h-full w-full"
               preserveAspectRatio="none"
+              role="img"
+              aria-label={`${title} chart`}
             >
               {/* Gradient definitions */}
               <defs>

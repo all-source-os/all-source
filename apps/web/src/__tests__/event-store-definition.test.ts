@@ -12,7 +12,7 @@ function source(relativePath: string): string {
 
 describe("event store definition route", () => {
   it("targets one canonical event-store database definition", () => {
-    expect(metadata.title).toBe("What Is an Event Store Database? Uses and Trade-offs");
+    expect(metadata.title).toBe("Event Store Database: The Stored Record of Events");
     expect(metadata.alternates).toMatchObject({ canonical: "/what-is-an-event-store" });
     expect(metadata.openGraph).toMatchObject({
       url: `${siteConfig.url}/what-is-an-event-store`,
