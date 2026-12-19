@@ -23,6 +23,7 @@ interface AnalyticsState {
   workspaceVerdict?: { aid: string; at: number } | null;
   heldEvents?: HeldEvent[];
   verifying?: Promise<void> | null;
+  verdictExpiry?: ReturnType<typeof setTimeout> | null;
 }
 
 interface HeldEvent {
@@ -288,6 +289,11 @@ export function initProductAnalytics(): Promise<PostHogClient | null> {
       disable_session_recording: true,
       disable_surveys_automatic_display: true,
       mask_personal_data_properties: true,
+      // Channels that send the distinct id outside before_send stay off; the
+      // background flag refresh would call /flags after a verdict lapsed.
+      disable_conversations: true,
+      remote_config_refresh_interval_ms: 0,
+      logs: { captureConsoleLogs: false },
       opt_out_capturing_by_default: true,
       person_profiles: "identified_only",
       ...REPLAY_RECORDING_CONFIG,
@@ -336,7 +342,7 @@ export async function identifyAnalytics(
 // the id is still the session's. Anything else (an erased workspace, an ended
 // session, another workspace, an unreadable session) forgets the identity, so
 // no browser recreates a PostHog person the owner deleted.
-const WORKSPACE_VERDICT_TTL_MS = 10 * 60_000;
+export const WORKSPACE_VERDICT_TTL_MS = 10 * 60_000;
 const HELD_EVENT_LIMIT = 50;
 
 /** The workspace id this browser is identified as, when not confirmed for this page load. */
@@ -379,6 +385,12 @@ function confirmWorkspace(posthog: PostHogClient, aid: string): void {
   state.workspaceVerdict = { aid, at: Date.now() };
   posthog.set_config({ advanced_disable_feature_flags: false });
   posthog.reloadFeatureFlags();
+  if (state.verdictExpiry) clearTimeout(state.verdictExpiry);
+  // Flags go back off the moment the verdict lapses; the next event re-verifies.
+  state.verdictExpiry = setTimeout(() => {
+    state.verdictExpiry = null;
+    if (unconfirmedWorkspace(posthog)) posthog.set_config({ advanced_disable_feature_flags: true });
+  }, WORKSPACE_VERDICT_TTL_MS);
   const held = state.heldEvents ?? [];
   state.heldEvents = [];
   for (const event of held)
@@ -429,6 +441,22 @@ export async function isIdentifiedAsWorkspace(): Promise<boolean> {
   );
 }
 
+interface QueueHolder {
+  _retryQueue?: { _queue?: unknown[] };
+  _requestQueue?: { _queue?: unknown[] };
+}
+
+/**
+ * posthog-js retries failed and batched requests later, still carrying the
+ * distinct id they were made with; after a reset none of them may go out.
+ * These queues are private to posthog-js, so their absence is tolerated.
+ */
+function dropQueuedRequests(posthog: PostHogClient): void {
+  const holder = posthog as unknown as QueueHolder;
+  if (Array.isArray(holder._retryQueue?._queue)) holder._retryQueue._queue = [];
+  if (Array.isArray(holder._requestQueue?._queue)) holder._requestQueue._queue = [];
+}
+
 /** Forgets the identified workspace, keeping the visitor's consent choice. */
 export function resetAnalytics(): void {
   const state = analyticsState();
@@ -436,6 +464,9 @@ export function resetAnalytics(): void {
   if (!state || !posthog) return;
   state.heldEvents = [];
   state.workspaceVerdict = null;
+  if (state.verdictExpiry) clearTimeout(state.verdictExpiry);
+  state.verdictExpiry = null;
+  dropQueuedRequests(posthog);
   posthog.reset();
   applyAnalyticsConsent(posthog, readAnalyticsConsent());
 }

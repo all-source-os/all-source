@@ -15,7 +15,7 @@ import {
   type SurveyAnswer,
   surveyAnswerProperties,
 } from "@/lib/onboarding-survey";
-import { initProductAnalytics } from "@/lib/product-analytics";
+import { initProductAnalytics, verifyWorkspace } from "@/lib/product-analytics";
 
 type Client = NonNullable<Awaited<ReturnType<typeof initProductAnalytics>>>;
 
@@ -123,8 +123,12 @@ export function OnboardingSurvey() {
     );
   }
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (readAnalyticsConsent() !== "granted") return;
+    // The answer carries $set, and posthog-js calls /flags with the distinct id
+    // before before_send runs, so the workspace is confirmed or forgotten first.
+    await verifyWorkspace();
     if (readAnalyticsConsent() !== "granted") return;
     client.capture("survey sent", surveyAnswerProperties(survey, answers));
     setSent(true);

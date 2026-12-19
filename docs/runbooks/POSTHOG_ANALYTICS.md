@@ -214,9 +214,11 @@ Every production insight must filter `bet=allsource`,
    replay. `GET /api/v1/growth/analytics-id` answers `410` for the workspace
    from then on, so a signed-in browser is never re-identified with it. A
    repeat call is answered as already erased.
-2. Wait one forwarder tick (60 seconds), then delete the PostHog person whose
-   distinct id is that analytics id (PostHog persons UI or API), which removes
-   its events and recordings.
+2. Wait 11 minutes (the browser's 10-minute workspace confirmation plus one
+   forwarder tick), then delete the PostHog person whose distinct id is that
+   analytics id (PostHog persons UI or API), which removes its events and
+   recordings. A browser confirmed just before the erasure can send under the
+   id until its confirmation lapses.
 3. The growth stream keeps the `growth.erased` record as proof of the erasure.
 
 ## Secrets and configuration
@@ -269,3 +271,14 @@ flag. A signup from such a tab sends `analytics_test`, so its server events are
    head.
 7. Keep dashboard URLs or exports in dated evidence; the public project token
    does not grant read access.
+
+## Project settings that must stay off
+
+posthog-js sends these channels with the distinct id outside `before_send`, so
+the scrubbing and the workspace verdict cannot reach them. The code turns them
+off locally; the project must not turn them back on remotely:
+
+- **Console log capture** (project settings, Logs). Turning it on would make
+  posthog-js record `console.*` calls under the visitor's id whatever the code
+  says.
+- **Conversations.** The client sets `disable_conversations: true`.

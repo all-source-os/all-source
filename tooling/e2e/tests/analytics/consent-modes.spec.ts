@@ -64,6 +64,10 @@ test("allowing analytics keeps a persistent id without a reload and loads flags"
   await page.reload();
   await waitForAnalytics(page);
   expect(await distinctId(page)).toBe(before);
+  // Channels that carry the distinct id outside before_send stay off.
+  expect(traffic.urls.filter((url) => /\/logs|conversations/.test(new URL(url).pathname))).toEqual(
+    []
+  );
 });
 
 // The route proxy only checks that a session cookie is present; the page itself

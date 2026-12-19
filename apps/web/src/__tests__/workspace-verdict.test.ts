@@ -1,5 +1,11 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initProductAnalytics, verifyWorkspace } from "@/lib/product-analytics";
+import {
+  initProductAnalytics,
+  verifyWorkspace,
+  WORKSPACE_VERDICT_TTL_MS,
+} from "@/lib/product-analytics";
 
 const AID = "t_abcdefghijklmnopqrstuvwxyz";
 
@@ -20,6 +26,8 @@ const posthog = vi.hoisted(() => ({
   startSessionRecording: vi.fn(),
   stopSessionRecording: vi.fn(),
   persistence: { props: {} as Record<string, unknown>, register: vi.fn(() => true) },
+  _retryQueue: { _queue: [] as unknown[] },
+  _requestQueue: { _queue: [] as unknown[] },
 }));
 vi.mock("posthog-js", () => ({ posthog }));
 
@@ -123,6 +131,29 @@ describe("workspace verdict", () => {
     expect(posthog.reloadFeatureFlags).toHaveBeenCalledTimes(1);
   });
 
+  it("switches flags off again when the verdict lapses", async () => {
+    vi.useFakeTimers();
+    identifiedAs(AID);
+    vi.stubGlobal("fetch", session({ data: { analytics_id: AID } }));
+    await initProductAnalytics();
+    await verifyWorkspace();
+    expect(posthog.set_config).toHaveBeenLastCalledWith({ advanced_disable_feature_flags: false });
+    vi.advanceTimersByTime(10 * 60_000 + 1);
+    expect(posthog.set_config).toHaveBeenLastCalledWith({ advanced_disable_feature_flags: true });
+  });
+
+  it("drops requests posthog-js queued under the old id when it resets", async () => {
+    identifiedAs(AID);
+    vi.stubGlobal("fetch", session({}, 401));
+    await initProductAnalytics();
+    posthog._retryQueue._queue = [{ url: "https://eu.i.posthog.com/e/" }];
+    posthog._requestQueue._queue = [{ url: "https://eu.i.posthog.com/e/" }];
+    await verifyWorkspace();
+    expect(posthog.reset).toHaveBeenCalled();
+    expect(posthog._retryQueue._queue).toEqual([]);
+    expect(posthog._requestQueue._queue).toEqual([]);
+  });
+
   it("never holds an anonymous visitor's events or reads the session for them", async () => {
     const fetchMock = session({ data: {} });
     vi.stubGlobal("fetch", fetchMock);
@@ -130,5 +161,17 @@ describe("workspace verdict", () => {
     expect(beforeSend()(pageview())).not.toBeNull();
     await verifyWorkspace();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/auth/session", expect.anything());
+  });
+});
+
+describe("erasure runbook", () => {
+  it("waits past every browser's workspace confirmation before deleting the person", () => {
+    const runbook = readFileSync(
+      path.resolve(import.meta.dirname, "../../../../docs/runbooks/POSTHOG_ANALYTICS.md"),
+      "utf8"
+    );
+    const wait = Number(/Wait (\d+) minutes/.exec(runbook)?.[1]);
+    // One forwarder tick (60 s) on top of the confirmation window.
+    expect(wait * 60_000).toBeGreaterThanOrEqual(WORKSPACE_VERDICT_TTL_MS + 60_000);
   });
 });

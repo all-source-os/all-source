@@ -9,8 +9,10 @@ const posthog = vi.hoisted(() => ({
   capture: vi.fn(),
   getActiveMatchingSurveys: vi.fn((callback: (s: unknown[]) => void) => callback(surveys.list)),
 }));
+const verifyWorkspace = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("@/lib/product-analytics", () => ({
   initProductAnalytics: () => Promise.resolve(posthog),
+  verifyWorkspace,
 }));
 
 const SURVEY = {
@@ -103,6 +105,13 @@ describe("OnboardingSurvey", () => {
     fireEvent.click(screen.getByRole("radio", { name: "4" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Agents" }));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await act(async () => {});
+    // The answer carries $set, which makes posthog-js call /flags, so the
+    // workspace is confirmed or forgotten first.
+    expect(verifyWorkspace).toHaveBeenCalled();
+    expect(verifyWorkspace.mock.invocationCallOrder[0]).toBeLessThan(
+      posthog.capture.mock.invocationCallOrder[0] ?? 0
+    );
     expect(posthog.capture).toHaveBeenCalledWith("survey sent", {
       $survey_id: "srv-1",
       "$survey_response_q-source": "Docs",

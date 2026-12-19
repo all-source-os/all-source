@@ -64,6 +64,9 @@ describe("PostHog consent modes", () => {
       disable_surveys_automatic_display: true,
       disable_session_recording: true,
       mask_personal_data_properties: true,
+      disable_conversations: true,
+      remote_config_refresh_interval_ms: 0,
+      logs: { captureConsoleLogs: false },
       session_recording: { maskAllInputs: true, blockSelector: ".ph-no-capture" },
       enable_recording_console_log: false,
     });
