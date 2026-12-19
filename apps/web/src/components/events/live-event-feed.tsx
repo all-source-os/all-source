@@ -144,6 +144,7 @@ export function LiveEventFeed({ onEventClick }: LiveEventFeedProps) {
             <div className="space-y-1">
               {events.map((event, index) => (
                 <button
+                  type="button"
                   key={event.id}
                   onClick={() => onEventClick?.(event)}
                   className={cn(

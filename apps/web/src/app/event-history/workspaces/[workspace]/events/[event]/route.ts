@@ -61,7 +61,7 @@ export async function GET(request: NextRequest, context: Context) {
     const result = await historyQuery(
       "evidence-intent",
       { workspace_id: workspace, event_id: event },
-      "Bearer " + session
+      `Bearer ${session}`
     );
     if (!result.ok) return refusal(result.status, path);
     const intent = result.data.intent;
@@ -96,7 +96,7 @@ export async function POST(request: NextRequest, context: Context) {
     const result = await historyQuery(
       "evidence",
       { workspace_id: workspace, event_id: event, intent },
-      "Bearer " + session
+      `Bearer ${session}`
     );
     if (!result.ok) return refusal(result.status, path);
     const row = result.data.event;
@@ -112,13 +112,13 @@ export async function POST(request: NextRequest, context: Context) {
     )
       return historyUnavailable(path);
     let change = "Event recorded";
-    if (row.kind === "released" && releaseVersion(row.version)) change = "Released " + row.version;
+    if (row.kind === "released" && releaseVersion(row.version)) change = `Released ${row.version}`;
     if (
       row.kind === "rolled_back" &&
       releaseVersion(row.from_version) &&
       releaseVersion(row.to_version)
     )
-      change = "Rolled back from " + row.from_version + " to " + row.to_version;
+      change = `Rolled back from ${row.from_version} to ${row.to_version}`;
     return historyPage(
       change,
       `<dl><dt>Workspace</dt><dd>${escapeHtml(space.name)}</dd><dt>Entity</dt><dd>${escapeHtml(row.entity)}</dd>

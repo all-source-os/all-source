@@ -1,6 +1,15 @@
 "use client";
 
-import { Badge, Button, Input, Label, Tabs, TabsContent, TabsList, TabsTrigger } from "@allsource/ui";
+import {
+  Badge,
+  Button,
+  Input,
+  Label,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@allsource/ui";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 
@@ -96,16 +105,28 @@ bun add @allsourcedev/client
         <Tabs defaultValue="rust" className="mt-1.5">
           <TabsList>
             <TabsTrigger value="rust">
-              Rust <Badge className="ml-1.5" variant="default">stable</Badge>
+              Rust{" "}
+              <Badge className="ml-1.5" variant="default">
+                stable
+              </Badge>
             </TabsTrigger>
             <TabsTrigger value="go">
-              Go <Badge className="ml-1.5" variant="secondary">experimental</Badge>
+              Go{" "}
+              <Badge className="ml-1.5" variant="secondary">
+                experimental
+              </Badge>
             </TabsTrigger>
             <TabsTrigger value="python">
-              Python <Badge className="ml-1.5" variant="secondary">experimental</Badge>
+              Python{" "}
+              <Badge className="ml-1.5" variant="secondary">
+                experimental
+              </Badge>
             </TabsTrigger>
             <TabsTrigger value="typescript">
-              TypeScript <Badge className="ml-1.5" variant="secondary">experimental</Badge>
+              TypeScript{" "}
+              <Badge className="ml-1.5" variant="secondary">
+                experimental
+              </Badge>
             </TabsTrigger>
             <TabsTrigger value="curl">No SDK (curl)</TabsTrigger>
             <TabsTrigger value="client-key">Registered client key</TabsTrigger>
@@ -147,7 +168,9 @@ bun add @allsourcedev/client
               code={goSnippet}
               onCopy={() => copy(goSnippet, "go")}
               copied={copiedField === "go"}
-              footer={<>API surface may change before 1.0. Pin to a specific commit for stability.</>}
+              footer={
+                <>API surface may change before 1.0. Pin to a specific commit for stability.</>
+              }
             />
           </TabsContent>
 
@@ -254,7 +277,11 @@ function SnippetBlock({ code, onCopy, copied, footer }: SnippetBlockProps) {
           onClick={onCopy}
           aria-label="Copy snippet"
         >
-          {copied ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? (
+            <Check className="h-3.5 w-3.5 text-green-500" />
+          ) : (
+            <Copy className="h-3.5 w-3.5" />
+          )}
         </Button>
       </div>
       {footer ? <p className="text-xs text-muted-foreground">{footer}</p> : null}

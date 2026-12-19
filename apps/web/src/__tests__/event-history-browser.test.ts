@@ -20,7 +20,7 @@ const session =
     JSON.stringify({ sub: "p", tenant_id: "other", email_verified: true, provider: "email" })
   ).toString("base64url") +
   ".s";
-const cookie = "auth_token=" + session + "; allsource_history_request=r";
+const cookie = `auth_token=${session}; allsource_history_request=r`;
 const fetcher = vi.fn();
 function request(url: string, body?: string, credentials = cookie) {
   return new NextRequest(origin + url, {
@@ -56,7 +56,7 @@ describe("self-service Event History browser", () => {
     const inspected = {
       host,
       redirect_uri: callback,
-      issuer: origin + "/event-history",
+      issuer: `${origin}/event-history`,
       state: "opaque",
       scope: "allsource.history.read",
     };
@@ -64,7 +64,7 @@ describe("self-service Event History browser", () => {
     const started = await authorize(request("/api/event-history/oauth/authorize?state=opaque"), {
       params: Promise.resolve({ action: "authorize" }),
     });
-    expect(started.headers.get("location")).toBe(origin + "/event-history/connect");
+    expect(started.headers.get("location")).toBe(`${origin}/event-history/connect`);
     expect(started.headers.get("set-cookie")).toContain("HttpOnly");
     expect(started.headers.get("set-cookie")).toContain("Path=/event-history/connect");
     answer(inspected);
@@ -121,7 +121,7 @@ describe("self-service Event History browser", () => {
     expect(fetcher).not.toHaveBeenCalled();
     answer({});
     const returned = await authReturn(
-      request("/api/auth/callback?token=synthetic", undefined, "allsource_history_return=" + path)
+      request("/api/auth/callback?token=synthetic", undefined, `allsource_history_return=${path}`)
     );
     expect(returned.headers.get("location")).toBe(origin + path);
     answer({});
@@ -132,7 +132,7 @@ describe("self-service Event History browser", () => {
         "allsource_history_return=//another.example"
       )
     );
-    expect(forged.headers.get("location")).toBe(origin + "/dashboard");
+    expect(forged.headers.get("location")).toBe(`${origin}/dashboard`);
   });
 
   it("opens only an explicit read and displays the matching cited event", async () => {
@@ -161,7 +161,7 @@ describe("self-service Event History browser", () => {
     expect(text).toContain("2026-11-26T16:00:00.123456Z");
     expect(text).not.toContain("PRIVATE-CANARY");
     expect(text).not.toContain("<script");
-    expect(fetcher.mock.lastCall?.[1].headers.authorization).toBe("Bearer " + session);
+    expect(fetcher.mock.lastCall?.[1].headers.authorization).toBe(`Bearer ${session}`);
     answer({ workspace: { id: "other", name: "Private team" }, event: { id: event } });
     expect(await (await open(request(path, "intent=bound"), params)).text()).not.toContain(
       "Private team"
@@ -217,7 +217,7 @@ describe("self-service Event History browser", () => {
     const result = await revoke(
       request("/event-history/connections", "id=g1&workspace_id=engineering")
     );
-    expect(result.headers.get("location")).toBe(origin + "/event-history/connections");
+    expect(result.headers.get("location")).toBe(`${origin}/event-history/connections`);
     expect(fetcher.mock.lastCall?.[1].body).toBe(
       JSON.stringify({ id: "g1", workspace_id: workspace })
     );

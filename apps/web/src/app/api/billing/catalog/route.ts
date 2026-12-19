@@ -45,9 +45,12 @@ export async function GET(request: NextRequest) {
     currency,
     provider === "lemonsqueezy" || provider === "stripe" ? provider : undefined
   );
-  return Response.json({ ...(catalog ?? { currency, tiers: [] }), has_subscription: hasSubscription }, {
-    headers: {
-      "Cache-Control": "private, no-store",
-    },
-  });
+  return Response.json(
+    { ...(catalog ?? { currency, tiers: [] }), has_subscription: hasSubscription },
+    {
+      headers: {
+        "Cache-Control": "private, no-store",
+      },
+    }
+  );
 }

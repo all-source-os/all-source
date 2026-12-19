@@ -12,10 +12,7 @@ function getControlPlaneUrl(): string {
   return process.env.CONTROL_PLANE_INTERNAL_URL || "http://localhost:3901";
 }
 
-async function proxyToControlPlane(
-  request: NextRequest,
-  path: string
-): Promise<NextResponse> {
+async function proxyToControlPlane(request: NextRequest, path: string): Promise<NextResponse> {
   const url = new URL(`/api/v1/auth/oauth/${path}`, getControlPlaneUrl());
   // Forward query params (e.g. ?code=...&state=... on OAuth callback)
   request.nextUrl.searchParams.forEach((value, key) => {
@@ -28,7 +25,7 @@ async function proxyToControlPlane(
   const headers: Record<string, string> = {};
   const cookie = request.headers.get("cookie");
   if (cookie) {
-    headers["cookie"] = cookie; // CSRF state cookie for OAuth callback
+    headers.cookie = cookie; // CSRF state cookie for OAuth callback
   }
 
   const response = await fetch(url.toString(), {

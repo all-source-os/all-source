@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import useSWR from "swr";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import BillingPage from "@/app/dashboard/billing/page";
 import { useAuthStore } from "@/lib/stores/auth-store";
 

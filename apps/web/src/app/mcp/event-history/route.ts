@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
-import { forwardMcp } from "@/lib/server/forward-mcp";
 import { historyEnabled, historyOrigin } from "@/lib/server/event-history-http";
+import { forwardMcp } from "@/lib/server/forward-mcp";
 
 function forward(request: NextRequest) {
   return forwardMcp(request, {

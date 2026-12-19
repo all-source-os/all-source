@@ -30,9 +30,9 @@ async function fetchPreferences(userId: string): Promise<NotificationPreferences
   // response.data is the events array — `response.data.data` was undefined and
   // preferences silently fell back to defaults forever.
   const raw = response.data as unknown;
-  const events = (
-    Array.isArray(raw) ? raw : ((raw as { data?: unknown[] })?.data ?? [])
-  ) as Array<{ payload?: { notifications?: Partial<NotificationPreferences> } }>;
+  const events = (Array.isArray(raw) ? raw : ((raw as { data?: unknown[] })?.data ?? [])) as Array<{
+    payload?: { notifications?: Partial<NotificationPreferences> };
+  }>;
   if (events.length > 0) {
     // Events are returned newest-first; take the latest
     const payload = events[0]?.payload;

@@ -2,7 +2,7 @@
 
 import { Badge, Button, Card, CardContent } from "@allsource/ui";
 import { Bot, Check, Copy, KeyRound, Loader2, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR, { mutate } from "swr";
 import type { AgentKey, AgentKeyCreated } from "@/lib/api/client";
 import { apiClient } from "@/lib/api/client";
@@ -21,9 +21,14 @@ export function AgentKeysSection() {
   const keys: AgentKey[] = data?.agent_keys ?? [];
 
   const [creating, setCreating] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [newName, setNewName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (creating) nameInputRef.current?.focus();
+  }, [creating]);
 
   // Holds the newly-created key value for one-time display
   const [revealed, setRevealed] = useState<AgentKeyCreated | null>(null);
@@ -86,7 +91,8 @@ export function AgentKeysSection() {
           <CardContent className="flex items-center gap-3 p-4">
             <KeyRound className="h-4 w-4 shrink-0 text-muted-foreground" />
             <input
-              autoFocus
+              ref={nameInputRef}
+              aria-label="Agent key name"
               className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               placeholder="Key name, e.g. ralph-tui-prod"
               value={newName}
@@ -103,9 +109,7 @@ export function AgentKeysSection() {
               <X className="h-3.5 w-3.5" />
             </Button>
           </CardContent>
-          {createError && (
-            <p className="px-4 pb-3 text-xs text-destructive">{createError}</p>
-          )}
+          {createError && <p className="px-4 pb-3 text-xs text-destructive">{createError}</p>}
         </Card>
       )}
 

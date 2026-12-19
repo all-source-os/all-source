@@ -238,7 +238,9 @@
   margin-left: 1.85rem;
   text-underline-offset: 0.25em;
 }
-.graphSource:hover { text-decoration: underline; }
+.graphSource:hover {
+  text-decoration: underline;
+}
 .example,
 .starter,
 .workflows {
@@ -267,19 +269,35 @@
   padding: 0 clamp(1rem, 2.2vw, 2rem);
   border-left: 4px solid var(--brand-ice);
 }
-.receiptHead, .receiptFoot, .receiptHead > span:first-child {
+.receiptHead,
+.receiptFoot,
+.receiptHead > span:first-child {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.55rem;
 }
-.receiptHead, .receiptFoot, .event time, .event dl {
-  font: 0.72rem/1.5 var(--font-mono, ui-monospace), monospace;
+.receiptHead,
+.receiptFoot,
+.event time,
+.event dl {
+  font:
+    0.72rem / 1.5 var(--font-mono, ui-monospace),
+    monospace;
 }
-.receiptHead { padding-block: 1rem; border-bottom: 1px solid currentColor; }
-.receiptHead > span:first-child { font-weight: 650; }
-.receiptFoot { padding-block: 0.75rem; }
-.event { border-bottom: 1px dashed color-mix(in srgb, var(--brand-field) 32%, transparent); }
+.receiptHead {
+  padding-block: 1rem;
+  border-bottom: 1px solid currentColor;
+}
+.receiptHead > span:first-child {
+  font-weight: 650;
+}
+.receiptFoot {
+  padding-block: 0.75rem;
+}
+.event {
+  border-bottom: 1px dashed color-mix(in srgb, var(--brand-field) 32%, transparent);
+}
 .event summary {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -289,19 +307,59 @@
   cursor: pointer;
   list-style: none;
 }
-.event summary::-webkit-details-marker { display: none; }
-.event summary:focus-visible { outline-color: var(--brand-field); outline-offset: 0; }
-.event summary:hover strong { text-decoration: underline; text-underline-offset: 0.2em; }
-.event[open] summary svg { transform: rotate(45deg); }
-.event dl { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; padding-bottom: 1rem; }
-.event dd { margin: 0; overflow-wrap: anywhere; }
-.recordGroup { display: contents; }
-.boundaries { padding: clamp(1.5rem, 4vw, 3rem) 0; border-top: 1px solid var(--rule); }
-.boundaries h2 { font-size: clamp(1.6rem, 3vw, 2.4rem); letter-spacing: -.04em; }
-.boundaries p, .boundaries dd { max-width: 70ch; color: var(--quiet); line-height: 1.6; margin: .55rem 0 1rem; }
-.boundaries summary { cursor: pointer; padding: .5rem 0; color: var(--brand-ice); }
-.boundaries dl { margin: 1.2rem 0; }
-.receiptFoot a { text-decoration: underline; }
+.event summary::-webkit-details-marker {
+  display: none;
+}
+.event summary:focus-visible {
+  outline-color: var(--brand-field);
+  outline-offset: 0;
+}
+.event summary:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.event[open] summary svg {
+  transform: rotate(45deg);
+}
+.event dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 1rem;
+  padding-bottom: 1rem;
+}
+.event dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.recordGroup {
+  display: contents;
+}
+.boundaries {
+  padding: clamp(1.5rem, 4vw, 3rem) 0;
+  border-top: 1px solid var(--rule);
+}
+.boundaries h2 {
+  font-size: clamp(1.6rem, 3vw, 2.4rem);
+  letter-spacing: -0.04em;
+}
+.boundaries p,
+.boundaries dd {
+  max-width: 70ch;
+  color: var(--quiet);
+  line-height: 1.6;
+  margin: 0.55rem 0 1rem;
+}
+.boundaries summary {
+  cursor: pointer;
+  padding: 0.5rem 0;
+  color: var(--brand-ice);
+}
+.boundaries dl {
+  margin: 1.2rem 0;
+}
+.receiptFoot a {
+  text-decoration: underline;
+}
 .workflowLinks span {
   color: var(--brand-ice);
 }

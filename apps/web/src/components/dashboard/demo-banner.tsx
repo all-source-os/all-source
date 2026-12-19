@@ -23,10 +23,7 @@ export function DemoBanner() {
         {" — "}
         You&apos;re using a demo account. Data resets daily.
       </span>
-      <a
-        href="/signup"
-        className="ml-2 font-medium text-primary hover:underline"
-      >
+      <a href="/signup" className="ml-2 font-medium text-primary hover:underline">
         Create a real account
       </a>
     </div>

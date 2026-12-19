@@ -114,6 +114,7 @@ export function LiveMetrics() {
             viewBox={`0 0 ${sparklineData.length * 4} 64`}
             className="h-full w-full"
             preserveAspectRatio="none"
+            aria-hidden="true"
           >
             {/* Gradient fill */}
             <defs>

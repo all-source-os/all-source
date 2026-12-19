@@ -1,8 +1,8 @@
 import { Section } from "@allsource/ui";
 import { headers } from "next/headers";
-import { currencyForRequest } from "@/lib/billing-geolocation";
 import FAQ from "@/components/sections/faq";
 import PricingSection from "@/components/sections/pricing";
+import { currencyForRequest } from "@/lib/billing-geolocation";
 import { siteConfig } from "@/lib/config";
 import {
   egressAllowanceLabel,

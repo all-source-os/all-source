@@ -23,7 +23,7 @@ it("advertises the history issuer and preserves MCP sessions without browser cre
   vi.stubEnv("ALLSOURCE_EVENT_HISTORY_WEB_ORIGIN", origin);
   vi.stubEnv("ALLSOURCE_EVENT_HISTORY_HTTP_URL", "http://127.0.0.1:14904");
   vi.stubEnv("QUERY_SERVICE_URL", "http://127.0.0.1:14902");
-  const resource = { resource: origin + path, authorization_servers: [origin + "/event-history"] };
+  const resource = { resource: origin + path, authorization_servers: [`${origin}/event-history`] };
   const upstream = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json(resource))
@@ -38,7 +38,7 @@ it("advertises the history issuer and preserves MCP sessions without browser cre
   const challenge = await POST(new NextRequest(origin + path, { method: "POST" }));
   expect(challenge.status).toBe(401);
   expect(challenge.headers.get("www-authenticate")).toContain(
-    origin + "/.well-known/oauth-protected-resource" + path
+    `${origin}/.well-known/oauth-protected-resource${path}`
   );
   expect(await (await metadata()).json()).toEqual(resource);
   expect(upstream.mock.calls[0]?.[0].toString()).toBe(
