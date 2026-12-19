@@ -51,6 +51,9 @@ type growthForwarder struct {
 	// resetNext makes the next commit carry reset: true after Core refused a
 	// commit as a regressing checkpoint.
 	resetNext bool
+	// reported is set after the first tick has logged what it read, so a
+	// forwarder that silently reads nothing is visible once per process.
+	reported bool
 }
 
 func newGrowthForwarder(core clients.CoreFeed, cfg usecases.GrowthConfig) *growthForwarder {
@@ -145,6 +148,11 @@ func (f *growthForwarder) tick(ctx context.Context) {
 		if err != nil {
 			log.Printf("[growth] forwarder: feed read failed: %v", err)
 			return
+		}
+		if !f.reported || len(page.Events) > 0 {
+			f.reported = true
+			log.Printf("[growth] forwarder: tenant=%s from=%v events=%d cursor=%d/%d head=%d/%d erased=%d", //nolint:gosec // G706: ids and integers from config and Core, no user input
+				f.cfg.Tenant, from != nil, len(page.Events), page.Cursor.Epoch, page.Cursor.Position, page.Head.Epoch, page.Head.Position, len(f.erased))
 		}
 		if page.Cursor.Epoch != f.erasedEpoch {
 			if err := f.loadErased(ctx); err != nil {
