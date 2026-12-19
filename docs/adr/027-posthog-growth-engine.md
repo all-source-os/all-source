@@ -160,7 +160,10 @@ session and calls `identifyAnalytics(aid, {plan_tier})`. That function calls
 `posthog.identify` only when consent is `granted`; when the stored identity
 differs from `aid` it calls `posthog.reset()` first. It also runs when consent
 changes to `granted` on one of those pages. Logout calls `posthog.reset()`. The
-raw tenant id, email and name never reach posthog-js. A failed fetch leaves
+raw tenant id, email and name never reach posthog-js. The endpoint answers
+`410` for a workspace with a `growth.erased` event, so an erased workspace is
+never re-identified in a browser (which would recreate the deleted PostHog
+person), and `503` when it cannot read that state. A failed fetch leaves
 the visitor anonymous.
 
 **Attribution in the browser.** On the landing page view the campaign fields
@@ -229,10 +232,13 @@ environment is not production, or the tenant id is in `GROWTH_TEST_TENANTS`.
 `expected_version: 0` turns a retried signup into a 409, read as already
 written. The demo start handler is not a signup and writes nothing.
 
-**Trial expired.** `ExpireTrialsUseCase.evaluate` appends
-`growth.milestone.trial_expired` immediately after its `billing.trial.expired`
-write (`expire_trials.go:138`), so only the trial sweep's own decision counts
-and an admin suspension never does.
+**Trial expired.** `ExpireTrialsUseCase.evaluate`, immediately after its
+`billing.trial.expired` write (`expire_trials.go:138`), asks the milestone
+sweep to record `growth.milestone.trial_expired`, so only the trial sweep's own
+decision counts and an admin suspension never does. The sweep applies the
+same rule as every milestone: the tenant must be tracked and not erased, the
+event is written at most once, and it carries the signup's `traffic_role` and
+`backfilled` flag.
 
 **Milestone sweep.** A new `TrackGrowthMilestonesUseCase` runs on the
 `OperationScheduler` (`internal/application/usecases/scheduler.go`) every 10
@@ -269,18 +275,19 @@ code, shared with the signup paths that already recognise the same ids.
 | Class | Matches when | `method` |
 |---|---|---|
 | Onboard | `metadata.email` present (`onboard.go:98`) | `onboard` |
+| Self-registered agent | `metadata.agent_type` present (`internal/application/usecases/register_agent.go:85-89`) | `agent_register` |
+| Anonymous agent trial | id is `trial-` plus 16 hex and `metadata.is_trial` is true (`internal/application/usecases/register_trial_agent.go:140,159-166`) | `agent_trial` |
 | Registered OAuth workspace | id matches `workspaceIDPattern`, `ws-` plus 32 hex (`oauth_workspace.go:24`) | omitted (provider not recoverable) |
 | Registered email workspace | id is `email-` plus an id matching `authUserIDPattern` and contains no `-at-`, the predicate at `owner_invitations.go:105` | `email` |
 | Legacy OAuth or email workspace | id is an email slug containing `-at-` (`TenantSlug(email)`, the scheme before 2026-09-27, still served by `oauth_workspace.go:44-58`) and `metadata.subscription` is present | omitted |
-| Self-registered agent | `metadata.agent_type` present (`internal/application/usecases/register_agent.go:85-89`) | `agent_register` |
-| Anonymous agent trial | id is `trial-` plus 16 hex and `metadata.is_trial` is true (`internal/application/usecases/register_trial_agent.go:140,159-166`) | `agent_trial` |
 
 Excluded before any rule is read: the growth, GEO and `system` tenants, Core's
 default tenant (id `default`), and any tenant whose Core-level `is_demo` flag is
 set (`TenantResponse.IsDemo`, a tenant field, not metadata; the demo start
 handler uses the same email-slug scheme). The rules are tried top to bottom
 and the first match sets the class, so an onboard tenant, whose id is also an
-email slug, is classed Onboard and never Legacy. A matched tenant gets `traffic_role: test`
+email slug, is classed Onboard and never Legacy, and an agent whose name
+contains `@` (its id then contains `-at-`) is classed Agent. A matched tenant gets `traffic_role: test`
 when its id is in `GROWTH_TEST_TENANTS` or its `metadata.email` ends in a
 domain listed in `GROWTH_TEST_EMAIL_DOMAINS` (default `test.all-source.xyz`,
 the domain the production smoke scripts sign up with,
@@ -299,11 +306,13 @@ funnels.
 `growthForwarder` runs as a goroutine owned by the control plane's lifecycle,
 modelled on `heartbeatEmitter.run` (`heartbeat.go:219`), every 60 seconds:
 
-0. **Erased set first.** At startup, and again whenever the feed's epoch
-   changes, read the whole `prefixes=growth.erased` feed of the growth tenant
-   from position 0 to its head into an in-memory set of aids. No event is
-   forwarded until this read completes. Between full reads, `growth.erased`
-   events met in step 2 are added to the set before their batch is mapped.
+0. **Erased set first.** At the start of every tick, and again whenever the
+   feed's epoch changes, read the whole `prefixes=growth.erased` feed of the
+   growth tenant from position 0 to its head into an in-memory set of aids. No
+   event is forwarded until this read completes, so an erasure recorded while
+   the forwarder is behind is honoured before that workspace's queued events.
+   `growth.erased` events met in step 2 are also added to the set before
+   their batch is mapped.
 1. Read the read model `growth_forwarder` in the growth tenant: row `cursor`
    holds `{epoch, position}`, and the response gives its `revision`. A missing
    model means start at position 0 with `expected_revision: 0`.
@@ -603,7 +612,7 @@ enum, already cleared upstream.
 | `posthog.batch` | `VERIFY(growth_event_shape)` on each mapped event, erased-aid filter | properties rebuilt from the allowlist; a failing event is skipped and logged; the erased set was fully read for the current epoch before the batch, and erased aids are never sent |
 | `posthog.capture` | `VERIFY(urls_scrubbed)` in `before_send` | every absolute URL in `properties`, the top-level `$set` and `$set_once`, and `properties.$set`/`$set_once` reduced to origin+path, both modes |
 | `posthog.flags` | `VERIFY(consent_granted)` + `VERIFY(urls_scrubbed)` over persisted properties | flags stay disabled until consent is `granted`; persisted person properties are scrubbed before each reload |
-| `posthog.identify` | `VERIFY(consent_granted)` | `readAnalyticsConsent() === "granted"` at call time and the id matches the aid pattern |
+| `posthog.identify` | `VERIFY(consent_granted)` + erasure refusal | `readAnalyticsConsent() === "granted"` at call time and the id matches the aid pattern; the id comes only from `GET /api/v1/growth/analytics-id`, which answers `410` for a workspace with `growth.erased` and `503` when that state is unreadable |
 | `posthog.survey_sent` | `VERIFY(consent_granted)` + `VERIFY(survey_answer_in_choices)` | consent granted; question type in the three allowed; each value in the question's choices or the integer scale |
 | `posthog.record_session` | `VERIFY(consent_granted)` + route check | consent granted and `pathname` is one of the two onboarding routes; the mask config is a constant |
 
