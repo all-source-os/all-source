@@ -55,7 +55,7 @@ function EventRow({
   return (
     <div className={cn("border-b border-border transition-colors", isSelected && "bg-primary/5")}>
       {/* Main row */}
-      <div className="flex items-center gap-3 px-4 py-3 hover:bg-muted/50">
+      <div className="flex items-center pl-4 hover:bg-muted/50">
         {/* Expand toggle */}
         <button
           type="button"
@@ -75,7 +75,7 @@ function EventRow({
           type="button"
           aria-pressed={isSelected}
           onClick={() => onClick?.()}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 self-stretch py-3.5 pr-4 pl-3 text-left"
         >
           {/* Event type badge */}
           <span
