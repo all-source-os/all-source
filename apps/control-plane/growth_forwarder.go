@@ -118,11 +118,12 @@ func (f *growthForwarder) storedCursor(ctx context.Context) (uint64, *clients.Fe
 }
 
 func (f *growthForwarder) tick(ctx context.Context) {
-	if !f.erasedLoaded {
-		if err := f.loadErased(ctx); err != nil {
-			log.Printf("[growth] forwarder: erased set read failed: %v", err)
-			return
-		}
+	// Re-read every erasure each tick, not only at start: an erasure recorded
+	// while the forwarder is behind can sit beyond the page holding that
+	// workspace's older events, which would otherwise be sent first.
+	if err := f.loadErased(ctx); err != nil {
+		log.Printf("[growth] forwarder: erased set read failed: %v", err)
+		return
 	}
 	revision, stored, err := f.storedCursor(ctx)
 	if err != nil {

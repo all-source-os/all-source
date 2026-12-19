@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -361,6 +362,32 @@ func TestForwarderNeverSendsErasedAID(t *testing.T) {
 	}
 	if len(ph.sent(t)) < 2 {
 		t.Fatalf("aid B not forwarded across replays: %d items", len(ph.sent(t)))
+	}
+}
+
+func TestForwarderHonoursErasureRecordedWhileBehind(t *testing.T) {
+	core, ph := newForwarderCore(), newFakePostHog(t)
+	core.add("00000000-0000-0000-0000-000000000000", growth.EventSignup, aidA, nil)
+	for i := 1; i <= growthForwarderPage; i++ {
+		core.add(fmt.Sprintf("00000000-0000-0000-0000-%012d", i), growth.EventFirstEvent, aidB, nil)
+	}
+	fw := newTestForwarder(core, ph)
+	// The forwarder has loaded its erased set and is held back by PostHog.
+	ph.setStatus(http.StatusInternalServerError)
+	fw.tick(t.Context())
+	// The owner erases aid A; its event lies beyond the backlog's first page.
+	core.add("99999999-9999-9999-9999-999999999999", growth.EventErased, aidA, nil)
+	before := len(ph.sent(t)) // the refused post was made before the erasure
+	ph.setStatus(http.StatusOK)
+	fw.tick(t.Context())
+	after := ph.sent(t)[before:]
+	if len(after) == 0 {
+		t.Fatal("backlog not forwarded once PostHog recovered")
+	}
+	for _, item := range after {
+		if item["distinct_id"] == aidA {
+			t.Fatalf("backlog sent an aid erased after the forwarder started: %v", item)
+		}
 	}
 }
 

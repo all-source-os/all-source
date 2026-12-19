@@ -3,7 +3,11 @@
 import { Button } from "@allsource/ui";
 import type { Survey } from "posthog-js";
 import { type FormEvent, useEffect, useState } from "react";
-import { readAnalyticsConsent } from "@/lib/analytics-consent";
+import {
+  ANALYTICS_CONSENT_EVENT,
+  type AnalyticsConsent,
+  readAnalyticsConsent,
+} from "@/lib/analytics-consent";
 import {
   type AllowedSurveyQuestion,
   allowedQuestions,
@@ -78,9 +82,21 @@ export function OnboardingSurvey() {
   const [survey, setSurvey] = useState<Survey | null>(null);
   const [answers, setAnswers] = useState<Record<string, SurveyAnswer>>({});
   const [sent, setSent] = useState(false);
+  const [consent, setConsent] = useState<AnalyticsConsent | null>(null);
 
   useEffect(() => {
-    if (readAnalyticsConsent() !== "granted") return;
+    setConsent(readAnalyticsConsent());
+    const onChange = (event: Event) =>
+      setConsent((event as CustomEvent<AnalyticsConsent | null>).detail);
+    window.addEventListener(ANALYTICS_CONSENT_EVENT, onChange);
+    return () => window.removeEventListener(ANALYTICS_CONSENT_EVENT, onChange);
+  }, []);
+
+  useEffect(() => {
+    if (consent !== "granted") {
+      setSurvey(null);
+      return;
+    }
     let cancelled = false;
     void initProductAnalytics().then((posthog) => {
       if (cancelled || !posthog) return;
@@ -95,7 +111,7 @@ export function OnboardingSurvey() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [consent]);
 
   if (!survey || !client) return null;
 

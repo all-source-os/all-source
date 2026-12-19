@@ -209,10 +209,14 @@ Every production insight must filter `bet=allsource`,
 
 1. `POST /api/v1/admin/tenants/<tenant id>/growth-erasure` (admin) appends
    `growth.erased` for the workspace's analytics id. The sweep stops writing for
-   it and the forwarder never sends its events again, including after a replay.
-   A repeat call is answered as already erased.
-2. Delete the PostHog person whose distinct id is that analytics id (PostHog
-   persons UI or API), which removes its events and recordings.
+   it, and the forwarder, which re-reads every erasure at the start of each
+   tick, never sends its events again, including queued ones and after a
+   replay. `GET /api/v1/growth/analytics-id` answers `410` for the workspace
+   from then on, so a signed-in browser is never re-identified with it. A
+   repeat call is answered as already erased.
+2. Wait one forwarder tick (60 seconds), then delete the PostHog person whose
+   distinct id is that analytics id (PostHog persons UI or API), which removes
+   its events and recordings.
 3. The growth stream keeps the `growth.erased` record as proof of the erasure.
 
 ## Secrets and configuration

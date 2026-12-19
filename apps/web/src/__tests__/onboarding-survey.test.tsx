@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OnboardingSurvey } from "@/components/onboarding-survey";
+import { writeAnalyticsConsent } from "@/lib/analytics-consent";
 import { surveyAnswerProperties } from "@/lib/onboarding-survey";
 
 const surveys = vi.hoisted(() => ({ list: [] as unknown[] }));
@@ -109,6 +110,24 @@ describe("OnboardingSurvey", () => {
       "$survey_response_q-use": ["Agents"],
     });
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  });
+
+  it("appears when consent is granted on the page and leaves when it is withdrawn", async () => {
+    stubStorage();
+    render(<OnboardingSurvey />);
+    await act(async () => {});
+    expect(screen.queryByText("What brought you here?")).toBeNull();
+
+    await act(async () => {
+      writeAnalyticsConsent("granted");
+    });
+    expect(screen.getByText("What brought you here?")).toBeInTheDocument();
+
+    await act(async () => {
+      writeAnalyticsConsent("denied");
+    });
+    expect(screen.queryByText("What brought you here?")).toBeNull();
+    expect(posthog.capture).not.toHaveBeenCalled();
   });
 
   it("renders nothing when no survey has an allowed question", async () => {

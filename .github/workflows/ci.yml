@@ -258,6 +258,53 @@ jobs:
         working-directory: apps/admin
         run: timeout -k 15 120 bun test src/lib/tenants-api.test.ts
 
+  # ============================================================================
+  # PostHog growth analytics (ADR-027): consent modes, URL scrubbing, identity,
+  # flags, survey and replay gating, then the browser suite against a
+  # production build with a fake PostHog.
+  # ============================================================================
+  web-growth-analytics:
+    name: Web Growth Analytics
+    needs: [workflow-lint, workflow-validate, changes]
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.9
+      - name: Install dependencies
+        run: timeout -k 15 240 bun install --frozen-lockfile
+      - name: Unit and component tests
+        working-directory: apps/web
+        run: >-
+          timeout -k 15 240 bunx vitest run
+          src/__tests__/posthog-consent.test.ts
+          src/__tests__/product-analytics.test.ts
+          src/__tests__/analytics-consent.test.tsx
+          src/__tests__/analytics-identity.test.tsx
+          src/__tests__/auth-session-route.test.ts
+          src/__tests__/browser-attribution.test.ts
+          src/__tests__/oauth-proxy-attribution.test.ts
+          src/__tests__/growth-attribution.test.ts
+          src/__tests__/growth-flags.test.tsx
+          src/__tests__/hero-cta.test.tsx
+          src/__tests__/onboarding-survey.test.tsx
+          src/__tests__/session-replay.test.ts
+          src/__tests__/privacy-posthog.test.tsx
+      - name: Production build
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_POSTHOG_KEY: phc_e2e_test
+        run: timeout -k 15 290 bun run build
+      - name: Install browser
+        working-directory: tooling/e2e
+        run: timeout -k 15 240 bunx playwright install --with-deps chromium
+      - name: Analytics browser suite
+        working-directory: tooling/e2e
+        run: timeout -k 15 240 bunx playwright test --config playwright.analytics.config.ts --reporter=line
+
   admin-regional-pricing:
     name: Admin Regional Pricing
     needs: [workflow-lint, workflow-validate, changes]
