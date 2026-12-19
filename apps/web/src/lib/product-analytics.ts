@@ -187,8 +187,10 @@ export function applyAnalyticsConsent(
     else posthog.reloadFeatureFlags();
   } else if (consent === "denied") {
     if (posthog.get_explicit_consent_status() !== "denied") posthog.opt_out_capturing();
-  } else if (posthog.get_explicit_consent_status() !== "pending") {
-    posthog.clear_opt_in_out_capturing();
+    dropHeldEvents();
+  } else {
+    if (posthog.get_explicit_consent_status() !== "pending") posthog.clear_opt_in_out_capturing();
+    dropHeldEvents();
   }
 }
 
@@ -421,6 +423,12 @@ export function verifyWorkspace(): Promise<void> {
       } catch {
         // An unreadable session is not a confirmation.
       }
+      // Consent or identity may have changed during the fetch; a verdict about
+      // a state the page has left releases nothing.
+      if (readAnalyticsConsent() !== "granted" || unconfirmedWorkspace(posthog) !== aid) {
+        state.heldEvents = [];
+        return;
+      }
       if (confirmed) confirmWorkspace(posthog, aid);
       else resetAnalytics();
     } finally {
@@ -439,6 +447,12 @@ export async function isIdentifiedAsWorkspace(): Promise<boolean> {
     posthog.get_property("$user_state") === "identified" &&
     ANALYTICS_ID.test(posthog.get_distinct_id())
   );
+}
+
+/** Held events carry the workspace id; without consent none may be released. */
+function dropHeldEvents(): void {
+  const state = analyticsState();
+  if (state) state.heldEvents = [];
 }
 
 interface QueueHolder {

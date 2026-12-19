@@ -384,7 +384,7 @@ func (cp *ControlPlane) reserveEgress(ctx context.Context, tenant string) (egres
 func billableEgressRequest(r *http.Request) bool {
 	path := r.URL.Path
 	switch {
-	case r.Method == http.MethodPost && (path == "/api/v1/events" || path == "/api/v1/events/batch"):
+	case r.Method == http.MethodPost && (path == ingestEventsPath || path == "/api/v1/events/batch"):
 		return false
 	case r.Method == http.MethodPut && strings.HasPrefix(path, "/api/v1/read-models/"):
 		return false

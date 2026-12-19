@@ -70,7 +70,7 @@ func growthBackfillClass(t clients.TenantResponse, growthTenant string) (class, 
 	if agentType, ok := t.Metadata["agent_type"].(string); ok && agentType != "" {
 		return backfillClassAgent, growth.MethodAgentRegister, ""
 	}
-	if isTrial, _ := t.Metadata["is_trial"].(bool); isTrial && trialTenantIDPattern.MatchString(t.ID) {
+	if isTrial, ok := t.Metadata["is_trial"].(bool); ok && isTrial && trialTenantIDPattern.MatchString(t.ID) {
 		return backfillClassTrial, growth.MethodAgentTrial, ""
 	}
 	if workspaceIDPattern.MatchString(t.ID) {
@@ -98,7 +98,7 @@ func growthBackfill(ctx context.Context, tenants []clients.TenantResponse, outbo
 		if dryRun {
 			continue
 		}
-		email, _ := t.Metadata["email"].(string)
+		email, _ := t.Metadata["email"].(string) //nolint:errcheck // absent email means no test-domain match
 		switch outbox.RecordSignup(ctx, usecases.GrowthSignup{
 			TenantID:   t.ID,
 			Method:     method,

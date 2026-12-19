@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { writeAnalyticsConsent } from "@/lib/analytics-consent";
 import {
   initProductAnalytics,
   verifyWorkspace,
@@ -152,6 +153,53 @@ describe("workspace verdict", () => {
     expect(posthog.reset).toHaveBeenCalled();
     expect(posthog._retryQueue._queue).toEqual([]);
     expect(posthog._requestQueue._queue).toEqual([]);
+  });
+
+  it("releases nothing when consent is withdrawn while the check is in flight", async () => {
+    identifiedAs(AID);
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) =>
+        input === "/api/auth/session"
+          ? new Promise<Response>((resolve) => {
+              answer = resolve;
+            })
+          : Promise.resolve(new Response(null))
+      )
+    );
+    await initProductAnalytics();
+    expect(beforeSend()(pageview())).toBeNull();
+    const pending = verifyWorkspace();
+    writeAnalyticsConsent("denied");
+    answer(Response.json({ data: { analytics_id: AID } }));
+    await pending;
+    expect(posthog.capture).not.toHaveBeenCalled();
+    expect(posthog.reloadFeatureFlags).not.toHaveBeenCalled();
+    expect(posthog.set_config).toHaveBeenLastCalledWith({ advanced_disable_feature_flags: true });
+  });
+
+  it("releases nothing when the browser changed identity while the check was in flight", async () => {
+    identifiedAs(AID);
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) =>
+        input === "/api/auth/session"
+          ? new Promise<Response>((resolve) => {
+              answer = resolve;
+            })
+          : Promise.resolve(new Response(null))
+      )
+    );
+    await initProductAnalytics();
+    expect(beforeSend()(pageview())).toBeNull();
+    const pending = verifyWorkspace();
+    posthog.get_distinct_id.mockReturnValue("t_zyxwvutsrqponmlkjihgfedcba");
+    answer(Response.json({ data: { analytics_id: AID } }));
+    await pending;
+    expect(posthog.capture).not.toHaveBeenCalled();
+    expect(posthog.reloadFeatureFlags).not.toHaveBeenCalled();
   });
 
   it("never holds an anonymous visitor's events or reads the session for them", async () => {

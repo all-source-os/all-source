@@ -71,7 +71,15 @@ func TestGrowthBackfillMarksSmokeTenantsAsTest(t *testing.T) {
 	roles := map[string]string{}
 	for _, s := range f.Growth(growth.EventSignup) {
 		p := asMap(t, s["payload"])
-		roles[p["aid"].(string)] = p["traffic_role"].(string)
+		aid, ok := p["aid"].(string)
+		if !ok {
+			t.Fatalf("aid missing: %v", p)
+		}
+		role, ok := p["traffic_role"].(string)
+		if !ok {
+			t.Fatalf("traffic_role missing: %v", p)
+		}
+		roles[aid] = role
 	}
 	if roles[outbox.AID(tenants[0].ID)] != growth.TrafficTest {
 		t.Fatalf("smoke tenant role = %q", roles[outbox.AID(tenants[0].ID)])

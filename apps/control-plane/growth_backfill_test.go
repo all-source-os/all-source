@@ -102,7 +102,11 @@ func TestGrowthBackfillMethodFollowsClass(t *testing.T) {
 	methods := map[string]any{}
 	for _, s := range f.Growth(growth.EventSignup) {
 		p := asMap(t, s["payload"])
-		methods[p["aid"].(string)] = p["method"]
+		aid, ok := p["aid"].(string)
+		if !ok {
+			t.Fatalf("aid missing: %v", p)
+		}
+		methods[aid] = p["method"]
 	}
 	if methods[outbox.AID(tenants[0].ID)] != growth.MethodOnboard {
 		t.Fatalf("onboard method = %v", methods[outbox.AID(tenants[0].ID)])
