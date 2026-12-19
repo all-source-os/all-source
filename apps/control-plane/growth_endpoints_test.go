@@ -24,13 +24,14 @@ import (
 // repeated entity as Core does for expected_version 0, and the config and
 // tenant routes the signup paths use keep just enough state.
 type fakeGrowthCore struct {
-	mu       sync.Mutex
-	appends  []map[string]any
-	entities map[string]bool
-	configs  map[string]json.RawMessage
-	tenants  map[string]bool
-	fail     bool
-	server   *httptest.Server
+	mu        sync.Mutex
+	appends   []map[string]any
+	entities  map[string]bool
+	configs   map[string]json.RawMessage
+	tenants   map[string]bool
+	fail      bool
+	failQuery bool
+	server    *httptest.Server
 }
 
 func newFakeGrowthCore(t *testing.T) *fakeGrowthCore {
@@ -50,6 +51,17 @@ func (f *fakeGrowthCore) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	switch {
+	case r.URL.Path == "/api/v1/events/query" && r.Method == http.MethodGet:
+		if f.failQuery {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		entity := r.URL.Query().Get("entity_id")
+		events := []map[string]any{}
+		if r.URL.Query().Get("tenant_id") == "growth" && f.entities[entity] {
+			events = append(events, map[string]any{"id": "e1", "entity_id": entity})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"events": events, "count": len(events), "total_count": len(events)})
 	case r.URL.Path == "/api/v1/events":
 		f.event(w, req)
 	case r.URL.Path == "/api/v1/config/conditional/set":
@@ -240,6 +252,36 @@ func TestGrowthErasureIsAdminOnlyAndAppendsOnce(t *testing.T) {
 	}
 	if erased[0]["entity_id"] != "growth-erased:t_i25edhdzggyrkboqwyas5esw6t" || erased[0]["tenant_id"] != "growth" {
 		t.Fatalf("erasure envelope: %v", erased[0])
+	}
+}
+
+func TestAnalyticsIDRefusedAfterErasure(t *testing.T) {
+	f := newFakeGrowthCore(t)
+	cp := &ControlPlane{authClient: NewAuthClient("synthetic-secret", f.server.URL), growth: testGrowthOutbox(f)}
+	router := growthRouter(cp)
+	token := tenantToken(t, cp.authClient, "onboard-alice-example-com", "developer")
+	if rec := growthRequest(t, router, operatorToken(t, cp.authClient), http.MethodPost,
+		"/api/v1/admin/tenants/onboard-alice-example-com/growth-erasure"); rec.Code != http.StatusOK {
+		t.Fatalf("erasure: %d %s", rec.Code, rec.Body)
+	}
+	rec := growthRequest(t, router, token, http.MethodGet, "/api/v1/growth/analytics-id")
+	if rec.Code != http.StatusGone || strings.Contains(rec.Body.String(), "t_") {
+		t.Fatalf("erased tenant got its analytics id back: %d %s", rec.Code, rec.Body)
+	}
+	other := tenantToken(t, cp.authClient, "onboard-bob-example-com", "developer")
+	if rec := growthRequest(t, router, other, http.MethodGet, "/api/v1/growth/analytics-id"); rec.Code != http.StatusOK {
+		t.Fatalf("another tenant refused: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAnalyticsIDFailsClosedWhenErasureUnknown(t *testing.T) {
+	f := newFakeGrowthCore(t)
+	f.failQuery = true
+	cp := &ControlPlane{authClient: NewAuthClient("synthetic-secret", f.server.URL), growth: testGrowthOutbox(f)}
+	token := tenantToken(t, cp.authClient, "onboard-alice-example-com", "developer")
+	rec := growthRequest(t, growthRouter(cp), token, http.MethodGet, "/api/v1/growth/analytics-id")
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "t_") {
+		t.Fatalf("unknown erasure state served an id: %d %s", rec.Code, rec.Body)
 	}
 }
 

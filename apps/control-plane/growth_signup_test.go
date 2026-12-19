@@ -235,12 +235,12 @@ func TestOAuthAuthorizeStoresOnlyValidatedAttribution(t *testing.T) {
 		t.Fatalf("cookie = %v, want %v", got, want)
 	}
 
-	// Nothing to carry: no cookie.
+	// Nothing to carry: no attribution value, only the expiry of a stale cookie.
 	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/oauth/github?campaign_source=evil", nil)
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == oauthAttributionCookie {
+		if c.Name == oauthAttributionCookie && (c.Value != "" || c.MaxAge >= 0) {
 			t.Fatalf("cookie set without valid fields: %+v", c)
 		}
 	}
@@ -267,7 +267,7 @@ func TestOAuthSignupWrittenForNewWorkspaceOnly(t *testing.T) {
 	if err != nil || !first.IsNewUser {
 		t.Fatalf("first sign-in: %+v %v", first, err)
 	}
-	cp.recordOAuthSignup(oauthCallbackContext(t, cookie), providerGitHub, first, "")
+	cp.recordOAuthSignup(oauthCallbackContext(t, cookie), providerGitHub, first, "", identity.Email)
 	p := onlySignup(t, f)
 	attr := asMap(t, p["attribution"])
 	if p["method"] != growth.MethodOAuthGitHub || p["traffic_role"] != growth.TrafficTest || len(attr) != 1 || attr["campaign_source"] != "github" {
@@ -281,15 +281,46 @@ func TestOAuthSignupWrittenForNewWorkspaceOnly(t *testing.T) {
 	if err != nil || again.IsNewUser {
 		t.Fatalf("returning sign-in: %+v %v", again, err)
 	}
-	cp.recordOAuthSignup(oauthCallbackContext(t, cookie), providerGitHub, again, "")
+	cp.recordOAuthSignup(oauthCallbackContext(t, cookie), providerGitHub, again, "", identity.Email)
 	onlySignup(t, f)
+}
+
+func TestOAuthSignupWithTestDomainEmailIsTestTraffic(t *testing.T) {
+	f := newFakeGrowthCore(t)
+	cp := signupControlPlane(t, f)
+	identity := &providerUserInfo{ProviderID: "77", Email: "smoke@test.all-source.xyz", Name: "Smoke", EmailVerified: true}
+	result, err := cp.completeOAuthSignIn(providerGoogle, identity, "")
+	if err != nil || !result.IsNewUser {
+		t.Fatalf("sign-in: %+v %v", result, err)
+	}
+	cp.recordOAuthSignup(oauthCallbackContext(t, ""), providerGoogle, result, "", identity.Email)
+	if p := onlySignup(t, f); p["traffic_role"] != growth.TrafficTest {
+		t.Fatalf("test-domain OAuth signup role = %v", p["traffic_role"])
+	}
+}
+
+func TestOAuthAuthorizeWithoutAttributionClearsStaleCookie(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/auth/oauth/github?campaign_source=evil.com", nil)
+	setOAuthAttributionCookie(c, true)
+	cleared := false
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == oauthAttributionCookie && cookie.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatalf("stale oauth_attribution not cleared: %v", rec.Header().Values("Set-Cookie"))
+	}
 }
 
 func TestOAuthInviteJoinWritesNothing(t *testing.T) {
 	f := newFakeGrowthCore(t)
 	cp := signupControlPlane(t, f)
 	joined := &oauthUserResult{TenantID: "ws-existing", IsNewUser: true}
-	cp.recordOAuthSignup(oauthCallbackContext(t, ""), providerGoogle, joined, "invite-token")
+	cp.recordOAuthSignup(oauthCallbackContext(t, ""), providerGoogle, joined, "invite-token", "")
 	if n := len(f.Growth(growth.EventSignup)); n != 0 {
 		t.Fatalf("invite join wrote %d signups", n)
 	}

@@ -35,6 +35,17 @@ func (cp *ControlPlane) GrowthAnalyticsIDHandler(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
+	// An erased workspace must not be re-identified in the browser, which
+	// would recreate the deleted PostHog person. Unknown state refuses too.
+	erased, err := cp.growth.IsErased(c.Request.Context(), tenant)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "growth_unavailable"})
+		return
+	}
+	if erased {
+		c.JSON(http.StatusGone, gin.H{"error": "growth_erased"})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"analytics_id": cp.growth.AID(tenant)})
 }
 

@@ -246,26 +246,46 @@ func TestSweepMilestoneCarriesSignupRole(t *testing.T) {
 }
 
 func TestTrialExpiredWrittenOnlyBySweepSuspension(t *testing.T) {
-	repo := persistence.NewMemoryTenantRepository()
-	log := newGrowthLog()
-	outbox := NewGrowthOutbox(log, testGrowthConfig())
+	f := newSweepFixture(t)
 	now := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)
+	expired := trialMeta(now.Add(-24 * time.Hour))
 
-	seedTrialTenant(t, repo, "expired-trial", trialMeta(now.Add(-24*time.Hour)))
-	adminSuspended := seedTrialTenant(t, repo, "admin-suspended", trialMeta(now.Add(-24*time.Hour)))
+	seedTrialTenant(t, f.repo, "expired-trial", expired)
+	if got := f.outbox.RecordSignup(context.Background(), GrowthSignup{TenantID: "expired-trial", Method: growth.MethodEmail, AnalyticsTest: true, Backfilled: true}); got != GrowthWritten {
+		t.Fatalf("seed signup: %v", got)
+	}
+	// Untracked: no growth.signup, so it is not in the funnel at all.
+	seedTrialTenant(t, f.repo, "untracked-trial", expired)
+	// Erased after signup.
+	seedTrialTenant(t, f.repo, "erased-trial", expired)
+	f.outbox.RecordSignup(context.Background(), GrowthSignup{TenantID: "erased-trial", Method: growth.MethodEmail})
+	f.outbox.Append(context.Background(), "erased-trial", growth.EventErased, map[string]any{
+		"aid": f.outbox.AID("erased-trial"), "occurred_at": "2026-06-19T00:00:00Z",
+	})
+	// Suspended by an admin, not by the trial sweep.
+	adminSuspended := seedTrialTenant(t, f.repo, "admin-suspended", expired)
+	f.outbox.RecordSignup(context.Background(), GrowthSignup{TenantID: "admin-suspended", Method: growth.MethodEmail})
 	adminSuspended.Suspend()
-	if err := repo.Update(adminSuspended); err != nil {
+	if err := f.repo.Update(adminSuspended); err != nil {
 		t.Fatal(err)
 	}
 
-	uc := NewExpireTrialsUseCase(repo, persistence.NewMemoryAuditRepository(), nil).WithClock(fixedClock(now)).WithGrowth(outbox)
+	uc := NewExpireTrialsUseCase(f.repo, persistence.NewMemoryAuditRepository(), nil).WithClock(fixedClock(now)).WithGrowth(f.uc)
 	uc.ExecuteAll(context.Background())
 	uc.ExecuteAll(context.Background())
 
-	if n := log.Count(growth.EventTrialExpired); n != 1 {
-		t.Fatalf("trial_expired events = %d, want 1", n)
+	if n := f.log.Count(growth.EventTrialExpired); n != 1 {
+		t.Fatalf("trial_expired events = %d, want 1 (tracked, not erased, swept)", n)
 	}
-	if !log.entities[growth.EntityID(growth.EventTrialExpired, outbox.AID("expired-trial"))] {
-		t.Fatal("trial_expired not for the swept tenant")
+	for _, e := range f.log.events {
+		if e.EventType != growth.EventTrialExpired {
+			continue
+		}
+		if e.EntityID != growth.EntityID(growth.EventTrialExpired, f.outbox.AID("expired-trial")) {
+			t.Fatalf("trial_expired for %s", e.EntityID)
+		}
+		if e.Payload["traffic_role"] != growth.TrafficTest || e.Payload["backfilled"] != true {
+			t.Fatalf("trial_expired must carry the signup's role and backfill flag: %v", e.Payload)
+		}
 	}
 }

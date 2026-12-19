@@ -55,10 +55,12 @@ func setOAuthAttributionCookie(c *gin.Context, secure bool) {
 	if c.Query("analytics_test") == envValueTrue {
 		values.Set("analytics_test", envValueTrue)
 	}
+	c.SetSameSite(http.SameSiteLaxMode)
 	if len(values) == 0 {
+		// An earlier authorize may have left a cookie; it must not attribute this one.
+		c.SetCookie(oauthAttributionCookie, "", -1, "/api/v1/auth/oauth/", oauthCookieDomain(), secure, true)
 		return
 	}
-	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(oauthAttributionCookie, values.Encode(), 600, "/api/v1/auth/oauth/", oauthCookieDomain(), secure, true)
 }
 
@@ -90,7 +92,7 @@ func oauthAttributionFromCookie(c *gin.Context) growthSignupFields {
 
 // recordOAuthSignup writes growth.signup when the callback created a new
 // workspace. Joining an existing tenant by invite is not a signup.
-func (cp *ControlPlane) recordOAuthSignup(c *gin.Context, provider string, result *oauthUserResult, inviteToken string) {
+func (cp *ControlPlane) recordOAuthSignup(c *gin.Context, provider string, result *oauthUserResult, inviteToken, email string) {
 	if result == nil || !result.IsNewUser || inviteToken != "" {
 		return
 	}
@@ -98,5 +100,7 @@ func (cp *ControlPlane) recordOAuthSignup(c *gin.Context, provider string, resul
 	if provider == providerGoogle {
 		method = growth.MethodOAuthGoogle
 	}
-	cp.recordGrowthSignup(c.Request.Context(), result.TenantID, method, 0, oauthAttributionFromCookie(c))
+	fields := oauthAttributionFromCookie(c)
+	fields.Email = email
+	cp.recordGrowthSignup(c.Request.Context(), result.TenantID, method, 0, fields)
 }

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/allsource/control-plane/internal/domain/entities"
-	"github.com/allsource/control-plane/internal/domain/growth"
 	"github.com/allsource/control-plane/internal/domain/repositories"
 	"github.com/allsource/control-plane/internal/infrastructure/clients"
 )
@@ -36,7 +35,7 @@ type ExpireTrialsUseCase struct {
 	tenantRepo repositories.TenantRepository
 	auditRepo  repositories.AuditRepository
 	coreClient clients.CoreClient
-	growth     *GrowthOutbox
+	growth     growthTrialExpiryRecorder
 
 	// now is injected so tests get deterministic timestamps. Defaults to
 	// time.Now when nil.
@@ -65,9 +64,18 @@ func (uc *ExpireTrialsUseCase) WithClock(now func() time.Time) *ExpireTrialsUseC
 	return uc
 }
 
-// WithGrowth makes each suspension also append growth.milestone.trial_expired.
-func (uc *ExpireTrialsUseCase) WithGrowth(outbox *GrowthOutbox) *ExpireTrialsUseCase {
-	uc.growth = outbox
+// growthTrialExpiryRecorder records growth.milestone.trial_expired for a
+// tenant the milestone sweep tracks; it decides whether the tenant counts.
+type growthTrialExpiryRecorder interface {
+	RecordTrialExpired(ctx context.Context, tenantID string, at time.Time)
+}
+
+// WithGrowth makes each suspension also record the trial_expired milestone.
+// A nil recorder (growth disabled) records nothing.
+func (uc *ExpireTrialsUseCase) WithGrowth(recorder *TrackGrowthMilestonesUseCase) *ExpireTrialsUseCase {
+	if recorder != nil {
+		uc.growth = recorder
+	}
 	return uc
 }
 
@@ -157,12 +165,8 @@ func (uc *ExpireTrialsUseCase) evaluate(ctx context.Context, t *entities.Tenant,
 		}
 	}
 	// Only this sweep's own decision is a trial expiry; an admin suspension never is.
-	if uc.growth.Enabled() {
-		uc.growth.Append(ctx, t.ID, growth.EventTrialExpired, map[string]any{
-			"aid":          uc.growth.AID(t.ID),
-			"occurred_at":  now.UTC().Format(time.RFC3339),
-			"traffic_role": uc.growth.TrafficRole(t.ID, false, ""),
-		})
+	if uc.growth != nil {
+		uc.growth.RecordTrialExpired(ctx, t.ID, now)
 	}
 
 	// Audit event (non-critical), mirrors SuspendTenantUseCase.

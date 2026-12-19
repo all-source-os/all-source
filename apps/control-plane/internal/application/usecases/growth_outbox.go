@@ -194,6 +194,32 @@ func growthTestEmailDomainsEnv() string {
 	return defaultGrowthTestEmailDomain
 }
 
+type growthEventQuerier interface {
+	QueryEvents(ctx context.Context, req clients.QueryEventsRequest) (*clients.QueryEventsResponse, error)
+}
+
+// ErrGrowthErasureUnknown means the erasure state could not be read; callers
+// that would hand out an analytics id must then refuse.
+var ErrGrowthErasureUnknown = errors.New("growth erasure state unknown")
+
+// IsErased reports whether the tenant's analytics id has a growth.erased
+// event. Any read failure is ErrGrowthErasureUnknown, never false.
+func (o *GrowthOutbox) IsErased(ctx context.Context, tenantID string) (bool, error) {
+	querier, ok := o.core.(growthEventQuerier)
+	if !ok {
+		return false, ErrGrowthErasureUnknown
+	}
+	resp, err := querier.QueryEvents(ctx, clients.QueryEventsRequest{
+		TenantID: o.cfg.Tenant,
+		EntityID: growth.EntityID(growth.EventErased, o.AID(tenantID)),
+		Limit:    1,
+	})
+	if err != nil || resp == nil {
+		return false, ErrGrowthErasureUnknown
+	}
+	return len(resp.Events) > 0, nil
+}
+
 // Append writes one growth event for subjectTenant at most once. Failures are
 // logged and returned, never raised: the caller's own operation proceeds.
 func (o *GrowthOutbox) Append(ctx context.Context, subjectTenant, eventType string, payload map[string]any) GrowthAppendResult {

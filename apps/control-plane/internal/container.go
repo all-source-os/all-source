@@ -632,11 +632,15 @@ func NewContainerWithConfig(cfg ContainerConfig) *Container {
 	}
 	// Trial-expiry sweep (prompt 048): suspend self-service trials whose 14-day
 	// window elapsed without converting to a paid plan. Reversible + audited.
-	expireTrialsUC := usecases.NewExpireTrialsUseCase(tenantRepo, auditRepo, cfg.CoreClient).WithGrowth(cfg.Growth)
-	scheduler.SetExpireTrialsUseCase(expireTrialsUC)
+	// The milestone sweep owns the growth index, so trial_expired goes through
+	// it: only tracked, non-erased tenants, with their signup's traffic_role.
+	var growthMilestonesUC *usecases.TrackGrowthMilestonesUseCase
 	if feed, ok := clients.AsCoreFeed(cfg.CoreClient); ok && cfg.Growth.Enabled() {
-		scheduler.SetGrowthMilestonesUseCase(usecases.NewTrackGrowthMilestonesUseCase(feed, tenantRepo, cfg.Growth))
+		growthMilestonesUC = usecases.NewTrackGrowthMilestonesUseCase(feed, tenantRepo, cfg.Growth)
+		scheduler.SetGrowthMilestonesUseCase(growthMilestonesUC)
 	}
+	expireTrialsUC := usecases.NewExpireTrialsUseCase(tenantRepo, auditRepo, cfg.CoreClient).WithGrowth(growthMilestonesUC)
+	scheduler.SetExpireTrialsUseCase(expireTrialsUC)
 	// Proactive-comms efficiency reconciler (prompt 050): recompute the funnel +
 	// causal-lift projection on a tick and persist it for the admin panel.
 	scheduler.SetCommsEfficiencyUseCase(commsEfficiencyUC)

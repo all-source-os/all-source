@@ -345,7 +345,7 @@ func (cp *ControlPlane) OAuthCallback(c *gin.Context) {
 		c.Redirect(http.StatusFound, redirectTarget+"/login?error=auth_failed")
 		return
 	}
-	cp.recordOAuthSignup(c, provider, result, inviteToken)
+	cp.recordOAuthSignup(c, provider, result, inviteToken, userInfo.Email)
 	c.SetCookie(oauthAttributionCookie, "", -1, "/api/v1/auth/oauth/", oauthCookieDomain(), isSecureContext(), true)
 
 	// TODO: The JWT in the query string is exposed in browser history, server logs, and Referer headers.

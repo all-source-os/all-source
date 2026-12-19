@@ -169,6 +169,36 @@ func (uc *TrackGrowthMilestonesUseCase) evaluate(ctx context.Context, t *entitie
 	}
 }
 
+// RecordTrialExpired appends growth.milestone.trial_expired when the trial
+// sweep suspends a tenant. Like every milestone it is written only for a
+// tracked, non-erased tenant, at most once, carrying the signup's
+// traffic_role and backfilled flag.
+func (uc *TrackGrowthMilestonesUseCase) RecordTrialExpired(ctx context.Context, tenantID string, at time.Time) {
+	if uc == nil || !uc.outbox.Enabled() {
+		return
+	}
+	uc.mu.Lock()
+	defer uc.mu.Unlock()
+	if err := uc.catchUp(ctx); err != nil {
+		log.Printf("[growth] trial_expired: feed read failed: %v", err)
+		return
+	}
+	aid := uc.outbox.AID(tenantID)
+	signup, ok := uc.index.tracked[aid]
+	if !ok || uc.index.erased[aid] || uc.index.done[aid][growth.EventTrialExpired] {
+		return
+	}
+	result := uc.outbox.Append(ctx, tenantID, growth.EventTrialExpired, map[string]any{
+		"aid":          aid,
+		"occurred_at":  at.UTC().Format(time.RFC3339),
+		"traffic_role": signup.trafficRole,
+		"backfilled":   signup.backfilled,
+	})
+	if result == GrowthWritten || result == GrowthAlreadyWritten {
+		uc.index.markDone(aid, growth.EventTrialExpired)
+	}
+}
+
 // growthQuotaUsage reads the "quotas" mirror the usage syncs maintain. The
 // "quota" block onboard writes is a static allowance and never counts.
 func growthQuotaUsage(metadata map[string]any) (eventsUsed, queriesUsed int64) {
