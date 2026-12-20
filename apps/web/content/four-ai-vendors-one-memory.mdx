@@ -1,10 +1,12 @@
 ---
 title: "Four AI vendors, one memory, a folder you can copy"
 publishedAt: "2026-12-19"
+updatedAt: "2026-12-20"
 summary: "Claude, ChatGPT, Gemini and Grok shared one AllSource Prime memory on a fresh store: 7 records in order, 12 of 12 checks. Then a copied 32 KB folder reopened in a new Prime with the same recall and every author intact."
 author: "Decebal Dobrica"
 category: "use-cases"
-image: "/assets/blog/one-memory-four-ai-vendors-week.webp"
+image: "/assets/blog/four-ai-vendors-one-memory-poster.webp"
+video: "/assets/blog/four-ai-vendors-one-memory.mp4"
 ---
 
 Claude recorded a CTO's decisions. ChatGPT planned a migration around them. Gemini reviewed the plan and rejected a vendor that broke one of them. Grok briefed the board from all of it.
@@ -58,27 +60,9 @@ Gemini's write is the clearest proof that facts crossed between vendors. Before 
 
 Those are IDs from writes made in two other companies' products.
 
-## Four things changed since the first run
+## Three things changed since the first run
 
-### 1. ChatGPT read our tool descriptions as steering
-
-These are lines Prime shipped until today:
-
-- `prime_index`: "Call this FIRST at the start of every conversation to orient yourself."
-- `prime_embed`: "Always pair with prime_add_node."
-- `prime_stats`: "if local-only, warn the user that nothing will appear…"
-
-To a model, a tool description is a prompt. A third-party server that tells the model when it must call the server is doing what a prompt injection does, even when the server means well. ChatGPT now reviews custom connectors for that pattern. It flagged ours and gated every write on a click.
-
-One of those lines was also wrong. "Always pair with prime_add_node" told models to embed every node by hand. Prime already embeds unembedded nodes in a background loop.
-
-**The fix.** Each tool description now says what the tool does, not when to call it. For example, `prime_add_node` reads: "The server embeds new nodes for semantic recall in the background."
-
-A test, `tool_descriptions_do_not_prescribe_when_to_call`, walks every tool and parameter description. It fails if phrases like "call this first", "always pair" or "warn the user" come back.
-
-The change ships in the next Prime release. If you write MCP servers, read your descriptions the way a reviewer of untrusted input would.
-
-### 2. Gemini asks before every tool call
+### 1. Gemini asks before every tool call
 
 Gemini asked five times for one decision:
 
@@ -90,28 +74,26 @@ Each prompt offers "Always allow". We clicked "Allow once" every time.
 
 The asking is a vendor setting, not a defect. It does mean a memory that writes richly, with edges and embeddings, costs a Gemini user more clicks than one that writes a single record.
 
-### 3. Grok read the story labels literally
+### 2. Grok read the story labels literally
 
 The four acts carry the labels Monday to Thursday, but all of them ran within 17 minutes. Grok checked the timestamps, found every record dated the same day, and answered "Changes since Monday: None".
 
 It still listed Gemini's rejection, so the brief was right and the framing was wrong. A memory that keeps real timestamps will contradict a story that doesn't.
 
-### 4. Claude's connector had to be added by hand
+### 3. Claude's connector had to be added by hand
 
 Claude's connector settings are closed to browser automation. The person running the demo added the connector themselves, and the act ran unchanged after that.
 
 ## The recording
 
-The recorder kept the last 50 actions, so it covers two parts of the run:
+The film at the top of this post covers the whole run. Its illustrative scenes are AI-generated; every number and node ID on its cards comes from the run's records.
+
+The raw browser recording kept the last 50 actions, so it covers two parts of the run:
 
 - Gemini's five permission prompts in Act 3;
 - Grok's connector picker in Act 4.
 
 It does not show Acts 1 and 2. [Watch the raw recording (0:53)](/assets/blog/portable-memory-rerun-2026-12-19.mp4).
-
-A narrated film covers the whole run. Its scenes of glowing nodes, a warning badge, a folder and a boardroom are AI-generated and illustrative; every number and node ID on its cards comes from the run's records. Click to play (1:29):
-
-[![Play the 1:29 film: four AI apps, one memory, the Suspicious Instruction flag, 12 of 12 checks and the folder test](/assets/blog/portable-memory-second-run-poster.webp)](/assets/blog/portable-memory-second-run.mp4)
 
 ## The folder test
 
@@ -136,9 +118,8 @@ Restoring on a different machine was not tested. Neither was cloud sync.
 
 - One operator played all three roles, so separate identities and access control were not tested.
 - Authorship comes from fields each app sets at write time. Prime records what the app says about itself; it cannot prove which vendor sent the request.
-- We approved every ChatGPT and Gemini permission prompt ourselves.
+- We approved every permission prompt ourselves.
 - The verifier checks that facts and attribution crossed between apps. It does not grade the plan.
-- The fixed tool descriptions were not re-run through ChatGPT's review in this session. Whether the flag clears is still unmeasured.
 
 ## Run it yourself
 
