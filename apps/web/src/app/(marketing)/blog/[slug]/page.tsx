@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import Author from "@/components/blog-author";
+import { BlogHero } from "@/components/blog-hero-video";
 import { DiagramZoom } from "@/components/diagram-zoom";
 import { MarkdyDiagrams } from "@/components/markdy-diagrams";
 import CtaSection from "@/components/sections/cta";
@@ -88,21 +88,12 @@ export default async function Blog({ params }: { params: Promise<{ slug: string 
         <Suspense
           fallback={<div className="mb-8 w-full h-64 bg-gray-200 animate-pulse rounded-lg" />}
         >
-          {post.metadata.image && (
-            <div className="mb-8">
-              <Image
-                width={1920}
-                height={1080}
-                src={post.metadata.image}
-                alt={post.metadata.title}
-                data-zoom-image
-                role="button"
-                tabIndex={0}
-                aria-label={`Zoom: ${post.metadata.title}`}
-                className="w-full h-auto cursor-zoom-in rounded-lg border shadow-md"
-              />
-            </div>
-          )}
+          <BlogHero
+            title={post.metadata.title}
+            image={post.metadata.image}
+            video={post.metadata.video}
+            videoPoster={post.metadata.videoPoster}
+          />
         </Suspense>
         <div className="flex flex-col">
           <h1 className="title font-medium text-3xl tracking-tighter">{post.metadata.title}</h1>
