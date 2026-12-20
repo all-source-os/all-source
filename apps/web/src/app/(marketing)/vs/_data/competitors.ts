@@ -13,9 +13,8 @@
  *   - Competitor cells take a position only where listed below, and otherwise
  *     read "unknown" / "varies" rather than inventing a number. NEVER fabricate
  *     competitor figures.
- *   - Positions taken: temporal `as_of` — zep yes, mem0/letta no; full event
- *     provenance / compressed index / offline-embedded — AllSource only;
- *     Apache-2.0 self-host — mem0 yes, letta/zep no.
+ *   - mem0/letta/zep cells cite the competitor's own docs or repository, read
+ *     2026-12-20 (each page's `sources`). Re-read them before changing a cell.
  */
 
 /** A table cell. Booleans render as check/cross; strings render verbatim. */
@@ -142,7 +141,7 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
     slug: "mem0",
     name: "mem0",
     verdict:
-      "mem0 is a memory layer that bolts onto your LLM app. AllSource is a durable event store underneath it — you keep full provenance and time-travel instead of a lossy summary.",
+      "mem0 is a memory layer that, by default, uses an LLM to extract facts from your app's conversations. AllSource is a durable event store underneath: each write is kept as sent, with full provenance and time-travel.",
     metaDescription:
       "AllSource vs mem0: compare an event store with durable history, provenance, embedded mode, MCP access, and x402 pricing against a managed LLM memory layer.",
     pickAllsource: [
@@ -157,14 +156,13 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
       "A higher-level 'remember this' API matters more to you than the underlying store",
     ],
     rows: baseRows({
-      // Homepage matrix: mem0 is Apache-2.0/self-host = yes; temporal/provenance = no.
       durable: "unknown",
-      provenance: "no",
+      provenance: "Platform history API (add, update, delete)",
       temporal: "no",
       latency: "unknown",
       throughput: "unknown",
-      embedded: "no",
-      mcp: "unknown",
+      embedded: "library mode (local Qdrant + SQLite)",
+      mcp: "hosted MCP server",
       x402: "no",
       license: "Apache-2.0, self-host",
     }),
@@ -182,11 +180,21 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
       {
         question: "Does AllSource keep full event history like mem0?",
         answer:
-          "AllSource keeps the complete, immutable event log and lets you replay it to any past state. Memory layers like mem0 typically store distilled memories rather than the full provenance.",
+          "AllSource keeps the complete, immutable event log and lets you replay it to any past state. mem0 stores LLM-extracted facts by default (pass infer=False to store raw), and its Platform history API returns the add, update and delete events for a memory.",
       },
     ],
+    articleSlug: "agent-memory-you-own-vs-mem0-letta-zep",
     sources: [
       { label: "mem0 open-source overview", href: "https://docs.mem0.ai/open-source/overview" },
+      { label: "mem0 MCP server", href: "https://docs.mem0.ai/platform/mem0-mcp" },
+      {
+        label: "mem0 add memory",
+        href: "https://docs.mem0.ai/core-concepts/memory-operations/add",
+      },
+      {
+        label: "mem0 memory history",
+        href: "https://docs.mem0.ai/api-reference/memory/history-memory",
+      },
       { label: "mem0 repository", href: "https://github.com/mem0ai/mem0" },
     ],
   },
@@ -210,16 +218,15 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
       "You do not need a separate durable event store of record",
     ],
     rows: baseRows({
-      // Homepage matrix: letta temporal/provenance/Apache-2.0-self-host = no.
       durable: "unknown",
-      provenance: "no",
+      provenance: "memory edits committed to git (MemFS)",
       temporal: "no",
       latency: "unknown",
       throughput: "unknown",
-      embedded: "no",
-      mcp: "unknown",
+      embedded: "local runtime (CLI or App Server)",
+      mcp: "hosted MCP server (agent tools)",
       x402: "no",
-      license: "unknown",
+      license: "Apache-2.0, self-host",
     }),
     faqs: [
       {
@@ -238,9 +245,12 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
           "Not directly. AllSource replaces the durable persistence and recall layer; you can keep a framework like Letta on top, or drive AllSource directly over HTTP and MCP.",
       },
     ],
+    articleSlug: "agent-memory-you-own-vs-mem0-letta-zep",
     sources: [
-      { label: "Letta documentation", href: "https://docs.letta.com/" },
-      { label: "Letta repository", href: "https://github.com/letta-ai/letta" },
+      { label: "Letta self-hosting", href: "https://docs.letta.com/self-hosting" },
+      { label: "Letta MemFS", href: "https://docs.letta.com/concepts/memfs" },
+      { label: "Letta hosted MCP server", href: "https://docs.letta.com/platform/hosted-mcp" },
+      { label: "Letta Code repository", href: "https://github.com/letta-ai/letta-code" },
     ],
   },
 
@@ -263,17 +273,15 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
       "You do not need a general-purpose event store beyond agent memory",
     ],
     rows: baseRows({
-      // Homepage matrix: zep temporal = yes; provenance/compressed-index/
-      // embedded/sub-ms/Apache-2.0-self-host = no.
       durable: "unknown",
-      provenance: "no",
+      provenance: "facts trace to source episodes (Graphiti)",
       temporal: "yes",
       latency: "unknown",
       throughput: "unknown",
-      embedded: "no",
-      mcp: "unknown",
+      embedded: "Graphiti with embedded Relate",
+      mcp: "Context MCP Server (managed cloud or BYOC)",
       x402: "no",
-      license: "unknown",
+      license: "Graphiti Apache-2.0; Zep is a hosted service",
     }),
     faqs: [
       {
@@ -292,15 +300,17 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
           "Yes. AllSource is Apache-2.0 licensed, runs embedded in-process or as a server, and has hosted tiers if you prefer managed. You are never locked into a single hosted memory API.",
       },
     ],
+    articleSlug: "agent-memory-you-own-vs-mem0-letta-zep",
     sources: [
       { label: "Zep documentation", href: "https://help.getzep.com/" },
-      { label: "Zep repository", href: "https://github.com/getzep/zep" },
+      { label: "Zep Context MCP Server", href: "https://help.getzep.com/v4/context-mcp-server" },
+      { label: "Graphiti repository", href: "https://github.com/getzep/graphiti" },
     ],
   },
 
   // stoolap is a DIFFERENT CATEGORY from the three above: it is an embedded,
   // in-process relational SQL database (mutable tables, JOINs, optimizer), not
-  // an agent-memory layer. Unlike mem0/letta/zep it HAS an MCP server, native
+  // an agent-memory layer. It HAS an MCP server, native
   // vector/HNSW + built-in embeddings, and time-travel — so we must NOT claim
   // any of those as AllSource-exclusive wins. Rows below are authored directly
   // (not via baseRows) and grounded in docs/research/stoolap-vs-allsource.md.
