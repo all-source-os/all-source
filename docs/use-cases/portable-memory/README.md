@@ -149,7 +149,7 @@ The silent clips use excerpts from the live browser sessions. Waiting time is tr
 | [Act 2 · ChatGPT](videos/act2-chatgpt.mp4) | 0:41 | The staff engineer retrieves the constraints, drafts a plan and records the US-only vault risk |
 | [Act 3 · Gemini](videos/act3-gemini.mp4) | 0:43 | The security lead rejects VaultCo and records the Frankfurt tokenization decision |
 | [Act 4 · Grok](videos/act4-grok.mp4) | 0:36 | The CTO requests a board update that attributes the decisions and explains the change |
-| [Second run, narrated](videos/portable-memory-second-run.mp4) | 1:29 | The December 19 run: the Suspicious Instruction flag and the fix, seven records in order, Gemini's `derived_from`, 12/12 checks and the folder test. Scenes marked "Illustrative scenes" are AI-generated; the cards come from the run's records. [Script](video-src/script.md) |
+| [Second run, narrated](videos/four-ai-vendors-one-memory.mp4) | 1:03 | The December 19 run: a fresh store, seven records in order, Gemini's `derived_from`, 12/12 checks and the folder test. Scenes marked "Illustrative scenes" are AI-generated; the cards come from the run's records. [Script](video-src/script.md) |
 
 ## What was checked
 
