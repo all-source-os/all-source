@@ -1,0 +1,136 @@
+---
+title: "One memory for every AI vendor, in a folder you own: AllSource Prime vs Mem0, Letta and Zep"
+publishedAt: "2026-12-20"
+summary: "Claude, ChatGPT, Gemini and Grok wrote to one AllSource Prime store with no pasting: 7 records in order, 12 of 12 checks, the author and model on every write, and a 32 KB folder that reopened elsewhere with the same recall. How Mem0, Letta and Zep handle the same job, checked against their own docs on 2026-12-20, and when each of them is the better pick."
+author: "Decebal Dobrica"
+category: "use-cases"
+image: "/assets/blog/four-ai-vendors-one-memory-poster.webp"
+video: "/assets/blog/four-ai-vendors-one-memory.mp4"
+---
+
+On December 19, four AI products from four companies built one decision record together. Claude saved a CTO's three constraints. ChatGPT read them and wrote a migration plan around them. Gemini found that a vendor in the plan broke one of them and recorded the rejection, citing the earlier records by ID. Grok wrote the board brief from all of it, naming who recorded what.
+
+None of them saw the others' chats. All four wrote to one AllSource Prime store over MCP, and the store was a 32 KB folder that we then copied and reopened in a fresh Prime with the same search results and every author intact.
+
+This post compares that against Mem0, Letta and Zep for one specific job. It is not a feature census. Each of those three is the better tool for a different job, and the decision table at the end says which.
+
+## The job
+
+Your organisation already uses more than one AI vendor. Engineering likes Claude, product lives in ChatGPT, the security team was handed Gemini, and someone is trialling Grok. Decisions get made in all of them.
+
+The job is: **a decision made in one vendor's chat must constrain the work done in another vendor's chat, and the record of who decided what must belong to you, not to any of the vendors or to the memory provider.**
+
+That breaks down into five requirements. They are the columns of the comparison:
+
+| Requirement | Why a CTO cares |
+|---|---|
+| **Many vendors, one store** | Claude, ChatGPT, Gemini and Grok read and write the same memory through their own connector screens. Nobody pastes. |
+| **Authorship per fact** | Every record says which role and which model wrote it, so the board brief can say "recorded by Gemini for the security lead". |
+| **Lineage** | A decision can point at the records it was based on, by ID. |
+| **History you can replay** | Changes are appended, not overwritten. You can ask what was known at any point. |
+| **Portable as files** | The memory is something you can copy, archive or move to another machine or provider, and it opens with the same answers. |
+
+A sixth constraint matters for cost and trust: **the store should not need its own LLM to accept a write.** If the memory layer rewrites what the model sent, the record is the memory layer's summary rather than the decision.
+
+## The pattern: memory as a record you hold
+
+The design that satisfies all five is old. Treat memory as an append-only log of events that you store, and let every AI product be a client of it.
+
+- Each write is an event with an author (actor, model), a time and optional links to earlier events.
+- The current view of a fact is a fold over its events, so history comes free.
+- Recall (search, embeddings, graph neighbours) is an index built from the log, so it can be rebuilt anywhere the log goes.
+- Access is a protocol every vendor already speaks. Today that is MCP.
+
+AllSource Prime is built this way. The events sit in a write-ahead log and Parquet files under one data directory. Embeddings are computed in-process with a bundled 384-dimension model, so a write needs no LLM call and no model API key.
+
+## What the run showed
+
+The setup is in the [portable-memory use case](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md): one local Prime, exposed to the four web apps through a small gate and a tunnel, added in each app's own connector settings. The four prompts and every saved answer are in the repo.
+
+| Requirement | Result on December 19, 2026 | Evidence |
+|---|---|---|
+| Many vendors, one store | Claude, ChatGPT, Gemini and Grok each wrote to the same store from their web apps. 7 records, landed in order between 16:08 and 16:25 UTC. | [verification report](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/RESULTS-2026-12-19.md) |
+| Constraints crossed vendors | ChatGPT's plan carried Claude's Frankfurt and EUR 400k constraints. Gemini's decision answered ChatGPT's vendor risk. Grok's brief named all of it. 12 of 12 checks passed. | [answers](https://github.com/all-source-os/all-source/tree/main/docs/use-cases/portable-memory/transcripts-2026-12-19) |
+| Authorship per fact | Every node carries the role and model that wrote it. Grok's brief attributes each decision: "Recorded by: Claude (for CTO)", "Recorded by: Gemini (for Security lead)". | [Grok's answer](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/transcripts-2026-12-19/act4-grok.md) |
+| Lineage | Gemini's rejection lists ChatGPT's risk and Claude's residency decision by node ID in `derived_from`. | [Gemini's answer](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/transcripts-2026-12-19/act3-gemini.md) |
+| Portable as files | Three facts written as three roles, Prime stopped, the 32 KB data folder copied, a new Prime started on the copy. Search returned 3 of 3, `prime_recall` returned the same order and scores (0.73, 0.65, 0.60), and `prime_node_provenance` still named each fact's role and model. | [use case, "Second run"](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md#second-run-december-19) |
+
+The full walk-through of the run is in [Four AI vendors, one memory, a folder you can copy](/blog/four-ai-vendors-one-memory).
+
+## How the other memory layers handle the same job
+
+Every claim below comes from the vendor's own documentation or repository, read on 2026-12-20. Where a doc did not say something, this post says so rather than guessing.
+
+### Mem0
+
+[Mem0](https://github.com/mem0ai/mem0) is Apache-2.0 and comes in two shapes: an open-source library and server you run yourself, and the hosted Mem0 Platform.
+
+- **Many vendors, one store.** Mem0 ships an MCP server, and it is hosted: ["Nothing runs on your machine: the server is hosted by Mem0"](https://docs.mem0.ai/platform/mem0-mcp). Its setup guide covers Claude Desktop, Claude Code, Codex, Cursor, Windsurf, VS Code and OpenCode. A self-hosted MCP server is not documented, so the multi-vendor path runs through Mem0's cloud.
+- **What gets stored.** By default, ["Mem0 sends the messages through an LLM that pulls out key facts, decisions, or preferences to remember"](https://docs.mem0.ai/core-concepts/memory-operations/add). You can pass `infer=False` to store the payload as sent. The open-source defaults use OpenAI for extraction and embeddings ([overview](https://docs.mem0.ai/open-source/overview)).
+- **Authorship.** A write can be scoped by `user_id`, `agent_id`, `app_id` or `run_id`, plus free-form `metadata` ([add](https://docs.mem0.ai/core-concepts/memory-operations/add)). There is no documented field for the model that wrote it; you would put it in metadata yourself.
+- **History.** The Platform's [history endpoint](https://docs.mem0.ai/api-reference/memory/history-memory) returns ADD, UPDATE and DELETE events with old and new values. It is documented for the Platform, not for the open-source library.
+- **Portability.** The Platform has a [memory export](https://docs.mem0.ai/platform/features/memory-export) that returns JSON shaped by a schema you supply. That is a structured extract, not the raw store. The open-source library keeps its data in your own vector store and a SQLite history file, which you can copy, but that path has no documented MCP server for the chat apps.
+
+**Mem0 is the better pick** when you want an LLM to distil long conversations into short user facts and you are happy for the memory to live on Mem0's Platform. That is a personalisation job, and Mem0 is built for it.
+
+### Letta
+
+[Letta](https://github.com/letta-ai/letta) is Apache-2.0 and runs agents on Letta's cloud or on infrastructure you control ([self-hosting](https://docs.letta.com/self-hosting)). Its active code now lives in `letta-ai/letta-code`, and the V1 API server was retired.
+
+- **Many vendors, one store.** Letta is an agent runtime, and memory belongs to a Letta agent: ["Each agent has its own MemFS"](https://docs.letta.com/concepts/memfs). Letta exposes a [hosted MCP server](https://docs.letta.com/platform/hosted-mcp) whose tools create agents and send them messages (`create_agent`, `send_agent_message`, `get_reply`). No memory read or write tool is listed, so Claude or ChatGPT would talk to a Letta agent, which then edits its own memory with its own model.
+- **Model choice.** Letta agents are model-agnostic and can switch model mid-conversation ([models](https://docs.letta.com/configuration/models)). That is choice of the agent's model, not several vendors' apps sharing one memory.
+- **Sharing across agents.** [Shared memory repositories](https://docs.letta.com/concepts/shared-memory) let several agents work on the same files, and ["require cloud-hosted agents"](https://docs.letta.com/concepts/shared-memory).
+- **History and authorship.** ["Every memory edit is committed to the MemFS git repository"](https://docs.letta.com/concepts/memfs), which gives version history and diffs. The docs do not say what author a commit records.
+- **Portability.** Self-hosted state lives under `~/.letta/lc-local-backend`, with memory as a git repository per agent ([self-hosting](https://docs.letta.com/self-hosting)). We did not find a current doc page for exporting an agent to another server.
+
+**Letta is the better pick** when you want one long-lived agent that manages and rewrites its own memory, with background "dreaming" that consolidates lessons from past conversations ([memory](https://docs.letta.com/configuration/memory)). If the agent is the product, Letta gives you more of it than Prime does.
+
+### Zep
+
+Zep is a hosted service; its open-source engine is [Graphiti](https://github.com/getzep/graphiti), Apache-2.0. The [getzep/zep](https://github.com/getzep/zep) repository states that it "is **not** Zep's product or service".
+
+- **Many vendors, one store.** Zep's [Context MCP Server](https://help.getzep.com/v4/context-mcp-server.md) is the closest match to this job in the group: it lets "your users' off-the-shelf agents work with the same memory as the agents you build, secured by your enterprise identity provider". It is part of Zep's hosted product. Graphiti also ships a reference MCP server whose README says these servers "are not production deployments" and have "no authentication, no authorization".
+- **What gets stored.** Graphiti extracts entities and facts with an LLM and needs ["an API key for an LLM provider"](https://github.com/getzep/graphiti), plus a graph database you bring (Neo4j, FalkorDB, Amazon Neptune or the embedded Relate).
+- **History.** This is Zep's strength. Facts are bi-temporal: ["When information changes, old facts are invalidated — not deleted"](https://github.com/getzep/graphiti).
+- **Provenance.** ["Everything traces back to episodes — the raw data that produced it"](https://github.com/getzep/graphiti). We did not confirm a documented field for which model or app wrote an episode.
+- **Portability.** We found no documented export of a graph out of Zep's cloud. The work-with-graphs docs cover creating, reading, deleting and [cloning](https://help.getzep.com/v4/cloning-graphs.md) graphs inside Zep. Self-hosted Graphiti keeps its data in your graph database.
+
+**Zep is the better pick** when facts change often and you need the memory itself to retire the old version. Our run shows the gap: after Gemini recorded the rejection, ChatGPT's vendor risk was still marked open when Grok wrote the brief, and Grok reported "Changes since Monday: None" because every record carried the same date. Prime kept every event and Gemini linked them, but nothing closed the risk. Graphiti's automatic fact invalidation targets exactly that case.
+
+## The decision table
+
+For the job in this post: several vendors' chat apps sharing one memory that you hold.
+
+| | AllSource Prime | Mem0 | Letta | Zep / Graphiti |
+|---|---|---|---|---|
+| Chat apps from several vendors write to one store over MCP | ✅ shown with Claude, ChatGPT, Gemini, Grok | ⚠️ hosted MCP; documented clients are Claude and coding tools | ❌ apps message a Letta agent; no memory write tool | ✅ via the hosted Context MCP Server |
+| That MCP path runs on hardware you control | ✅ | ❌ not documented | ✅ self-hosted runtime | ❌ hosted; Graphiti's MCP is a reference build |
+| A write is stored as sent, with no LLM in the store | ✅ in-process embeddings | ⚠️ only with `infer=False` | ❌ the agent's model edits memory | ❌ LLM extraction |
+| Model and role recorded on every write | ✅ actor and model | ⚠️ ids and free-form metadata | ⚠️ git commits; author not documented | ⚠️ episodes; writer not documented |
+| Lineage between records by ID | ✅ `derived_from` | not documented | via git history | ✅ facts trace to episodes |
+| Append-only history | ✅ event log | ⚠️ Platform history API | ✅ git | ✅ bi-temporal, invalidates stale facts |
+| Copy the store and reopen it with the same recall | ✅ tested, 32 KB folder | ⚠️ self-hosted stores; Platform export is a schema-shaped extract | ⚠️ local git repos; no current export doc | ⚠️ your graph DB if self-hosted; no cloud export doc |
+
+✅ documented or shown. ⚠️ partly. ❌ not offered for this job. Competitor cells cite the docs linked above, read 2026-12-20.
+
+## When not to use Prime
+
+- You want conversations distilled into short user facts automatically. Use Mem0.
+- You want an agent that owns and rewrites its own memory between sessions. Use Letta.
+- Your facts change weekly and the memory has to retire stale ones without anyone asking. Use Zep or Graphiti, or plan to write the supersede step yourself on Prime.
+- You do not need more than one vendor and do not care where the memory lives. The built-in memory in your chat product is simpler.
+
+## Limits of the evidence
+
+- One operator played all three roles. Separate identities and access control between people were not tested.
+- Authorship is what each app declared at write time. Prime records it; it cannot prove which vendor sent the request.
+- The folder test ran on one machine. Restoring on a different machine and cloud sync were not tested.
+- The competitor columns come from documentation, not from running the same four acts on Mem0, Letta or Zep. If you run them, we will link your results.
+
+## Run it yourself
+
+The demo is one Rust binary in [tooling/portable-memory-demo](https://github.com/all-source-os/all-source/tree/main/tooling/portable-memory-demo). It starts Prime, a gate that exposes only the MCP endpoint, and a tunnel. Add the printed URL in each app's connector settings, paste the four prompts from the [use case](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md), then run `verify`.
+
+Product-level comparisons: [AllSource vs Mem0](/vs/mem0), [AllSource vs Letta](/vs/letta), [AllSource vs Zep](/vs/zep).
+
+Before your next AI vendor review, ask one question of whichever memory you use: if that vendor, or that memory provider, went away tomorrow, what would you still hold?
