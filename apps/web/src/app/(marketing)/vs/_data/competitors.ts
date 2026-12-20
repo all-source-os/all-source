@@ -264,12 +264,12 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
     pickAllsource: [
       "You want temporal queries across all your data, not only chat memory",
       "You need full event provenance and replay, plus a published microsecond-range Core indexed-read benchmark",
-      "You want to embed in-process or self-host the whole stack under Apache-2.0",
+      "You want to embed in-process or self-host Core under Apache-2.0",
       "You want per-call (x402) agent economics out of the box",
     ],
     pickCompetitor: [
       "You specifically want a managed memory service tuned for conversational history",
-      "You are happy with a hosted temporal memory API and do not need an embedded store",
+      "You are happy with a managed temporal memory API",
       "You do not need a general-purpose event store beyond agent memory",
     ],
     rows: baseRows({
@@ -281,7 +281,7 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
       embedded: "Graphiti with embedded Relate",
       mcp: "Context MCP Server (managed cloud or BYOC)",
       x402: "no",
-      license: "Graphiti Apache-2.0; Zep is a hosted service",
+      license: "Graphiti Apache-2.0; Zep is managed cloud or BYOC",
     }),
     faqs: [
       {
@@ -292,7 +292,7 @@ export const competitors: Record<CompetitorSlug, Competitor> = {
       {
         question: "Does Zep support temporal queries like AllSource?",
         answer:
-          "Zep offers temporal memory for chat history. AllSource makes temporal a first-class property of the entire event log — any past state of any entity is reconstructable via as_of projections.",
+          "Zep and Graphiti keep bi-temporal facts and invalidate stale ones. AllSource makes temporal a first-class property of the entire event log — any past state of any entity is reconstructable via as_of projections.",
       },
       {
         question: "Can I self-host AllSource instead of using a hosted memory service?",
