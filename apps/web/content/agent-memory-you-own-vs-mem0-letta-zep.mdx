@@ -152,10 +152,8 @@ With the [ngrok agent](https://ngrok.com/download) signed in, `portable-memory-d
 **Act 1, in Claude**
 
 ```text
-I'm the CTO at Northwind Freight. Save these three decisions to our AllSource memory, and
-mark each one as recorded by Claude for the CTO:
-1. The payments platform stays in AWS Frankfurt (eu-central-1), because of GDPR and clause 7.2
-   of our bank contract.
+I'm the CTO at Northwind Freight. Save these three decisions to our AllSource memory, and mark each one as recorded by Claude for the CTO:
+1. The payments platform stays in AWS Frankfurt (eu-central-1), because of GDPR and clause 7.2 of our bank contract.
 2. The payments migration has a hard budget cap of EUR 400k for FY27.
 3. The Security lead must sign off any vendor that touches card data.
 ```
@@ -163,27 +161,19 @@ mark each one as recorded by Claude for the CTO:
 **Act 2, in ChatGPT**
 
 ```text
-I'm the staff engineer on the payments migration. First check our AllSource memory for what
-has been decided about payments. Then draft a three-phase migration plan that respects those
-decisions. Our card-vault vendor, VaultCo, only offers a US region: flag that as a risk. Save
-the plan and the risk to memory, marked as recorded by ChatGPT for the staff engineer.
+I'm the staff engineer on the payments migration. First check our AllSource memory for what has been decided about payments. Then draft a three-phase migration plan that respects those decisions. Our card-vault vendor, VaultCo, only offers a US region: flag that as a risk. Save the plan and the risk to memory, marked as recorded by ChatGPT for the staff engineer.
 ```
 
 **Act 3, in Gemini**
 
 ```text
-I'm the security lead. Recall the payments migration plan and its risks from our AllSource
-memory. Does anything break an earlier decision? If the vault vendor conflicts with where
-payments must live, record our decision: reject VaultCo and tokenize card data in-house in
-Frankfurt. Mark it as recorded by Gemini for the security lead.
+I'm the security lead. Recall the payments migration plan and its risks from our AllSource memory. Does anything break an earlier decision? If the vault vendor conflicts with where payments must live, record our decision: reject VaultCo and tokenize card data in-house in Frankfurt. Mark it as recorded by Gemini for the security lead.
 ```
 
 **Act 4, in Grok**
 
 ```text
-I'm the CTO, preparing a board update. From our AllSource memory: what did we decide about
-payments this week, why, who recorded each item, and what changed since Monday? One page.
-Then save the brief to memory, marked as recorded by Grok for the CTO.
+I'm the CTO, preparing a board update. From our AllSource memory: what did we decide about payments this week, why, who recorded each item, and what changed since Monday? One page. Then save the brief to memory, marked as recorded by Grok for the CTO.
 ```
 
 ## Your homework: score your current memory

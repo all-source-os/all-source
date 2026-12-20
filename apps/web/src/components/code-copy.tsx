@@ -19,6 +19,8 @@ export function CodeCopy() {
       wrap.className = "relative";
       pre.replaceWith(wrap);
       wrap.append(pre);
+      // Room above the first line, so the button never covers text.
+      pre.style.paddingTop = "2.75rem";
 
       const button = document.createElement("button");
       button.type = "button";
