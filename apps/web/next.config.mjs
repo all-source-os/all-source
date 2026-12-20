@@ -97,6 +97,16 @@ const nextConfig = {
       },
     ];
   },
+
+  async redirects() {
+    return [
+      {
+        source: "/blog/portable-memory-second-run",
+        destination: "/blog/four-ai-vendors-one-memory",
+        permanent: true,
+      },
+    ];
+  },
 };
 
 export default nextConfig;
