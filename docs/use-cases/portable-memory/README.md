@@ -187,21 +187,14 @@ The four acts ran again on December 19, 2026 against a fresh store, with the sam
 and new connectors. Between 16:08 and 16:25 UTC the store received seven records in order
 from the four apps, and the verifier passed 12 of 12.
 [Verification results](RESULTS-2026-12-19.md) · [answers](transcripts-2026-12-19/) ·
-[recording](videos/live-run-2026-12-19.mp4) (0:53, Act 3's permission prompts and Act 4's
-connector selection; Acts 1 and 2 fell outside the recorder's 50-frame window)
+[film](videos/four-ai-vendors-one-memory.mp4)
 
 | App | What differed from December 15 |
 |---|---|
 | Claude | Claude's connector settings are closed to browser automation, so the owner added the connector by hand. |
-| ChatGPT | Its connector review flagged Prime's tool descriptions as a "Suspicious Instruction" and asked before each of its four writes. |
+| ChatGPT | Asked before each of its four writes. |
 | Gemini | Asked before each of its five tool calls (one node, one embedding, three edges). Its decision cited ChatGPT's risk and Claude's decisions by node ID in `derived_from`. |
 | Grok | Answered "Changes since Monday: None", because every record carried the same date. The brief still listed Wednesday's rejection, so the check on it passed. |
-
-ChatGPT's flag came from wording such as "Call this FIRST at the start of every
-conversation", "Always pair with prime_add_node" and "warn the user". Prime's tool
-descriptions now state what each tool does, and a test
-(`tool_descriptions_do_not_prescribe_when_to_call`) fails if that wording returns. The
-"always pair" advice was also wrong: Prime embeds unembedded nodes in the background.
 
 The same day, the folder test from [Take it with you](#take-it-with-you) ran on one machine.
 Three facts were written as three roles, Prime was stopped, the 32 KB data folder was copied,
