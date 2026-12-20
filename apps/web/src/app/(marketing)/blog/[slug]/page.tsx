@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import Author from "@/components/blog-author";
 import { BlogHero } from "@/components/blog-hero-video";
+import { CodeCopy } from "@/components/code-copy";
 import { DiagramZoom } from "@/components/diagram-zoom";
 import { MarkdyDiagrams } from "@/components/markdy-diagrams";
 import CtaSection from "@/components/sections/cta";
@@ -121,6 +122,7 @@ export default async function Blog({ params }: { params: Promise<{ slug: string 
         />
         <MarkdyDiagrams />
         <DiagramZoom />
+        <CodeCopy />
       </div>
       <CtaSection />
     </section>
