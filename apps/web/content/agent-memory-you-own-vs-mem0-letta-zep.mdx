@@ -134,7 +134,20 @@ For the job in this post: several vendors' chat apps sharing one memory that you
 
 ## Run it yourself
 
-The demo is one Rust binary in [tooling/portable-memory-demo](https://github.com/all-source-os/all-source/tree/main/tooling/portable-memory-demo). It starts Prime, a gate that exposes only the MCP endpoint, and a tunnel. Add the printed URL in each app's connector settings, paste the four prompts from the [use case](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md), then run `verify`.
+Install the demo and Prime with one command, on macOS (Apple silicon) or Linux (x86_64):
+
+```bash
+curl -fsSL https://www.all-source.xyz/portable-memory.sh | sh
+```
+
+Or download the binaries yourself:
+
+| | macOS, Apple silicon | Linux x86_64 |
+|---|---|---|
+| Demo | [portable-memory-demo-macos-aarch64.tar.gz](https://github.com/all-source-os/all-source/releases/download/portable-memory-demo-v0.1.0/portable-memory-demo-macos-aarch64.tar.gz) | [portable-memory-demo-linux-x86_64.tar.gz](https://github.com/all-source-os/all-source/releases/download/portable-memory-demo-v0.1.0/portable-memory-demo-linux-x86_64.tar.gz) |
+| Prime | [allsource-prime-macos-aarch64.tar.gz](https://github.com/all-source-os/all-source/releases/latest/download/allsource-prime-macos-aarch64.tar.gz) | [allsource-prime-linux-x86_64.tar.gz](https://github.com/all-source-os/all-source/releases/latest/download/allsource-prime-linux-x86_64.tar.gz) |
+
+With the [ngrok agent](https://ngrok.com/download) signed in, `portable-memory-demo up` starts Prime, a gate that exposes only the MCP endpoint, and the tunnel. Add the URL it prints as a custom connector in each app, paste the four prompts from the [use case](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md#the-week), save the answers to `my-run/`, then run `portable-memory-demo verify --transcripts my-run`. The [run post](/blog/four-ai-vendors-one-memory) has the steps in full.
 
 ## Your homework: score your current memory
 

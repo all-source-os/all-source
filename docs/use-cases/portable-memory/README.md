@@ -70,6 +70,16 @@ The prompts below use **AllSource memory**. In Grok's connector menu it appears 
 
 ### 1. Start the memory (one command)
 
+On macOS (Apple silicon) or Linux (x86_64), install the prebuilt demo and Prime, then start it:
+
+```bash
+curl -fsSL https://www.all-source.xyz/portable-memory.sh | sh
+portable-memory-demo up
+```
+
+The binaries come from the `portable-memory-demo-v*` release that
+`.github/workflows/portable-memory-demo.yml` publishes. From a clone, build and run it instead:
+
 ```bash
 cd tooling/portable-memory-demo
 cargo run --release -- up --prime-bin "$(which allsource-prime)"

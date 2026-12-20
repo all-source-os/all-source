@@ -116,6 +116,26 @@ Restoring on a different machine was not tested. Neither was cloud sync.
 
 ## Run it yourself
 
-The demo is one Rust binary in [tooling/portable-memory-demo](https://github.com/all-source-os/all-source/tree/main/tooling/portable-memory-demo). It starts Prime, a gate that exposes only the MCP endpoint, and an ngrok tunnel. Paste the printed URL into each app's connector screen, run the four prompts from the [use case](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md), then run `verify`.
+Install the demo and Prime with one command, on macOS (Apple silicon) or Linux (x86_64):
+
+```bash
+curl -fsSL https://www.all-source.xyz/portable-memory.sh | sh
+```
+
+Or download the binaries yourself:
+
+| | macOS, Apple silicon | Linux x86_64 |
+|---|---|---|
+| Demo | [portable-memory-demo-macos-aarch64.tar.gz](https://github.com/all-source-os/all-source/releases/download/portable-memory-demo-v0.1.0/portable-memory-demo-macos-aarch64.tar.gz) | [portable-memory-demo-linux-x86_64.tar.gz](https://github.com/all-source-os/all-source/releases/download/portable-memory-demo-v0.1.0/portable-memory-demo-linux-x86_64.tar.gz) |
+| Prime | [allsource-prime-macos-aarch64.tar.gz](https://github.com/all-source-os/all-source/releases/latest/download/allsource-prime-macos-aarch64.tar.gz) | [allsource-prime-linux-x86_64.tar.gz](https://github.com/all-source-os/all-source/releases/latest/download/allsource-prime-linux-x86_64.tar.gz) |
+
+You also need the [ngrok agent](https://ngrok.com/download), 3.31 or later, signed in with `ngrok config add-authtoken <token>`. Then:
+
+1. `portable-memory-demo up` starts Prime, a gate that exposes only the MCP endpoint, and the tunnel, and prints a public URL.
+2. Add that URL as a custom connector in each app.
+3. Paste the four prompts from the [use case](https://github.com/all-source-os/all-source/blob/main/docs/use-cases/portable-memory/README.md#the-week) into Claude, ChatGPT, Gemini and Grok, in that order, and save each answer as `my-run/act1-claude.md`, `act2-chatgpt.md`, `act3-gemini.md` and `act4-grok.md`.
+4. `portable-memory-demo verify --transcripts my-run --out my-run/RESULTS.md` runs the 12 checks against your store.
+
+Prime downloads its 86 MB embedding model from HuggingFace the first time it embeds a record. The URL `up` prints lets anyone who holds it read and write the demo store, so keep it private and stop `up` with Ctrl-C when you are done.
 
 Hand it to an engineer, or to whoever is choosing your next AI vendor. Then ask what your organisation would still have if that vendor went away tomorrow.

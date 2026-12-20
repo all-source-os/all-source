@@ -206,8 +206,8 @@ v0.31.2 went out at 18:47 UTC. 0.31.1 was the current release for seven and a ha
 
 This is the same demo, end to end. You need:
 
-- a Rust toolchain installed with rustup, stable 1.92 or later (allsource-prime 0.31.2 requires 1.92; the demo itself uses edition 2024 and let-chains);
-- network access to HuggingFace during the install: the build downloads an 86 MB embedding model and bakes it into the binary (set `ALLSOURCE_PRIME_MODELS_SRC` to a local copy of the files to build offline);
+- macOS on Apple silicon or Linux x86_64, the two platforms with prebuilt binaries (anything else builds from [source](https://github.com/all-source-os/all-source/tree/main/tooling/portable-memory-demo));
+- network access to HuggingFace the first time Prime embeds a record: it downloads an 86 MB embedding model;
 - an ngrok account and the ngrok agent 3.31 or later, authenticated with `ngrok config add-authtoken <token>`;
 - accounts on whichever of claude.ai, chatgpt.com, gemini.google.com and grok.com you want to test. Custom connectors may need a paid plan.
 
@@ -216,13 +216,16 @@ This is the same demo, end to end. You need:
 ### 1. Install Prime and start the memory
 
 ```bash
-cargo install allsource-prime --version 0.31.2
-git clone https://github.com/all-source-os/all-source
-cd all-source/tooling/portable-memory-demo
-cargo run --release -- up --prime-bin "$(which allsource-prime)"
+curl -fsSL https://www.all-source.xyz/portable-memory.sh | sh
+portable-memory-demo up
 ```
 
-Inside the clone, rustup switches to the nightly pinned in the repo's `rust-toolchain.toml` (`nightly-2026-07-16`) and downloads it on first use; if your rustup does not install it automatically, run `rustup toolchain install nightly-2026-07-16`.
+The script installs `allsource-prime` and `portable-memory-demo` into `~/.local/bin` and prints the exact `up` command for your machine. To download the binaries yourself:
+
+| | macOS, Apple silicon | Linux x86_64 |
+|---|---|---|
+| Demo | [portable-memory-demo-macos-aarch64.tar.gz](https://github.com/all-source-os/all-source/releases/download/portable-memory-demo-v0.1.0/portable-memory-demo-macos-aarch64.tar.gz) | [portable-memory-demo-linux-x86_64.tar.gz](https://github.com/all-source-os/all-source/releases/download/portable-memory-demo-v0.1.0/portable-memory-demo-linux-x86_64.tar.gz) |
+| Prime | [allsource-prime-macos-aarch64.tar.gz](https://github.com/all-source-os/all-source/releases/latest/download/allsource-prime-macos-aarch64.tar.gz) | [allsource-prime-linux-x86_64.tar.gz](https://github.com/all-source-os/all-source/releases/latest/download/allsource-prime-linux-x86_64.tar.gz) |
 
 `up` runs three parts (Prime and the tunnel as child processes, the gate inside `up` itself) and owns them until you press Ctrl-C:
 
@@ -261,10 +264,10 @@ mkdir -p my-run
 In a second terminal, from the same directory, with `up` still running:
 
 ```bash
-cargo run --release -- verify --transcripts my-run --out my-run/RESULTS.md
+portable-memory-demo verify --transcripts my-run --out my-run/RESULTS.md
 ```
 
-Pass `--transcripts`. Without it, the verifier reads the answers from my run in `docs/`, and the five answer checks would pass on my transcripts rather than yours. The store checks always read your live store.
+`--transcripts` points the five answer checks at your saved answers. The store checks always read your live store.
 
 `verify` prints the same report as RESULTS.md and exits non-zero if any check fails.
 
