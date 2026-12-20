@@ -24,7 +24,9 @@ export function BlogHero({ title, image, video, videoPoster }: BlogHeroProps) {
           poster={videoPoster || image}
           src={video}
           aria-label={`Film: ${title}`}
-          className="w-full h-auto rounded-lg border shadow-md bg-black"
+          width={1280}
+          height={720}
+          className="w-full h-auto aspect-video rounded-lg border shadow-md bg-black"
         />
       </div>
     );

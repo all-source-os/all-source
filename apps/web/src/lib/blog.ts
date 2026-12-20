@@ -25,7 +25,10 @@ export type Post = {
   author: string;
   slug: string;
   image?: string;
-  /** Same-origin MP4 played in place as the post's hero; `image` stays the og:image. */
+  /**
+   * Same-origin MP4 played in place as the post's hero; `image` stays the og:image.
+   * The hero has no caption track, so the film must burn in its narration.
+   */
   video?: string;
   /** Hero poster when the film's frame differs from the og:image; defaults to `image`. */
   videoPoster?: string;
