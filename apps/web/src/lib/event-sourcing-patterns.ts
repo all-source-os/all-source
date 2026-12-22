@@ -263,9 +263,9 @@ retire v1 after rollback window`,
   {
     slug: "snapshots-checkpoints",
     shortTitle: "Snapshots and checkpoints",
-    title: "Snapshots and Checkpoints in Event Sourcing",
+    title: "Checkpoint vs Snapshot in Event Sourcing",
     description:
-      "Use event-sourcing snapshots and consumer checkpoints without confusing cached state, delivery progress, and durable source history.",
+      "Checkpoint vs snapshot in event sourcing: a snapshot caches an entity's state at a version; a checkpoint records how far a consumer has processed the log.",
     directAnswer:
       "A snapshot stores derived aggregate state at a known point in its history; a checkpoint stores how far a consumer processed the event log. Both speed recovery, but neither replaces source events. Snapshot validity depends on reducer compatibility, while checkpoint validity depends on consumer identity and delivery semantics.",
     problem: [
