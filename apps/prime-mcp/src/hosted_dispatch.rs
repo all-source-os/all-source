@@ -225,13 +225,22 @@ async fn call_add_node(
         Err(e) => return tool_error(&e),
     };
 
+    let supersedes = match crate::tools::supersedes_arg(args) {
+        Ok(s) => s,
+        Err(e) => return tool_error(&e),
+    };
+
     match hosted
-        .add_node_asserted(tenant, node_type, properties, assertion)
+        .add_node_superseding(tenant, node_type, properties, assertion, &supersedes)
         .await
     {
         Ok(id) => {
             let entity_id = allsource_core::prime::EntityId::node(node_type, id.as_str()).to_wire();
-            tool_result(json!({ "node_id": id.as_str(), "entity_id": entity_id }))
+            let mut out = json!({ "node_id": id.as_str(), "entity_id": entity_id });
+            if !supersedes.is_empty() {
+                out["supersedes"] = json!(supersedes);
+            }
+            tool_result(out)
         }
         Err(e) => tool_error(&contract::hosted_error_text(&e)),
     }
@@ -557,15 +566,19 @@ async fn call_recall(hosted: &HostedPrime, tenant: &str, args: &Value) -> Value 
         .and_then(Value::as_u64)
         .map_or(10, |v| v as usize);
 
-    match hosted.recall(tenant, query_vector, top_k).await {
+    let include_superseded = args
+        .get("include_superseded")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    match hosted
+        .recall_scored(tenant, &query_vector, top_k, include_superseded)
+        .await
+    {
         Ok(results) => {
             let nodes_json: Vec<Value> = results
                 .iter()
-                .map(|(n, score)| {
-                    let mut row = node_row(n, Fields::Full);
-                    row["score"] = json!(score);
-                    row
-                })
+                .map(|sn| crate::tools::scored_row(sn, Fields::Full))
                 .collect();
             tool_result(json!({ "nodes": nodes_json }))
         }

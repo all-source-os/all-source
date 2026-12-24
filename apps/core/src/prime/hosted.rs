@@ -44,6 +44,7 @@ use crate::{
             ENFORCEMENT_SET, EnforcementMode, ProjectionLookup, SCHEMA_REGISTERED, SchemaEntry,
             SchemaKind, WriteCheck,
         },
+        supersede::{self, SUPERSEDES},
         tenant_cache::TenantProjectionCache,
         types::{
             Direction, EdgeId, Node, NodeId, PrimeStats, edge_entity_id, event_types,
@@ -238,6 +239,42 @@ impl HostedPrime {
         Ok(NodeId::new(id))
     }
 
+    /// Create a node that replaces `supersedes` (entity ids of this tenant's
+    /// live nodes), linking each with a [`SUPERSEDES`] edge from the new node.
+    /// Every target is checked first, so a refused write creates nothing.
+    pub async fn add_node_superseding(
+        &self,
+        tenant: &str,
+        node_type: &str,
+        properties: serde_json::Value,
+        assertion: Option<Assertion>,
+        supersedes: &[String],
+    ) -> Result<NodeId> {
+        let g = self.cache.get_or_hydrate(scoped(tenant)?).await?;
+        for target in supersedes {
+            if !g.node_state.is_live(target) {
+                return Err(AllSourceError::EntityNotFound(target.clone()));
+            }
+        }
+        let id = self
+            .add_node_asserted(tenant, node_type, properties, assertion.clone())
+            .await?;
+        let source = node_entity_id(node_type, id.as_str());
+        for target in supersedes {
+            self.add_edge_asserted(
+                tenant,
+                &source,
+                target,
+                SUPERSEDES,
+                None,
+                None,
+                assertion.clone(),
+            )
+            .await?;
+        }
+        Ok(id)
+    }
+
     /// Create a directed edge: ingest a `prime.edge.created` event (tenant-stamped)
     /// and apply it to the tenant's warm bundle so `neighbors` reflects it without
     /// a re-query. Mirrors the embedded `Prime::add_edge_inner` payload exactly.
@@ -298,8 +335,16 @@ impl HostedPrime {
         let tenant = scoped(tenant)?;
         validate_assertion(assertion.as_ref())?;
         let g = self.cache.get_or_hydrate(tenant).await?;
-        let typed = g.schema.kind(tenant, SchemaKind::Edge, relation).is_some()
+        // A supersedes edge always needs both ends in this tenant's bundle:
+        // that bundle is the tenant boundary, so this is the cross-tenant check.
+        let typed = relation == SUPERSEDES
+            || g.schema.kind(tenant, SchemaKind::Edge, relation).is_some()
             || g.schema.enforcement(tenant) == EnforcementMode::Strict;
+        if relation == SUPERSEDES && source == target {
+            return Err(AllSourceError::ValidationError(format!(
+                "{source} cannot supersede itself"
+            )));
+        }
         if typed {
             for end in [source, target] {
                 if !g.node_state.is_live(end) {
@@ -829,18 +874,84 @@ impl HostedPrime {
         query_vector: Vec<f32>,
         top_k: usize,
     ) -> Result<Vec<(Node, f64)>> {
+        Ok(self
+            .recall_scored(tenant, &query_vector, top_k, false)
+            .await?
+            .into_iter()
+            .map(|sn| (sn.node, sn.score))
+            .collect())
+    }
+
+    /// [`recall`](Self::recall) with supersession visible: a node another
+    /// live node supersedes gives way to its replacement (see
+    /// [`supersede::resolve`]), or with `include_superseded` stays and names
+    /// it in `superseded_by`.
+    #[cfg(feature = "prime-recall")]
+    #[cfg(feature = "prime-vectors")]
+    pub async fn recall_scored(
+        &self,
+        tenant: &str,
+        query_vector: &[f32],
+        top_k: usize,
+        include_superseded: bool,
+    ) -> Result<Vec<crate::prime::types::ScoredNode>> {
+        use crate::prime::types::{ScoreComponents, ScoredNode};
+        use std::collections::HashMap;
+
         let g = self.tenant_graph(tenant).await?;
 
-        let hits = g.vector_index.search(&query_vector, top_k);
-        let mut out = Vec::with_capacity(hits.len());
-        for hit in hits {
+        let mut scored: HashMap<String, ScoredNode> = HashMap::new();
+        for hit in g.vector_index.search(query_vector, top_k) {
             // Vector entity_id is `vec:{graph_entity_id}` — strip the prefix to
             // recover the node's entity id (mirrors facade recall).
             let graph_id = hit.entity_id.strip_prefix("vec:").unwrap_or(&hit.entity_id);
             if let Some(node) = g.node_state.get_node(graph_id).filter(|n| !n.deleted) {
                 let similarity = 1.0 - f64::from(hit.distance);
-                out.push((node, similarity));
+                scored.insert(
+                    graph_id.to_string(),
+                    ScoredNode {
+                        node,
+                        score: similarity,
+                        depth: 0,
+                        components: ScoreComponents {
+                            similarity,
+                            proximity: 1.0,
+                            recency: 0.0,
+                        },
+                        supersedes: Vec::new(),
+                        superseded_by: Vec::new(),
+                    },
+                );
             }
+        }
+
+        let index = supersede::SupersedeIndex::walk(scored.keys(), |id| {
+            g.reverse_index
+                .incoming(id)
+                .into_iter()
+                .filter(|e| e.relation == SUPERSEDES)
+                .map(|e| e.peer)
+                .collect()
+        });
+        let visible: HashMap<String, Node> = index
+            .reachable(scored.keys())
+            .into_iter()
+            .filter_map(|id| {
+                let node = g.node_state.get_node(&id).filter(|n| !n.deleted)?;
+                Some((id, node))
+            })
+            .collect();
+        supersede::resolve(&mut scored, &index, &visible, include_superseded);
+
+        let mut out: Vec<ScoredNode> = scored.into_values().collect();
+        out.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.node.id.as_str().cmp(b.node.id.as_str()))
+        });
+        if !include_superseded {
+            out.truncate(top_k);
         }
         Ok(out)
     }

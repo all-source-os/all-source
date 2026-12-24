@@ -74,6 +74,7 @@ Index of the live documents under `docs/`. Archived material is listed in [ARCHI
 - [ADR-019](adr/019-compile-time-edition-gating.md): edition gating at compile time, not at runtime.
 - [ADR-020](adr/020-prime-stateless-over-core.md): Prime as a stateless engine over Core.
 - [ADR-021](adr/021-views-folded-by-query-service.md): views folded by the Query Service and stored in Core.
+- [ADR-028](adr/028-prime-supersedes-edges.md): Prime recall replaces a node with the newer node that `supersedes` it.
 
 ### Decisions
 

@@ -42,8 +42,11 @@ pub mod recall;
 #[cfg(all(test, feature = "prime-vectors"))]
 mod recall_degradation_tests;
 #[cfg(all(test, feature = "prime-vectors"))]
+mod recall_supersede_tests;
+#[cfg(all(test, feature = "prime-vectors"))]
 mod recall_type_filter_tests;
 pub mod schema;
+pub mod supersede;
 pub mod sync;
 pub mod temporal;
 #[cfg(feature = "prime-recall")]
@@ -61,6 +64,7 @@ pub use facade::{ConversationScope, Prime};
 pub use http_core::HttpCore;
 pub use path::{GraphPath, HopDirection, PathHop};
 pub use schema::{EnforcementMode, SchemaEntry, SchemaKind, Violation};
+pub use supersede::SUPERSEDES;
 pub use types::{
     Direction, Edge, EdgeId, EntityId, GraphDiff, HistoryEntry, Node, NodeId, PrimeStats, SubGraph,
     edge_entity_id, event_types, node_entity_id,

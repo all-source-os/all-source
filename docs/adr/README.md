@@ -33,6 +33,7 @@ This directory contains Architecture Decision Records (ADRs) documenting signifi
 | [025](025-off-site-core-backup.md) | Off-Site Storage Backups of Hosted Core | Accepted; off in hosted production | 2026-12-16 | unreleased |
 | [026](026-approval-gated-signing.md) | Approval-Gated Signing in Core's KMS | Proposed | 2026-12-16 | unreleased |
 | [027](027-posthog-growth-engine.md) | PostHog as the Growth Instrument, Fed by a Core Outbox | Accepted, implemented and deployed | 2026-12-18 | 2026-12-19 (control plane v157+, allsource-web v53) |
+| [028](028-prime-supersedes-edges.md) | Prime Recall Honours Explicit `supersedes` Edges | Accepted, implemented | 2026-12-24 | unreleased |
 
 ## Format
 

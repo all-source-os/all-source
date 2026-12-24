@@ -389,3 +389,94 @@ async fn a_second_instance_with_a_warm_bundle_sees_nodes_and_kinds_written_by_th
         .unwrap_err();
     assert!(err.to_string().contains("kind changed"), "{err}");
 }
+
+#[cfg(feature = "prime-vectors")]
+#[tokio::test]
+async fn hosted_recall_answers_with_the_superseding_node() {
+    let server = empty_core().await;
+    let h = hosted(&server);
+    let mut old = Vec::new();
+    for i in 0..5u8 {
+        let id = h
+            .add_node(
+                "t",
+                "note",
+                json!({ "name": format!("we use mysql ({i})") }),
+            )
+            .await
+            .unwrap();
+        let entity = node_entity_id("note", id.as_str());
+        h.embed("t", &entity, vec![1.0, 0.01 * f32::from(i), 0.0, 0.0], None)
+            .await
+            .unwrap();
+        old.push(entity);
+    }
+    let new = h
+        .add_node_superseding(
+            "t",
+            "note",
+            json!({ "name": "from 2027 we're on postgres" }),
+            None,
+            &old,
+        )
+        .await
+        .unwrap();
+    let new = node_entity_id("note", new.as_str());
+    h.embed("t", &new, vec![0.4, 0.9, 0.0, 0.0], None)
+        .await
+        .unwrap();
+
+    let got = h
+        .recall_scored("t", &[1.0, 0.0, 0.0, 0.0], 5, false)
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(node_entity_id("note", got[0].node.id.as_str()), new);
+    assert_eq!(got[0].supersedes.len(), 5);
+
+    let history = h
+        .recall_scored("t", &[1.0, 0.0, 0.0, 0.0], 5, true)
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 6);
+    assert!(
+        history
+            .iter()
+            .filter(|sn| node_entity_id("note", sn.node.id.as_str()) != new)
+            .all(|sn| sn.superseded_by == vec![new.clone()])
+    );
+}
+
+#[tokio::test]
+async fn hosted_refuses_to_supersede_another_tenants_node() {
+    let server = empty_core().await;
+    let h = hosted(&server);
+    let theirs = h
+        .add_node("tenant-a", "note", json!({ "name": "we use mysql" }))
+        .await
+        .unwrap();
+    let theirs = node_entity_id("note", theirs.as_str());
+
+    let refused = h
+        .add_node_superseding(
+            "tenant-b",
+            "note",
+            json!({ "name": "we're on postgres" }),
+            None,
+            std::slice::from_ref(&theirs),
+        )
+        .await;
+    assert!(refused.is_err());
+    assert!(h.search("tenant-b", "note").await.unwrap().is_empty());
+
+    let mine = h
+        .add_node("tenant-b", "note", json!({ "name": "we're on postgres" }))
+        .await
+        .unwrap();
+    let mine = node_entity_id("note", mine.as_str());
+    assert!(
+        h.add_edge("tenant-b", &mine, &theirs, SUPERSEDES, None)
+            .await
+            .is_err()
+    );
+}

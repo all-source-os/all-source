@@ -642,7 +642,7 @@ async fn update_of_a_missing_node_is_refused() {
     );
 }
 
-/// ChatGPT's connector review flags descriptions that prescribe when a tool
+/// `ChatGPT`'s connector review flags descriptions that prescribe when a tool
 /// must be called or what to pair it with as "Suspicious Instruction" and
 /// asks the user before every write. Descriptions state what a tool does.
 #[test]
@@ -661,13 +661,13 @@ fn tool_descriptions_do_not_prescribe_when_to_call() {
         match v {
             Value::Object(map) => {
                 for (k, child) in map {
-                    if k == "description" {
-                        if let Some(text) = child.as_str() {
-                            let lower = text.to_lowercase();
-                            for phrase in STEERING {
-                                if lower.contains(phrase) {
-                                    hits.push(format!("{path}: {phrase}"));
-                                }
+                    if k == "description"
+                        && let Some(text) = child.as_str()
+                    {
+                        let lower = text.to_lowercase();
+                        for phrase in STEERING {
+                            if lower.contains(phrase) {
+                                hits.push(format!("{path}: {phrase}"));
                             }
                         }
                     }
@@ -686,5 +686,89 @@ fn tool_descriptions_do_not_prescribe_when_to_call() {
     let mut hits = Vec::new();
     walk(&tool_definitions(), "tools", &mut hits);
     walk(&replica_tool_definitions(), "replica", &mut hits);
-    assert!(hits.is_empty(), "steering wording in tool descriptions: {hits:#?}");
+    assert!(
+        hits.is_empty(),
+        "steering wording in tool descriptions: {hits:#?}"
+    );
+}
+
+#[tokio::test]
+async fn add_node_supersedes_and_recall_returns_the_replacement() {
+    let e = Embedded::new().await;
+    let old = e
+        .call(
+            "prime_add_node",
+            json!({ "type": "note", "properties": { "name": "we use mysql" } }),
+        )
+        .await;
+    let old_id = ok(&old)["entity_id"].as_str().unwrap().to_string();
+    e.prime
+        .embed(&old_id, None, vec![1.0, 0.0, 0.0, 0.0])
+        .await
+        .unwrap();
+
+    let new = e
+        .call(
+            "prime_add_node",
+            json!({
+                "type": "note",
+                "properties": { "name": "from 2027 we're on postgres" },
+                "supersedes": [old_id],
+            }),
+        )
+        .await;
+    let new = ok(&new);
+    assert_eq!(new["supersedes"], json!([old_id]));
+    assert!(
+        new.get("similar").is_some() || new.get("similar_unavailable").is_some(),
+        "{new}"
+    );
+    let new_id = new["entity_id"].as_str().unwrap().to_string();
+    e.prime
+        .embed(&new_id, None, vec![0.4, 0.9, 0.0, 0.0])
+        .await
+        .unwrap();
+
+    let recalled = ok(&e
+        .call(
+            "prime_recall",
+            json!({ "vector": [1.0, 0.0, 0.0, 0.0], "depth": 0 }),
+        )
+        .await);
+    let rows = recalled["nodes"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{recalled}");
+    assert_eq!(rows[0]["supersedes"], json!([old_id]));
+
+    let history = ok(&e
+        .call(
+            "prime_recall",
+            json!({ "vector": [1.0, 0.0, 0.0, 0.0], "depth": 0, "include_superseded": true }),
+        )
+        .await);
+    let rows = history["nodes"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{history}");
+    assert!(
+        rows.iter()
+            .any(|r| r["superseded_by"] == json!([new_id.clone()]))
+    );
+}
+
+#[tokio::test]
+async fn add_node_refuses_a_malformed_or_missing_supersedes_target() {
+    let e = Embedded::new().await;
+    let bad = e
+        .call(
+            "prime_add_node",
+            json!({ "type": "note", "properties": {}, "supersedes": "node:note:x" }),
+        )
+        .await;
+    assert_eq!(bad["isError"], json!(true));
+    let missing = e
+        .call(
+            "prime_add_node",
+            json!({ "type": "note", "properties": {}, "supersedes": ["node:note:missing"] }),
+        )
+        .await;
+    assert_eq!(missing["isError"], json!(true));
+    assert!(e.prime.nodes_by_type("note").is_empty());
 }

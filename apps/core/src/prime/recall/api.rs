@@ -21,6 +21,7 @@ use crate::{
             AdjacencyListProjection, CrossDomainProjection, DomainIndexProjection,
             GraphStatsProjection, NodeStateProjection,
         },
+        supersede::{SUPERSEDES, SupersedeIndex},
         temporal,
         types::{AsOf, Edge, EdgeId, Node, NodeId, PrimeStats, node_entity_id},
     },
@@ -275,6 +276,23 @@ impl RecallEngine {
                 all_nodes
             };
 
+            // A node a live node supersedes is history, not context.
+            if let Some(ref adjacency) = self.adjacency {
+                let edges = adjacency.all_edges();
+                let index = SupersedeIndex::from_edges(
+                    edges
+                        .iter()
+                        .filter(|(_, e)| e.relation == SUPERSEDES)
+                        .map(|(source, e)| (source.as_str(), e.peer.as_str())),
+                );
+                let live = |id: &str| node_state.is_live(id);
+                candidate_nodes.retain(|n| {
+                    index
+                        .heads(&node_entity_id(&n.node_type, n.id.as_str()), &live)
+                        .is_empty()
+                });
+            }
+
             // Sort by updated_at descending, take most recent 20
             candidate_nodes.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
             candidate_nodes.truncate(20);
@@ -349,10 +367,30 @@ impl RecallEngine {
                     .is_some_and(|id| id == conv_id)
             });
         }
+        let live = temporal::live_edges_at(core, at).await?;
+        let supersedes: Vec<_> = live.iter().filter(|e| e.relation == SUPERSEDES).collect();
+        if !supersedes.is_empty() {
+            let mut existing = std::collections::HashSet::new();
+            for edge in &supersedes {
+                if temporal::node_at(core, &edge.source, at).await?.is_some() {
+                    existing.insert(edge.source.as_str());
+                }
+            }
+            let index = SupersedeIndex::from_edges(
+                supersedes
+                    .iter()
+                    .map(|e| (e.source.as_str(), e.target.as_str())),
+            );
+            let visible = |id: &str| existing.contains(id);
+            candidates.retain(|n| {
+                index
+                    .heads(&node_entity_id(&n.node_type, n.id.as_str()), &visible)
+                    .is_empty()
+            });
+        }
         candidates.sort_by_key(|n| std::cmp::Reverse(n.recency_instant()));
         candidates.truncate(20);
 
-        let live = temporal::live_edges_at(core, at).await?;
         for node in &candidates {
             let entity_id = node_entity_id(&node.node_type, node.id.as_str());
             for edge in live.iter().filter(|e| e.source == entity_id) {

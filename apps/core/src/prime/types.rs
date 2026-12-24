@@ -299,6 +299,9 @@ pub struct RecallQuery {
     pub similarity_weight: f64,
     /// Weight for graph proximity (0.0–1.0).
     pub proximity_weight: f64,
+    /// Return nodes a newer node `supersedes`, marked with `superseded_by`,
+    /// instead of dropping them. Off by default: a replaced fact is history.
+    pub include_superseded: bool,
 }
 
 impl Default for RecallQuery {
@@ -313,6 +316,7 @@ impl Default for RecallQuery {
             recency_weight: 0.2,
             similarity_weight: 0.5,
             proximity_weight: 0.3,
+            include_superseded: false,
         }
     }
 }
@@ -332,6 +336,23 @@ pub struct ScoredNode {
     pub score: f64,
     pub depth: usize,
     pub components: ScoreComponents,
+    /// Entity ids of the recalled nodes this one replaces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supersedes: Vec<String>,
+    /// Entity ids of the current nodes that replace this one. Non-empty only
+    /// when the query set `include_superseded`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub superseded_by: Vec<String>,
+}
+
+/// An existing node close to one being written, so the writer can decide
+/// whether the new node replaces it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimilarNode {
+    pub entity_id: String,
+    /// The node's name, or the start of its embedded text.
+    pub text: String,
+    pub similarity: f64,
 }
 
 /// What actually drove a recall's ranking.

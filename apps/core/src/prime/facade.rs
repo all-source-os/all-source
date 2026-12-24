@@ -37,6 +37,7 @@ use super::{
         DEFAULT_TENANT, ENFORCEMENT_SET, EnforcementMode, ProjectionLookup, SCHEMA_REGISTERED,
         SchemaEntry, SchemaKind, SchemaProjection, WriteCheck,
     },
+    supersede::{self, SUPERSEDES},
     temporal,
     types::{
         AsOf, Direction, Edge, EdgeId, Node, NodeId, PrimeStats, edge_entity_id, event_types,
@@ -603,6 +604,57 @@ impl Prime {
             .await
     }
 
+    /// Create a node that replaces `supersedes` (entity ids of live nodes):
+    /// each gets a [`SUPERSEDES`] edge from the new node, and recall then
+    /// answers with the new node instead of them. Every target is checked
+    /// before anything is written, so a refused write creates nothing.
+    pub async fn add_node_superseding(
+        &self,
+        node_type: &str,
+        properties: serde_json::Value,
+        assertion: Option<Assertion>,
+        valid_from: Option<DateTime<Utc>>,
+        supersedes: &[String],
+    ) -> PrimeResult<NodeId> {
+        let tenant = properties.get("tenant_id").and_then(Value::as_str);
+        for target in supersedes {
+            self.check_supersedes_target(tenant, target)?;
+        }
+        let id = self
+            .add_node_inner(node_type, properties, assertion.clone(), None, valid_from)
+            .await?;
+        let source = node_entity_id(node_type, id.as_str());
+        for target in supersedes {
+            self.add_edge_inner(
+                &source,
+                target,
+                SUPERSEDES,
+                None,
+                None,
+                assertion.clone(),
+                None,
+            )
+            .await?;
+        }
+        Ok(id)
+    }
+
+    /// A node of tenant `tenant` may supersede `target` only when `target` is
+    /// live and stamped with the same tenant. Refused rather than skipped: a
+    /// caller that named a node expects it replaced.
+    fn check_supersedes_target(&self, tenant: Option<&str>, target: &str) -> PrimeResult<()> {
+        let node = self
+            .get_node(target)
+            .ok_or_else(|| PrimeError::NodeNotFound(target.to_string()))?;
+        let target_tenant = node.properties.get("tenant_id").and_then(Value::as_str);
+        if target_tenant != tenant {
+            return Err(PrimeError::ValidationFailed(format!(
+                "cannot supersede {target}: it belongs to a different tenant"
+            )));
+        }
+        Ok(())
+    }
+
     async fn add_node_inner(
         &self,
         node_type: &str,
@@ -1097,6 +1149,17 @@ impl Prime {
         if !self.node_state.is_live(target) {
             return Err(PrimeError::NodeNotFound(target.to_string()));
         }
+        if relation == SUPERSEDES {
+            if source == target {
+                return Err(PrimeError::ValidationFailed(format!(
+                    "{source} cannot supersede itself"
+                )));
+            }
+            let tenant = self
+                .get_node(source)
+                .and_then(|n| n.properties.get("tenant_id")?.as_str().map(str::to_owned));
+            self.check_supersedes_target(tenant.as_deref(), target)?;
+        }
 
         let _gate = if self.contradiction.is_exclusive(relation) {
             Some(self.exclusive_edge_gate.lock().await)
@@ -1394,6 +1457,14 @@ impl Prime {
             .expect("embedder was just set or already initialized"))
     }
 
+    /// Whether the embedder is already loaded, so [`Self::embed_text`] will
+    /// not fetch a model first. A write path that only wants an optional
+    /// hint checks this rather than block on a first-use download.
+    #[cfg(feature = "prime-vectors")]
+    pub fn embedder_loaded(&self) -> bool {
+        self.embedder.get().is_some()
+    }
+
     /// Convert text to an embedding vector using the in-process embedder.
     ///
     /// Lets MCP/HTTP callers that only have text supply vector-based tools
@@ -1505,6 +1576,53 @@ impl Prime {
             self.vector_index
                 .search_prefix(query, top_k, &entity_prefix),
         )
+    }
+
+    /// Live nodes of `node_type` nearest to `vector`, at least `min_similarity`
+    /// alike, best first. `tenant` scopes as recall does; `exclude` drops the
+    /// node being written. A writer reads these to decide what its new node
+    /// supersedes, so nothing here judges whether they conflict.
+    #[cfg(feature = "prime-vectors")]
+    pub fn similar_nodes(
+        &self,
+        node_type: &str,
+        vector: &[f32],
+        tenant: Option<&str>,
+        exclude: Option<&str>,
+        limit: usize,
+        min_similarity: f64,
+    ) -> Vec<super::types::SimilarNode> {
+        // Over-fetch: excluded, deleted and other tenants' hits are dropped below.
+        let fetch = limit.saturating_mul(4).saturating_add(1);
+        self.vector_search_prefix(vector, fetch, &node_entity_id(node_type, ""))
+            .into_iter()
+            .filter(|hit| hit.score >= min_similarity)
+            .filter_map(|hit| {
+                let entity_id = hit.id.strip_prefix("vec:").unwrap_or(&hit.id).to_string();
+                if exclude == Some(entity_id.as_str()) {
+                    return None;
+                }
+                let node = self.get_node(&entity_id)?;
+                if !Self::node_in_tenant(&node, tenant) {
+                    return None;
+                }
+                let text = node
+                    .properties
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or(hit.text)
+                    .unwrap_or_else(|| {
+                        super::vectors::node_text(&node.node_type, &node.properties)
+                    });
+                Some(super::types::SimilarNode {
+                    entity_id,
+                    text: text.chars().take(160).collect(),
+                    similarity: hit.score,
+                })
+            })
+            .take(limit)
+            .collect()
     }
 
     #[cfg(feature = "prime-vectors")]
@@ -1803,6 +1921,8 @@ impl Prime {
                             score,
                             depth: 0,
                             components,
+                            supersedes: Vec::new(),
+                            superseded_by: Vec::new(),
                         },
                     );
                 }
@@ -1867,6 +1987,8 @@ impl Prime {
                         score,
                         depth: 0,
                         components,
+                        supersedes: Vec::new(),
+                        superseded_by: Vec::new(),
                     },
                 );
             }
@@ -1911,11 +2033,18 @@ impl Prime {
                             score,
                             depth,
                             components,
+                            supersedes: Vec::new(),
+                            superseded_by: Vec::new(),
                         },
                     );
                 }
             }
         }
+
+        // Step 3: a node a visible newer node supersedes gives way to it. Runs
+        // after expansion so a replacement reached only through the graph is
+        // still lifted to the score of what it replaced.
+        self.resolve_supersession(&mut scored, &query, at).await?;
 
         // Sort by score descending
         let mut nodes: Vec<ScoredNode> = scored.into_values().collect();
@@ -2519,6 +2648,54 @@ impl Prime {
             }
         }
         Ok(nodes)
+    }
+
+    /// Apply [`supersede::resolve`] to recall's candidates, reading
+    /// `supersedes` edges live or as they stood at `at`. A replacement must
+    /// pass the query's tenant and type filters to stand in for a node.
+    #[cfg(feature = "prime-vectors")]
+    async fn resolve_supersession(
+        &self,
+        scored: &mut std::collections::HashMap<String, super::types::ScoredNode>,
+        query: &super::types::RecallQuery,
+        at: Option<AsOf>,
+    ) -> PrimeResult<()> {
+        let index = match at {
+            None => supersede::SupersedeIndex::walk(scored.keys(), |id| {
+                self.reverse_index
+                    .incoming(id)
+                    .into_iter()
+                    .filter(|e| e.relation == SUPERSEDES)
+                    .map(|e| e.peer)
+                    .collect()
+            }),
+            Some(at) => {
+                let edges = temporal::live_edges_at(&*self.core, at).await?;
+                supersede::SupersedeIndex::from_edges(
+                    edges
+                        .iter()
+                        .filter(|e| e.relation == SUPERSEDES)
+                        .map(|e| (e.source.as_str(), e.target.as_str())),
+                )
+            }
+        };
+        if index.is_empty() {
+            return Ok(());
+        }
+        let mut visible = std::collections::HashMap::new();
+        for id in index.reachable(scored.keys()) {
+            if let Some(node) = self.recall_node(&id, at).await?
+                && Self::node_in_tenant(&node, query.tenant.as_deref())
+                && query
+                    .node_type
+                    .as_deref()
+                    .is_none_or(|nt| node.node_type == nt)
+            {
+                visible.insert(id, node);
+            }
+        }
+        supersede::resolve(scored, &index, &visible, query.include_superseded);
+        Ok(())
     }
 
     /// Nodes within `depth` hops of `entity_id`, both directions, as recall

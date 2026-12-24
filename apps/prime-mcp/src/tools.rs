@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use allsource_core::prime::{
     Direction, Prime, PrimeResult,
     recall::RecallEngine,
-    types::{AsOf, RecallQuery, RecallResult, Retrieval},
+    types::{AsOf, RecallQuery, RecallResult, Retrieval, ScoredNode},
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -222,20 +222,21 @@ fn base_tool_definitions() -> Value {
         // ─── Graph CRUD ─────────────────────────────────────────────
         {
             "name": "prime_add_node",
-            "description": "Create a node in the knowledge graph: a fact, an entity or a concept. A 'domain' property groups the node with related knowledge in the compressed index. The server embeds new nodes for semantic recall in the background; prime_embed sets the text or vector explicitly, and prime_add_edge connects the node to others.",
+            "description": "Create a node in the knowledge graph: a fact, an entity or a concept. A 'domain' property groups the node with related knowledge in the compressed index. The server embeds new nodes for semantic recall in the background; prime_embed sets the text or vector explicitly, and prime_add_edge connects the node to others. When the new fact replaces older ones, name them in 'supersedes'. The result lists 'similar': the nearest existing nodes of the same type (entity_id, text, similarity). If the new node replaces any of them, call prime_add_edge with relation 'supersedes' from the new node to each, so recall stops returning the stale fact.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "type": { "type": "string", "description": "Node type: 'person', 'concept', 'project', 'metric', 'decision', 'event', 'insight'" },
                     "properties": { "type": "object", "description": "Node data. 'name' labels the node in search results and 'domain' groups it in the index. Example: {\"name\": \"Alice\", \"role\": \"engineer\", \"domain\": \"engineering\"}" },
-                    "valid_from": { "type": "string", "description": "Optional RFC 3339 instant the node became true in the world (VALID time). Omit for a fact true from now. Set it for something that was already true before you recorded it. This does not change when it was recorded." }
+                    "valid_from": { "type": "string", "description": "Optional RFC 3339 instant the node became true in the world (VALID time). Omit for a fact true from now. Set it for something that was already true before you recorded it. This does not change when it was recorded." },
+                    "supersedes": { "type": "array", "items": { "type": "string" }, "description": "Optional entity_ids of existing nodes this one replaces (an older value of the same fact). Each gets a 'supersedes' edge from the new node, and recall returns the new node instead of them. Nodes of another tenant, or missing ones, are refused and nothing is written." }
                 },
                 "required": ["type", "properties"]
             }
         },
         {
             "name": "prime_add_edge",
-            "description": "Create a directed relationship between two nodes. Use when you discover how entities connect: causes, depends_on, works_on, impacts, requires. Cross-domain edges (connecting nodes in different domains) are especially valuable — they power the compressed index's cross-reference section. Here 'source' is the source node; the assertion source goes in 'assertion_source'.",
+            "description": "Create a directed relationship between two nodes. Use when you discover how entities connect: causes, depends_on, works_on, impacts, requires. Cross-domain edges (connecting nodes in different domains) are especially valuable — they power the compressed index's cross-reference section. Relation 'supersedes' (source = the newer node, target = the node it replaces) retires a stale fact: recall returns the source instead of the target; both must belong to the same tenant. Here 'source' is the source node; the assertion source goes in 'assertion_source'.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -399,7 +400,7 @@ fn base_tool_definitions() -> Value {
         },
         {
             "name": "prime_recall",
-            "description": "Hybrid recall: vectors + graph + temporal recency. Your PRIMARY tool for 'what do I know about X?' questions. Finds semantically similar facts via embedding, then expands through graph connections to discover related context. Supply 'text' alone and the server embeds it in-process via fastembed (AllMiniLML6V2, 384 dims) — no client-side embedding model required. Supply 'vector' if you already have a precomputed query embedding. Set depth=0 for vector-only, depth=1+ to include graph neighbors. Every result names its 'retrieval' mode: 'semantic' means vectors ranked it, 'lexical' means the embedder was unavailable and text was matched against node properties instead, 'type_scan' means nothing matched and these are the most recent nodes of the type. A 'degraded' field appears with the reason whenever the answer is not semantic — keep using this tool, do NOT fall back to prime_search. For cross-domain questions, use prime_context instead (it adds the compressed index).",
+            "description": "Hybrid recall: vectors + graph + temporal recency. Your PRIMARY tool for 'what do I know about X?' questions. Finds semantically similar facts via embedding, then expands through graph connections to discover related context. Supply 'text' alone and the server embeds it in-process via fastembed (AllMiniLML6V2, 384 dims) — no client-side embedding model required. Supply 'vector' if you already have a precomputed query embedding. Set depth=0 for vector-only, depth=1+ to include graph neighbors. Every result names its 'retrieval' mode: 'semantic' means vectors ranked it, 'lexical' means the embedder was unavailable and text was matched against node properties instead, 'type_scan' means nothing matched and these are the most recent nodes of the type. A 'degraded' field appears with the reason whenever the answer is not semantic — keep using this tool, do NOT fall back to prime_search. A node another node 'supersedes' is replaced by it in the results; set include_superseded for the history. For cross-domain questions, use prime_context instead (it adds the compressed index).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -410,7 +411,8 @@ fn base_tool_definitions() -> Value {
                     "depth": { "type": "integer", "description": "Graph expansion hops from vector matches (0=vector-only, 1+=include neighbors, default: 1)" },
                     "top_k": { "type": "integer", "description": "Max results (default: 10)" },
                     "as_of": { "type": "string", "description": "RFC 3339 instant on the RECORD axis: rank the graph as Prime had filed it by then (what was believed at that time). Vector matches are not time-travelled; the nodes and graph expansion are." },
-                    "as_of_valid": { "type": "string", "description": "RFC 3339 instant on the VALID axis: rank the graph as it was in the world at that time, applying corrections filed later where they apply to that time. Alone, it means what was true at that instant as known now. Combines with 'as_of'." }
+                    "as_of_valid": { "type": "string", "description": "RFC 3339 instant on the VALID axis: rank the graph as it was in the world at that time, applying corrections filed later where they apply to that time. Alone, it means what was true at that instant as known now. Combines with 'as_of'." },
+                    "include_superseded": { "type": "boolean", "description": "Also return nodes a newer node supersedes, each naming its replacement in 'superseded_by' (default: false, which returns only the replacement, with the nodes it replaced in 'supersedes')." }
                 }
             }
         },
@@ -1033,16 +1035,97 @@ async fn call_add_node(prime: &Prime, args: &Value) -> Value {
         Err(e) => return tool_error(&e),
     };
 
+    let supersedes = match supersedes_arg(args) {
+        Ok(s) => s,
+        Err(e) => return tool_error(&e),
+    };
+    let text = allsource_core::prime::vectors::node_text(node_type, &properties);
+    let tenant = properties
+        .get("tenant_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+
     match prime
-        .add_node_asserted_valid(node_type, properties, assertion, valid_from)
+        .add_node_superseding(node_type, properties, assertion, valid_from, &supersedes)
         .await
     {
         Ok(id) => {
             let entity_id = allsource_core::prime::EntityId::node(node_type, id.as_str()).to_wire();
-            tool_result(json!({ "node_id": id.as_str(), "entity_id": entity_id }))
+            let mut out = json!({ "node_id": id.as_str(), "entity_id": entity_id });
+            if !supersedes.is_empty() {
+                out["supersedes"] = json!(supersedes);
+            }
+            // The hint must not block the write on a first-use model fetch;
+            // the background back-fill loads the embedder soon after start.
+            let vector = if prime.embedder_loaded() {
+                prime.embed_text(&text).map_err(|e| e.to_string())
+            } else {
+                Err("embedding model not loaded yet".to_string())
+            };
+            match vector {
+                Ok(vector) => {
+                    let similar: Vec<_> = prime
+                        .similar_nodes(
+                            node_type,
+                            &vector,
+                            tenant.as_deref(),
+                            Some(&entity_id),
+                            SIMILAR_LIMIT + supersedes.len(),
+                            SIMILAR_MIN,
+                        )
+                        .into_iter()
+                        .filter(|s| !supersedes.contains(&s.entity_id))
+                        .take(SIMILAR_LIMIT)
+                        .collect();
+                    if !similar.is_empty() {
+                        out["similar"] = json!(similar);
+                        out["similar_hint"] = json!(SIMILAR_HINT);
+                    }
+                }
+                Err(e) => out["similar_unavailable"] = json!(e),
+            }
+            tool_result(out)
         }
         Err(e) => tool_error(&crate::contract::prime_error_text(&e)),
     }
+}
+
+/// Nearest existing nodes `prime_add_node` reports back, and how alike they
+/// must be. The calling agent decides whether the new node replaces them.
+const SIMILAR_LIMIT: usize = 5;
+const SIMILAR_MIN: f64 = 0.5;
+const SIMILAR_HINT: &str = "If the new node replaces any of these (a newer value of the same fact), \
+call prime_add_edge with source=<new entity_id>, target=<old entity_id>, relation='supersedes'. \
+Recall then answers with the new node instead of the old one.";
+
+/// The optional `supersedes` argument: entity ids of nodes the new one replaces.
+pub(crate) fn supersedes_arg(args: &Value) -> Result<Vec<String>, String> {
+    match args.get("supersedes") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| {
+                v.as_str().map(str::to_owned).ok_or_else(|| {
+                    "'supersedes' must be an array of node entity_ids (strings)".to_string()
+                })
+            })
+            .collect(),
+        Some(_) => Err("'supersedes' must be an array of node entity_ids".to_string()),
+    }
+}
+
+/// A recall row: the node plus its score, depth and supersession links.
+pub(crate) fn scored_row(sn: &ScoredNode, fields: Fields) -> Value {
+    let mut row = node_row(&sn.node, fields);
+    row["score"] = json!(sn.score);
+    row["depth"] = json!(sn.depth);
+    if !sn.supersedes.is_empty() {
+        row["supersedes"] = json!(sn.supersedes);
+    }
+    if !sn.superseded_by.is_empty() {
+        row["superseded_by"] = json!(sn.superseded_by);
+    }
+    row
 }
 
 async fn call_add_edge(prime: &Prime, args: &Value) -> Value {
@@ -1619,6 +1702,10 @@ async fn call_recall(prime: &Prime, args: &Value) -> Value {
             .get("top_k")
             .and_then(Value::as_u64)
             .map_or(10, |v| v as usize),
+        include_superseded: args
+            .get("include_superseded")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         ..RecallQuery::default()
     };
 
@@ -1628,12 +1715,7 @@ async fn call_recall(prime: &Prime, args: &Value) -> Value {
             let nodes_json: Vec<Value> = result
                 .nodes
                 .iter()
-                .map(|sn| {
-                    let mut row = node_row(&sn.node, fields);
-                    row["score"] = json!(sn.score);
-                    row["depth"] = json!(sn.depth);
-                    row
-                })
+                .map(|sn| scored_row(sn, fields))
                 .collect();
             let vectors_json: Vec<Value> = result
                 .vectors
@@ -1767,12 +1849,7 @@ async fn call_context(prime: &Prime, recall: &RecallEngine, args: &Value) -> Val
                         let n: Vec<Value> = result
                             .nodes
                             .iter()
-                            .map(|sn| {
-                                let mut row = node_row(&sn.node, Fields::Full);
-                                row["score"] = json!(sn.score);
-                                row["depth"] = json!(sn.depth);
-                                row
-                            })
+                            .map(|sn| scored_row(sn, Fields::Full))
                             .collect();
                         (Value::Array(v), Value::Array(n))
                     }

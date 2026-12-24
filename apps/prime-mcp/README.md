@@ -54,8 +54,8 @@ Restart Claude Desktop. You now have 23 `prime_*` tools, including:
 
 | Tool | Description |
 |------|-------------|
-| `prime_add_node` | Create a node (person, concept, project...) |
-| `prime_add_edge` | Create a relationship between nodes |
+| `prime_add_node` | Create a node (person, concept, project...); `supersedes` retires older nodes, and the result lists `similar` existing nodes |
+| `prime_add_edge` | Create a relationship between nodes; relation `supersedes` makes recall return the source instead of the target ([ADR-028](../../docs/adr/028-prime-supersedes-edges.md)) |
 | `prime_neighbors` | Find connected nodes (1-hop or multi-hop BFS) |
 | `prime_search` | Find nodes by type |
 | `prime_shortest_path` | Find shortest path between two nodes, with each hop's relation and direction (`direction`: `both` by default, `outgoing`, `incoming`) |
