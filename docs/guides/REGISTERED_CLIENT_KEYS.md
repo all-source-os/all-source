@@ -105,6 +105,25 @@ operator can do the same through `/api/v1/admin/tenants/:id/client-keys`.
 Wait 30 seconds after registration before the first request. That is the
 gateway's cache TTL.
 
+### From an AI agent (MCP)
+
+An agent connected to the AllSource MCP server can prepare a registration but
+cannot make one. `client_key_propose` takes `client_id`, `scopes` and the public
+JWK; `client_key_source_propose` takes an https `jwks_uri` (section 6). Both
+validate the input, change nothing, and return a `dashboard_url` such as
+`https://all-source.xyz/dashboard/client-keys?propose=…` with an
+`owner_instruction`. The owner opens the link signed in, sees the form filled
+and marked **Proposed by an agent**, and clicks **Register key** or **Add
+source**. The dashboard validates the link again; the Control Plane checks the
+request as for any owner registration.
+
+A JWK with any private member (`d`, `p`, `q`, `dp`, `dq`, `qi`, `oth`, `k`) is
+refused by both the tool and the page, and the tool tells the agent to treat
+that key as exposed. Generate the keypair where the service runs; the private
+key never goes through the agent. `ALLSOURCE_DASHBOARD_URL` points the link at
+another dashboard. Link format: [client-key proposal
+contract](../contracts/client-key-proposal/README.md).
+
 ## 4. Configure the client
 
 Every SDK below signs the assertion itself, reuses it until shortly before it

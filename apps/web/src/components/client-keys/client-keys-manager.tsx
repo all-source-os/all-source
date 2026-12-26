@@ -1,8 +1,8 @@
 "use client";
 
 import { Badge, Button, Card, CardContent, Input, Label, Textarea } from "@allsource/ui";
-import { AlertTriangle, Check, KeyRound, Loader2, Lock, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, Bot, Check, KeyRound, Loader2, Lock, Plus, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import useSWR from "swr";
 import { LoadError } from "@/components/dashboard/load-error";
 import {
@@ -10,8 +10,11 @@ import {
   type ClientKey,
   ClientKeyError,
   HISTORY_BUDGET,
+  type KeyProposal,
   keyState,
   listClientKeys,
+  type Proposal,
+  parseProposal,
   parsePublicJwk,
   type RegisterResult,
   type RevokeResult,
@@ -20,6 +23,8 @@ import {
   sourceLabel,
 } from "@/lib/client-keys";
 import { JwksSourceSettings } from "./jwks-source-settings";
+import { KeypairGuide } from "./keypair-guide";
+import { ProposedBanner } from "./proposed-banner";
 
 export const CLIENT_KEYS_SWR = "/api/client-keys";
 
@@ -35,7 +40,31 @@ function shortKid(kid: string) {
 
 type Revoke = { key: ClientKey; cascade: boolean };
 
-export function ClientKeysManager() {
+type ParsedProposal = { proposal: Proposal | null; error: string };
+
+function readProposal(param?: string | null): ParsedProposal {
+  if (!param) return { proposal: null, error: "" };
+  try {
+    return { proposal: parseProposal(param), error: "" };
+  } catch (err) {
+    return {
+      proposal: null,
+      error: err instanceof Error ? err.message : "The proposal link is damaged.",
+    };
+  }
+}
+
+/** Drops ?propose= so a reload does not fill the form again. */
+function clearProposalParam() {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("propose")) return;
+  url.searchParams.delete("propose");
+  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+}
+
+export function ClientKeysManager({ proposal: proposalParam }: { proposal?: string | null } = {}) {
+  const parsed = useMemo(() => readProposal(proposalParam), [proposalParam]);
   const { data, error, isLoading, mutate } = useSWR(CLIENT_KEYS_SWR, listClientKeys, {
     revalidateOnFocus: false,
     shouldRetryOnError: false,
@@ -126,6 +155,20 @@ export function ClientKeysManager() {
         </Card>
       )}
 
+      {parsed.error && (
+        <Card className="border-destructive/30 bg-destructive/5" role="alert">
+          <CardContent className="flex items-start gap-3 p-4 text-sm">
+            <Bot className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+            <div>
+              <p className="font-medium">The link from your agent was not used</p>
+              <p className="mt-1 text-muted-foreground">
+                {parsed.error} Nothing was filled in or registered.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <KeyList
         keys={keys}
         isLoading={isLoading}
@@ -136,9 +179,19 @@ export function ClientKeysManager() {
         }}
       />
 
-      <RegisterForm onRegistered={() => mutate()} />
+      <RegisterForm
+        proposal={parsed.proposal?.kind === "client_key" ? parsed.proposal : undefined}
+        onRegistered={() => {
+          clearProposalParam();
+          return mutate();
+        }}
+      />
 
-      <JwksSourceSettings onSynced={() => mutate()} />
+      <JwksSourceSettings
+        proposal={parsed.proposal?.kind === "jwks_source" ? parsed.proposal : undefined}
+        onSaved={clearProposalParam}
+        onSynced={() => mutate()}
+      />
 
       {revoke && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -341,10 +394,17 @@ function KeyList({
 
 const DEFAULT_SCOPES = ["events:read"];
 
-function RegisterForm({ onRegistered }: { onRegistered: () => unknown }) {
-  const [clientId, setClientId] = useState("");
-  const [jwkText, setJwkText] = useState("");
-  const [scopes, setScopes] = useState<string[]>(DEFAULT_SCOPES);
+function RegisterForm({
+  proposal,
+  onRegistered,
+}: {
+  proposal?: KeyProposal;
+  onRegistered: () => unknown;
+}) {
+  const [proposed, setProposed] = useState(!!proposal);
+  const [clientId, setClientId] = useState(proposal?.client_id ?? "");
+  const [jwkText, setJwkText] = useState(proposal ? JSON.stringify(proposal.jwk) : "");
+  const [scopes, setScopes] = useState<string[]>(proposal?.scopes ?? DEFAULT_SCOPES);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const [result, setResult] = useState<RegisterResult | null>(null);
@@ -371,6 +431,7 @@ function RegisterForm({ onRegistered }: { onRegistered: () => unknown }) {
       setClientId("");
       setJwkText("");
       setScopes(DEFAULT_SCOPES);
+      setProposed(false);
       await onRegistered();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "The key was not registered. Try again.");
@@ -387,6 +448,18 @@ function RegisterForm({ onRegistered }: { onRegistered: () => unknown }) {
           <Plus className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
           <h2 className="font-semibold">Register a client key</h2>
         </div>
+        {proposed && (
+          <ProposedBanner
+            action="Register key"
+            onDiscard={() => {
+              setProposed(false);
+              setClientId("");
+              setJwkText("");
+              setScopes(DEFAULT_SCOPES);
+            }}
+          />
+        )}
+        <KeypairGuide />
         <div className="space-y-1.5">
           <Label htmlFor="client-key-client-id">Client id</Label>
           <Input
@@ -409,8 +482,10 @@ function RegisterForm({ onRegistered }: { onRegistered: () => unknown }) {
             spellCheck={false}
           />
           <p className="text-xs text-muted-foreground">
-            Paste the public key only. A JWK with the private member{" "}
-            <span className="font-mono">d</span> is refused before it leaves your browser.
+            Paste the public key only. A JWK carrying private key material (
+            <span className="font-mono">d</span>, <span className="font-mono">p</span>,{" "}
+            <span className="font-mono">q</span>, <span className="font-mono">k</span>…) is refused
+            before it leaves your browser.
           </p>
         </div>
         <fieldset className="space-y-1.5">

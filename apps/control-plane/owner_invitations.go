@@ -23,6 +23,7 @@ var errTeamHasAdmin = errors.New("team already has an administrator")
 func (cp *ControlPlane) registerOwnerInvitationRoutes(admin *gin.RouterGroup) {
 	admin.POST("/tenants/:id/owner-invitations", MaxBodySize(4*1024), cp.issueOwnerInvitation)
 	admin.DELETE("/tenants/:id/owner-invitations", cp.withdrawOwnerInvitations)
+	admin.GET("/owner-invitations/candidates", cp.ownerInvitationCandidates)
 }
 
 func (cp *ControlPlane) tenantExists(ctx context.Context, tenant string) (bool, error) {

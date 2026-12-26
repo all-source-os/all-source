@@ -940,6 +940,8 @@ export interface TeamMembersResponse {
   seats_used: number;
   can_manage: boolean;
   current_user_id: string;
+  /** The workspace has no team record, so no administrator; an operator's owner invitation sets one. */
+  needs_owner?: boolean;
 }
 
 export interface InviteMemberRequest {

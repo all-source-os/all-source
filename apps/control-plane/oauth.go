@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 
@@ -342,7 +343,11 @@ func (cp *ControlPlane) OAuthCallback(c *gin.Context) {
 	result, err := cp.completeOAuthSignIn(provider, userInfo, inviteToken)
 	if err != nil {
 		log.Printf("[OAuth] User creation/JWT signing failed: %v", err)
-		c.Redirect(http.StatusFound, redirectTarget+"/login?error=auth_failed")
+		code := "auth_failed"
+		if errors.Is(err, errLegacyWorkspaceUnclaimed) {
+			code = "legacy_workspace_unclaimed"
+		}
+		c.Redirect(http.StatusFound, redirectTarget+"/login?error="+code)
 		return
 	}
 	cp.recordOAuthSignup(c, provider, result, inviteToken, userInfo.Email)

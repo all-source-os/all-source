@@ -633,7 +633,7 @@ func (cp *ControlPlane) completeOAuthSignIn(provider string, identity *providerU
 		}
 		tenantID, isNewUser, err = cp.acceptTeamInvitation(ctx, inviteToken, userID, identity.Email, identity.Name)
 	} else {
-		tenantID, isNewUser, err = cp.oauthWorkspace(ctx, userID, identity.Email, identity.Name)
+		tenantID, isNewUser, err = cp.oauthWorkspace(ctx, userID, identity.Email, identity.Name, identity.EmailVerified)
 	}
 	if err != nil {
 		return nil, err

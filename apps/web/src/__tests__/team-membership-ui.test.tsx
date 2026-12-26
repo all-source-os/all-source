@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { SWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
+import TeamPage from "@/app/dashboard/team/page";
 import { InviteMemberDialog } from "@/components/team/invite-member-dialog";
 import { JoinWorkspace } from "@/components/team/join-workspace";
 import { MemberTable } from "@/components/team/member-table";
@@ -67,4 +69,31 @@ it("submits invitation only in request body and shows join errors", async () => 
     "/api/team/join",
     expect.objectContaining({ body: JSON.stringify({ token: code }) })
   );
+});
+it("explains a workspace with no team administrator instead of failing to load", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      String(url).endsWith("/api/team/members")
+        ? Response.json({
+            members: [],
+            seats_used: 0,
+            seat_limit: null,
+            can_manage: false,
+            current_user_id: "u1",
+            needs_owner: true,
+          })
+        : Response.json({ keys: [] })
+    )
+  );
+  render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <TeamPage />
+    </SWRConfig>
+  );
+  await screen.findByTestId("team-needs-owner");
+  expect(screen.getByText("This workspace has no team administrator yet")).toBeInTheDocument();
+  expect(screen.getByText(/one-time owner invitation/)).toBeInTheDocument();
+  expect(screen.queryByText("Team members could not be loaded")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Invite Member/ })).not.toBeInTheDocument();
 });

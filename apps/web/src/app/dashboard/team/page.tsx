@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Card, CardContent } from "@allsource/ui";
-import { Plus, Users } from "lucide-react";
+import { Lock, Plus, Users } from "lucide-react";
 import { useState } from "react";
 import { LoadError } from "@/components/dashboard/load-error";
 import { AgentKeysSection } from "@/components/team/agent-keys-section";
@@ -17,6 +17,7 @@ export default function TeamPage() {
     seatsUsed,
     canManage,
     currentUserId,
+    needsOwner,
     isLoading,
     error,
     inviteMember,
@@ -89,7 +90,9 @@ export default function TeamPage() {
               <p className="text-base text-muted-foreground">
                 {isLoading || error
                   ? "Membership count unavailable."
-                  : `${seatsUsed} ${seatsUsed === 1 ? "member" : "members"}.`}{" "}
+                  : needsOwner
+                    ? "No members recorded yet."
+                    : `${seatsUsed} ${seatsUsed === 1 ? "member" : "members"}.`}{" "}
                 Team members share this workspace&apos;s event and query quotas.
               </p>
             </div>
@@ -106,6 +109,21 @@ export default function TeamPage() {
       <FadeIn delay={0.3} inView>
         {error ? (
           <LoadError title="Team members could not be loaded" message={error} onRetry={refresh} />
+        ) : needsOwner ? (
+          <Card role="status" data-testid="team-needs-owner">
+            <CardContent className="flex items-start gap-4 p-5">
+              <Lock className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <div>
+                <p className="font-medium">This workspace has no team administrator yet</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Until it has one, nobody can invite members or manage client keys here. A platform
+                  operator sends the workspace owner a one-time owner invitation; the owner pastes
+                  its code under Join a workspace below, signed in with the verified email the
+                  invitation names.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
         ) : (
           <MemberTable
             members={members}

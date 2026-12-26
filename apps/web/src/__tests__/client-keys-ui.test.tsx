@@ -159,7 +159,7 @@ it("registers a public JWK and shows the returned kid; refuses a private JWK loc
     target: { value: JSON.stringify({ kty: "EC", crv: "P-256", x: X, y: Y, d: "secret" }) },
   });
   fireEvent.click(screen.getByRole("button", { name: "Register key" }));
-  await screen.findByText(/private JWK/);
+  await screen.findByText(/contains private key material/);
   expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 
   fireEvent.change(screen.getByLabelText("Public JWK (P-256)"), {

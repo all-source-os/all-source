@@ -18,6 +18,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useState } from "react";
 import { authRedirect } from "@/lib/auth-redirect";
+import { siteConfig } from "@/lib/config";
 
 const ERROR_MESSAGES: Record<string, string> = {
   missing_token: "Authentication failed. Please try again.",
@@ -27,6 +28,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_credentials: "Invalid email or password.",
   email_not_verified: "Please verify your email before signing in.",
   account_locked: "Your account has been locked. Please contact support.",
+  legacy_workspace_unclaimed: `Your workspace was created before AllSource recorded workspace owners, so it cannot confirm that this sign-in owns it. Your data is untouched. Email ${siteConfig.links.email} from the address you sign in with and ask for an owner invitation, then open the invitation link and sign in again with the same provider.`,
 };
 
 function LoginContent() {
@@ -54,8 +56,12 @@ function LoginContent() {
   const handleOAuthLogin = (provider: "google" | "github") => {
     setLoadingProvider(provider);
     setError(null);
-    // Use same-origin path — Next.js rewrites proxy this to the control plane
-    window.location.href = `/api/v1/auth/oauth/${provider}`;
+    // Use same-origin path — Next.js rewrites proxy this to the control plane.
+    // An owner invitation link carries invite_token for the OAuth callback.
+    const invite = searchParams.get("invite_token");
+    window.location.href = invite
+      ? `/api/v1/auth/oauth/${provider}?invite_token=${encodeURIComponent(invite)}`
+      : `/api/v1/auth/oauth/${provider}`;
   };
 
   const handleEmailLogin = async (e: React.FormEvent) => {

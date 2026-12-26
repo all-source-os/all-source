@@ -747,3 +747,13 @@ In the flow record's Spec section.
   `source: operator` on new records.
 - A JWKS publisher that drops a key by mistake with `revoke_missing` on loses
   that kid for good and must publish a new one.
+
+## Addendum, 2026-12-24: MCP proposes, the owner registers
+
+The MCP tools `client_key_propose` and `client_key_source_propose` let an agent
+prepare a registration or a JWKS source. They make no Control Plane call and
+return a dashboard link that fills the Client Keys form; the owner registers it
+from their own human session, so every owner write still passes
+`clientKeyOwner`. No MCP tool registers, revokes or changes a source, and the
+tools refuse private key material. Link format:
+[client-key proposal contract](../contracts/client-key-proposal/README.md).

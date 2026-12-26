@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -101,16 +102,19 @@ func TestOAuthWorkspaceRealCore(t *testing.T) {
 		t.Fatalf("provider identities shared a workspace: %v", err)
 	}
 
-	// Legacy login behavior stays available, but no ownership is inferred from
-	// the email-derived slug and no team record is invented for old accounts.
+	// The email-derived slug of a pre-team tenant is not ownership proof, and
+	// refusing it invents neither a team record nor a replacement workspace.
 	legacyID := entities.TenantSlug("legacy@example.test")
 	workspaceJSON(t, reopened.client, http.MethodPost, "/api/v1/tenants", map[string]any{"id": legacyID, "name": "Legacy"}, 201)
-	legacy, err := reopened.findOrCreateOAuthUser("google", "legacy", "legacy@example.test", "Legacy", "")
-	if err != nil || legacy == nil || legacy.TenantID != legacyID || legacy.IsNewUser {
-		t.Fatalf("legacy login changed: %v", err)
+	verified := &providerUserInfo{ProviderID: "legacy", Email: "legacy@example.test", Name: "Legacy", EmailVerified: true}
+	if legacy, err := reopened.completeOAuthSignIn("google", verified, ""); !errors.Is(err, errLegacyWorkspaceUnclaimed) || legacy != nil {
+		t.Fatalf("unclaimed legacy tenant issued a session: %v", err)
 	}
 	if _, found, err := reopened.workspaceConfig(ctx, teamMembersConfigKey(legacyID)); err != nil || found {
 		t.Fatal("legacy login invented owner membership")
+	}
+	if _, found, err := reopened.workspaceConfig(ctx, workspaceRegistryKey("oauth:google:legacy")); err != nil || found {
+		t.Fatal("refused legacy login registered a replacement workspace")
 	}
 
 	// Core admin boundary applies to the distinct conditional route as well.

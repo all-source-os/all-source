@@ -330,6 +330,30 @@ printf '%s\\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \\
           </p>
         </section>
 
+        {/* ── Client-key proposals ─────────────────────────────────────── */}
+        <section>
+          <h2 className="text-xl font-semibold text-foreground mb-3">
+            Let the agent set up a client key, you confirm it
+          </h2>
+          <p className="text-muted-foreground leading-relaxed mb-3">
+            The agent can prepare a client-key registration but cannot make one.{" "}
+            <Code>client_key_propose</Code> takes a <Code>client_id</Code>, scopes and the
+            service&apos;s <em>public</em> P-256 JWK; <Code>client_key_source_propose</Code> takes
+            an https JWKS URL instead. Both check the input, change nothing, and return a dashboard
+            link that fills the Client Keys form, marked as proposed by an agent. The workspace
+            owner opens it signed in, checks it and clicks <strong>Register key</strong> or{" "}
+            <strong>Add source</strong>. A JWK carrying a private member (<Code>d</Code>,{" "}
+            <Code>p</Code>, <Code>q</Code>, <Code>k</Code>…) is refused: generate the keypair where
+            the service runs and never paste the private key into a chat. Set{" "}
+            <Code>ALLSOURCE_DASHBOARD_URL</Code> to point the link at another dashboard.
+          </p>
+          <CodeBlock>{`client_key_propose {"client_id":"billing-worker","scopes":["events:read"],
+  "jwk":{"kty":"EC","crv":"P-256","x":"…","y":"…"}}
+# → {"proposed":true,"registered":false,
+#    "dashboard_url":"https://all-source.xyz/dashboard/client-keys?propose=…",
+#    "owner_instruction":"Open this link signed in as the workspace owner, …"}`}</CodeBlock>
+        </section>
+
         {/* ── Efficiency ───────────────────────────────────────────────── */}
         <section>
           <h2 className="text-xl font-semibold text-foreground mb-3">Running it efficiently</h2>

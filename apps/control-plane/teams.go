@@ -141,6 +141,21 @@ func (cp *ControlPlane) ListMembersHandler(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
+	if authCtx.IsAPIKey {
+		respondTeamError(c, errTeamForbidden)
+		return
+	}
+	// A tenant created before team records has none. That is a team with no
+	// administrator, which an operator's owner invitation fixes (ADR-022), not
+	// an outage.
+	if _, found, err := cp.teamStateIfPresent(ctx, authCtx.TenantID); err == nil && !found {
+		c.Header("Cache-Control", "no-store")
+		c.JSON(200, gin.H{
+			"members": []TeamMember{}, "seats_used": 0, "seat_limit": nil, "can_manage": false,
+			"current_user_id": authCtx.UserID, "needs_owner": true,
+		})
+		return
+	}
 	snapshot, err := cp.readTeamSnapshot(ctx, authCtx.TenantID)
 	if err != nil {
 		respondTeamError(c, err)

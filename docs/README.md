@@ -116,6 +116,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [Read-cost contract](contracts/read-cost.md): caller and read-id headers, stream classes, the `/api/v1/read-costs` and `/api/v1/streams?with_bytes` endpoints, and the MCP cost tools.
 - [Email event contract](contracts/email-events/README.md): the durable `email.*` Core events, with examples and JSON schemas in the same folder.
 - [GEO event contract](contracts/geo-events/README.md): the durable `geo.*` Core events, with `discovery-sources.json`, examples and schemas.
+- [Client-key proposal link](contracts/client-key-proposal/README.md): the `?propose=` link the MCP propose tools build and `/dashboard/client-keys` parses, with shared fixtures.
 
 ### Reference
 
@@ -395,6 +396,7 @@ Client SDKs live under `sdks/`: [Rust](../sdks/rust/README.md), Go (`sdks/go/`),
 - [SEO evidence baseline (2026-10-20)](reports/2026-10-20-seo-evidence-baseline.md): pages score 100/100 and receive 2 organic clicks a month.
 - [Analytics and SEO audit (2026-12-16)](reports/2026-12-16-analytics-and-seo-audit.md): Search Console and PostHog work; GA4 records 0 sessions (consent never granted), AI-referral events are dropped, and no custom event has fired since 2026-09-26.
 - [SEO fan-out across AllSource hosts (2026-12-16)](reports/2026-12-16-seo-fanout.md): no host has an indexing defect (admin noindex fixed); 12 clicks from 4,015 impressions in 28 days, and the brand query sits at position 12.5.
+- [Legacy email-slug workspace binding (2026-12-24)](reports/2026-12-24-legacy-slug-workspace-binding.md): pre-2026-09-27 `*-at-*` tenants record no owner; login now needs a recorded verified member or an operator owner invitation.
 
 ### Ledgers and benchmarks
 

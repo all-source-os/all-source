@@ -1,7 +1,15 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { ClientKeysManager } from "@/components/client-keys/client-keys-manager";
 import { FadeIn } from "@/components/ui/fade-in";
+import { PROPOSAL_PARAM } from "@/lib/client-keys";
+
+function ManagerWithProposal() {
+  const proposal = useSearchParams().get(PROPOSAL_PARAM);
+  return <ClientKeysManager proposal={proposal} />;
+}
 
 export default function ClientKeysPage() {
   return (
@@ -25,7 +33,9 @@ export default function ClientKeysPage() {
         </div>
       </FadeIn>
       <FadeIn delay={0.2} inView>
-        <ClientKeysManager />
+        <Suspense fallback={null}>
+          <ManagerWithProposal />
+        </Suspense>
       </FadeIn>
     </div>
   );

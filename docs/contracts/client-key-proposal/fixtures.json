@@ -1,0 +1,32 @@
+{
+  "valid": [
+    {
+      "name": "client key",
+      "param": "eyJ2IjoxLCJraW5kIjoiY2xpZW50X2tleSIsImNsaWVudF9pZCI6ImJpbGxpbmctd29ya2VyIiwic2NvcGVzIjpbImV2ZW50czpyZWFkIiwiZXZlbnRzOndyaXRlIl0sImp3ayI6eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6ImY4M09KM0QyeEYxQmc4dnViOXRMZTFnSE16Vjc2ZThUdXM5dVBIdlJWRVUiLCJ5IjoieF9GRXpSdTltMzZITE5fdHVlNjU5TE5wWFc2cEN5U3Rpa1lqS0lXSTVhMCJ9fQ",
+      "proposal": {
+        "v": 1,
+        "kind": "client_key",
+        "client_id": "billing-worker",
+        "scopes": ["events:read", "events:write"],
+        "jwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+          "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
+        }
+      }
+    },
+    {
+      "name": "jwks source",
+      "param": "eyJ2IjoxLCJraW5kIjoiandrc19zb3VyY2UiLCJqd2tzX3VyaSI6Imh0dHBzOi8va2V5cy5leGFtcGxlLmNvbS8ud2VsbC1rbm93bi9qd2tzLmpzb24iLCJjbGllbnRfaWQiOiJiaWxsaW5nLXdvcmtlciIsInNjb3BlcyI6WyJldmVudHM6cmVhZCJdLCJyZXZva2VfbWlzc2luZyI6ZmFsc2V9",
+      "proposal": {
+        "v": 1,
+        "kind": "jwks_source",
+        "jwks_uri": "https://keys.example.com/.well-known/jwks.json",
+        "client_id": "billing-worker",
+        "scopes": ["events:read"],
+        "revoke_missing": false
+      }
+    }
+  ]
+}

@@ -268,11 +268,13 @@ export default function TenantSetupPage() {
               <p className="mt-3 text-sm text-muted-foreground">
                 A registered client key replaces a stored bearer: the service keeps the private key
                 and signs a fresh assertion for every request, so nothing long-lived travels on the
-                wire. Registration is done by a platform operator, never by a tenant credential. The
-                role is always <code>serviceaccount</code> and the scopes come from the
-                registration. The Rust, TypeScript, Python and Go SDKs and{" "}
-                <code>allsource-mcp --remote</code> sign the assertion for you. Full steps,
-                including computing the kid and rotating:{" "}
+                wire. The tenant&apos;s owner registers the key on the dashboard&apos;s Client Keys
+                page (a platform operator can too), never with a machine credential. An AI agent can
+                propose one over MCP with <code>client_key_propose</code>: it returns a link that
+                fills the form, and the owner clicks Register key. The role is always{" "}
+                <code>serviceaccount</code> and the scopes come from the registration. The Rust,
+                TypeScript, Python and Go SDKs and <code>allsource-mcp --remote</code> sign the
+                assertion for you. Full steps, including computing the kid and rotating:{" "}
                 <a
                   href="https://github.com/all-source-os/all-source/blob/main/docs/guides/REGISTERED_CLIENT_KEYS.md"
                   target="_blank"

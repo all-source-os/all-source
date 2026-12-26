@@ -41,6 +41,7 @@ export function useTeamMembers() {
     seatsUsed: data?.seats_used || 0,
     canManage: data?.can_manage === true,
     currentUserId: data?.current_user_id,
+    needsOwner: data?.needs_owner === true,
     isLoading,
     error: error?.message,
     inviteMember,

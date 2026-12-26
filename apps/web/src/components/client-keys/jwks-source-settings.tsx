@@ -9,11 +9,15 @@ import {
   CLIENT_KEY_SCOPES,
   deleteSource,
   getSource,
+  type JwksSource,
+  type SourceProposal,
   type SyncStatus,
   saveSource,
   syncOutcomeText,
   syncSource,
+  validJwksUri,
 } from "@/lib/client-keys";
+import { ProposedBanner } from "./proposed-banner";
 
 const SOURCE_SWR = "/api/client-keys/source";
 
@@ -45,26 +49,43 @@ function StatusLine({ status }: { status: SyncStatus | null }) {
   );
 }
 
-export function JwksSourceSettings({ onSynced }: { onSynced: () => unknown }) {
+export function JwksSourceSettings({
+  proposal,
+  onSaved,
+  onSynced,
+}: {
+  proposal?: SourceProposal;
+  onSaved?: () => unknown;
+  onSynced: () => unknown;
+}) {
   const { data, error, isLoading, mutate } = useSWR(SOURCE_SWR, getSource, {
     revalidateOnFocus: false,
     shouldRetryOnError: false,
   });
-  const [uri, setUri] = useState("");
-  const [clientId, setClientId] = useState("");
-  const [scopes, setScopes] = useState<string[]>(["events:read"]);
-  const [revokeMissing, setRevokeMissing] = useState(false);
+  const [proposed, setProposed] = useState(!!proposal);
+  const [uri, setUri] = useState(proposal?.jwks_uri ?? "");
+  const [clientId, setClientId] = useState(proposal?.client_id ?? "");
+  const [scopes, setScopes] = useState<string[]>(proposal?.scopes ?? ["events:read"]);
+  const [revokeMissing, setRevokeMissing] = useState(proposal?.revoke_missing ?? false);
   const [busy, setBusy] = useState<"save" | "sync" | "delete" | null>(null);
   const [actionError, setActionError] = useState("");
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
 
+  const fillFromSource = (source: JwksSource | null) => {
+    setUri(source?.jwks_uri ?? "");
+    setClientId(source?.client_id ?? "");
+    setScopes(source?.scopes ?? ["events:read"]);
+    setRevokeMissing(source?.revoke_missing ?? false);
+  };
+
   useEffect(() => {
-    if (!data?.source) return;
+    // A proposal stays in the form until the owner saves or discards it.
+    if (!data?.source || proposed) return;
     setUri(data.source.jwks_uri);
     setClientId(data.source.client_id);
     setScopes(data.source.scopes);
     setRevokeMissing(data.source.revoke_missing);
-  }, [data?.source]);
+  }, [data?.source, proposed]);
 
   const run = async (kind: "save" | "sync" | "delete", action: () => Promise<unknown>) => {
     setBusy(kind);
@@ -86,6 +107,8 @@ export function JwksSourceSettings({ onSynced }: { onSynced: () => unknown }) {
         revoke_missing: revokeMissing,
       });
       setSyncStatus(null);
+      setProposed(false);
+      await onSaved?.();
       await mutate(saved, { revalidate: true });
     });
 
@@ -107,8 +130,7 @@ export function JwksSourceSettings({ onSynced }: { onSynced: () => unknown }) {
     });
 
   const configured = !!data?.source;
-  const ready =
-    !busy && uri.trim().startsWith("https://") && clientId.trim() !== "" && scopes.length > 0;
+  const ready = !busy && validJwksUri(uri.trim()) && clientId.trim() !== "" && scopes.length > 0;
 
   return (
     <Card>
@@ -134,6 +156,24 @@ export function JwksSourceSettings({ onSynced }: { onSynced: () => unknown }) {
           <div className="h-4 animate-pulse rounded bg-muted" />
         ) : (
           <>
+            {proposed && (
+              <ProposedBanner
+                action={configured ? "Save source" : "Add source"}
+                onDiscard={() => {
+                  setProposed(false);
+                  fillFromSource(data?.source ?? null);
+                }}
+              />
+            )}
+            {proposed && configured && data?.source && (
+              <p
+                className="text-sm text-amber-700 dark:text-amber-400"
+                data-testid="proposal-replaces"
+              >
+                Saving replaces the current source,{" "}
+                <span className="break-all font-mono">{data.source.jwks_uri}</span>.
+              </p>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="jwks-uri">JWKS URL</Label>
               <Input

@@ -10,6 +10,7 @@ defmodule McpServerElixir.Protocol.McpTools do
 
   alias McpServerElixir.Context.ConversationContext
   alias McpServerElixir.Infrastructure.ControlPlaneClient
+  alias McpServerElixir.Protocol.ClientKeyTools
   alias McpServerElixir.Protocol.SigningTools
   alias McpServerElixir.Protocol.ToonEncoder
 
@@ -194,6 +195,9 @@ defmodule McpServerElixir.Protocol.McpTools do
     # Phase 12: Signing requests (ADR-026) — file/get/list/cancel only.
     signing_tools = if config[:signing_enabled], do: SigningTools.tools(), else: []
 
+    # Phase 13: Client-key proposals (ADR-022) — link only, the owner registers.
+    client_key_tools = ClientKeyTools.tools()
+
     unsupported = unsupported_tools(config[:backend])
 
     (discover_tools ++
@@ -209,7 +213,8 @@ defmodule McpServerElixir.Protocol.McpTools do
        schema_tools ++
        analytics_tools ++
        developer_tools ++
-       signing_tools)
+       signing_tools ++
+       client_key_tools)
     |> Enum.reject(&(&1.name in unsupported))
   end
 
@@ -440,6 +445,9 @@ defmodule McpServerElixir.Protocol.McpTools do
            ],
            isError: true
          }}
+
+      tool_name in ClientKeyTools.names() ->
+        ClientKeyTools.call(tool_name, args_without_format)
 
       tool_name in SigningTools.names() ->
         if Map.get(state, :signing_enabled, false),

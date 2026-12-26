@@ -101,7 +101,7 @@ const MESSAGES: Record<string, string> = {
   cross_origin: "Open this page from your workspace and try again.",
   invalid_jwk: "The public key is not a valid P-256 JWK.",
   private_key_refused: "That JWK contains a private key. Paste the public key only.",
-  invalid_client_id: "The client id is not valid. Use letters, digits, dots, dashes or colons.",
+  invalid_client_id: "The client id is not valid. Use 1 to 200 letters, digits or . _ @ : / -",
   invalid_scopes: "Choose at least one supported scope.",
   invalid_source: "The JWKS URL must be an https address with a host name.",
   invalid_request: "The request was not accepted. Check the form and try again.",
@@ -266,6 +266,9 @@ export function syncOutcomeText(outcome?: string): string {
 
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 
+/** JWK members that carry private or symmetric key material (RFC 7518 §6.2.2, §6.3.2, §6.4). */
+export const PRIVATE_JWK_MEMBERS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] as const;
+
 /** Refuses a private JWK before it leaves the browser; the Control Plane checks the curve point. */
 export function parsePublicJwk(text: string): PublicJwk {
   let value: unknown;
@@ -274,11 +277,18 @@ export function parsePublicJwk(text: string): PublicJwk {
   } catch {
     throw new Error("The JWK is not valid JSON.");
   }
+  return publicJwk(value);
+}
+
+function publicJwk(value: unknown): PublicJwk {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("The JWK must be a JSON object.");
   const jwk = value as Record<string, unknown>;
-  if ("d" in jwk)
-    throw new Error("This is a private JWK. Paste the public key only (no d member).");
+  const secret = PRIVATE_JWK_MEMBERS.filter((member) => member in jwk);
+  if (secret.length > 0)
+    throw new Error(
+      `This JWK contains private key material (${secret.join(", ")}). Nothing was sent. Paste the public key only, and treat this private key as exposed: generate a new keypair.`
+    );
   if (jwk.kty !== "EC" || jwk.crv !== "P-256")
     throw new Error("The JWK must be a P-256 key: kty EC, crv P-256.");
   if (
@@ -296,6 +306,96 @@ export function parsePublicJwk(text: string): PublicJwk {
     y: jwk.y,
     ...(typeof jwk.kid === "string" ? { kid: jwk.kid } : {}),
   };
+}
+
+/** The Control Plane's rule (asserted_keys.go validClientID). */
+export function validClientId(id: string): boolean {
+  return id.length >= 1 && id.length <= 200 && /^[A-Za-z0-9._@:/-]+$/.test(id);
+}
+
+export interface KeyProposal {
+  kind: "client_key";
+  client_id: string;
+  scopes: string[];
+  jwk: PublicJwk;
+}
+
+export interface SourceProposal {
+  kind: "jwks_source";
+  jwks_uri: string;
+  client_id: string;
+  scopes: string[];
+  revoke_missing: boolean;
+}
+
+export type Proposal = KeyProposal | SourceProposal;
+
+export const PROPOSAL_PARAM = "propose";
+export const PROPOSAL_MAX_LENGTH = 2048;
+
+/**
+ * Parses a `?propose=` link from the MCP propose tools. Format and shared
+ * fixtures: docs/contracts/client-key-proposal/README.md. The link only fills
+ * the form: every field is validated again here, and the owner still clicks
+ * Register or Add source in their own session.
+ */
+export function parseProposal(param: string): Proposal {
+  if (param.length > PROPOSAL_MAX_LENGTH || !/^[A-Za-z0-9_-]+$/.test(param))
+    throw new Error("The proposal link is damaged.");
+  let value: unknown;
+  try {
+    const base64 = param.replace(/-/g, "+").replace(/_/g, "/");
+    const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error("The proposal link is damaged.");
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("The proposal link is damaged.");
+  const record = value as Record<string, unknown>;
+  if (record.v !== 1)
+    throw new Error("This proposal link is from a newer version. Ask the agent for a new one.");
+  const clientId = typeof record.client_id === "string" ? record.client_id : "";
+  if (!validClientId(clientId))
+    throw new Error("The proposed client id is not valid. Use letters, digits and . _ @ : / -");
+  const scopes = proposalScopes(record.scopes);
+  if (record.kind === "client_key")
+    return { kind: "client_key", client_id: clientId, scopes, jwk: publicJwk(record.jwk) };
+  if (record.kind === "jwks_source") {
+    const uri = typeof record.jwks_uri === "string" ? record.jwks_uri : "";
+    if (!validJwksUri(uri))
+      throw new Error("The proposed JWKS URL must be an https address with a host name.");
+    return {
+      kind: "jwks_source",
+      jwks_uri: uri,
+      client_id: clientId,
+      scopes,
+      revoke_missing: record.revoke_missing === true,
+    };
+  }
+  throw new Error("The proposal link is damaged.");
+}
+
+function proposalScopes(raw: unknown): string[] {
+  const allowed: readonly string[] = CLIENT_KEY_SCOPES;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.some((scope) => !allowed.includes(scope)))
+    throw new Error(
+      `The proposed scopes must be a non-empty subset of: ${CLIENT_KEY_SCOPES.join(", ")}.`
+    );
+  return CLIENT_KEY_SCOPES.filter((scope) => raw.includes(scope));
+}
+
+export function validJwksUri(uri: string): boolean {
+  if (uri.length > 2048) return false;
+  try {
+    const url = new URL(uri);
+    return (
+      url.protocol === "https:" && url.hostname !== "" && url.username === "" && url.password === ""
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function keyState(key: ClientKey): "active" | "revoked" | "invalid" | "inactive" {

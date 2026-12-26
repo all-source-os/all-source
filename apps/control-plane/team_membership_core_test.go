@@ -147,3 +147,20 @@ func membershipRequest(t *testing.T, handler http.Handler, method, path, body st
 	}
 	return response.Body.String()
 }
+
+func TestTeamMembersWithoutRecordNeedsOwner(t *testing.T) {
+	core := newWorkspaceCore(t)
+	cp := core.controlPlane(t, core.url)
+	actor := &AuthContext{UserID: "legacy-user", TenantID: "team-legacy", Role: entities.RoleDeveloper}
+	read := membershipRequest(t, membershipRouter(cp, actor), http.MethodGet, "/members", "", 200)
+	if !strings.Contains(read, `"needs_owner":true`) || !strings.Contains(read, `"members":[]`) ||
+		!strings.Contains(read, `"can_manage":false`) {
+		t.Fatalf("a tenant without a team record was not reported as needing an owner: %s", read)
+	}
+	if _, found, err := cp.teamStateIfPresent(t.Context(), "team-legacy"); err != nil || found {
+		t.Fatal("listing members created a team record")
+	}
+	keyActor := *actor
+	keyActor.IsAPIKey = true
+	membershipRequest(t, membershipRouter(cp, &keyActor), http.MethodGet, "/members", "", 403)
+}

@@ -20,16 +20,17 @@ import (
 var (
 	errWorkspaceUnavailable = errors.New("workspace provisioning unavailable")
 	errWorkspaceMembership  = errors.New("workspace membership requires review")
-	workspaceSubjectPattern = regexp.MustCompile(`^[A-Za-z0-9_:@.+-]{1,256}$`)
-	workspaceIDPattern      = regexp.MustCompile(`^ws-[0-9a-f]{32}$`)
+	// errLegacyWorkspaceUnclaimed: an email-slug tenant exists but records no
+	// membership for this identity; an operator owner invitation admits it.
+	errLegacyWorkspaceUnclaimed = errors.New("legacy workspace has no recorded member for this identity")
+	workspaceSubjectPattern     = regexp.MustCompile(`^[A-Za-z0-9_:@.+-]{1,256}$`)
+	workspaceIDPattern          = regexp.MustCompile(`^ws-[0-9a-f]{32}$`)
 )
 
 // oauthWorkspace runs only after the provider has authenticated the subject.
 // The durable, subject-scoped registry is written before creating its random
 // tenant, allowing a failed signup to resume without claiming an existing one.
-// Legacy email-derived workspaces retain their existing login path; no owner
-// membership is inferred or backfilled for them.
-func (cp *ControlPlane) oauthWorkspace(ctx context.Context, subject, email, name string) (tenantID string, isNew bool, err error) {
+func (cp *ControlPlane) oauthWorkspace(ctx context.Context, subject, email, name string, emailVerified bool) (tenantID string, isNew bool, err error) {
 	if !workspaceSubjectPattern.MatchString(subject) || cp.client == nil {
 		return "", false, errWorkspaceUnavailable
 	}
@@ -42,22 +43,8 @@ func (cp *ControlPlane) oauthWorkspace(ctx context.Context, subject, email, name
 		return "", false, err
 	}
 	if !found {
-		legacy := entities.TenantSlug(email)
-		response, requestErr := cp.workspaceRequest(ctx).Get("/api/v1/tenants/" + legacy)
-		if requestErr != nil {
-			return "", false, errWorkspaceUnavailable
-		}
-		if response.StatusCode() == http.StatusOK {
-			var tenant struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(response.Body(), &tenant) != nil || tenant.ID != legacy {
-				return "", false, errWorkspaceUnavailable
-			}
-			return legacy, false, nil
-		}
-		if response.StatusCode() != http.StatusNotFound {
-			return "", false, errWorkspaceUnavailable
+		if legacy, err := cp.legacyWorkspace(ctx, subject, email, emailVerified); err != nil || legacy != "" {
+			return legacy, false, err
 		}
 		suffix := make([]byte, 16)
 		if _, err := rand.Read(suffix); err != nil {
@@ -94,6 +81,49 @@ func (cp *ControlPlane) oauthWorkspace(ctx context.Context, subject, email, name
 		return "", false, err
 	}
 	return registration.Tenant, created, nil
+}
+
+// legacyWorkspace returns the email-slug tenant this subject may enter, "" when
+// no such tenant exists, or errLegacyWorkspaceUnclaimed. Tenants created
+// before 2026-09-27 are named entities.TenantSlug(email) and record no owner.
+// The slug is not injective (a.b@x, a-b@x and a+b@x share one), so it never
+// proves ownership: only a verified identity already in the tenant's team
+// record enters, and that login pins it with the member pointer. Anyone else
+// needs an operator owner invitation (ADR-022). A fresh workspace is not
+// created instead, because it would hide the owner's data behind an empty one.
+func (cp *ControlPlane) legacyWorkspace(ctx context.Context, subject, email string, emailVerified bool) (string, error) {
+	legacy := entities.TenantSlug(email)
+	response, err := cp.workspaceRequest(ctx).Get("/api/v1/tenants/" + legacy)
+	if err != nil {
+		return "", errWorkspaceUnavailable
+	}
+	switch response.StatusCode() {
+	case http.StatusNotFound:
+		return "", nil
+	case http.StatusOK:
+	default:
+		return "", errWorkspaceUnavailable
+	}
+	var tenant struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(response.Body(), &tenant) != nil || tenant.ID != legacy {
+		return "", errWorkspaceUnavailable
+	}
+	if !emailVerified {
+		return "", errLegacyWorkspaceUnclaimed
+	}
+	state, found, err := cp.teamStateIfPresent(ctx, legacy)
+	if err != nil {
+		return "", err
+	}
+	if !found || teamRole(state, subject) == "" {
+		return "", errLegacyWorkspaceUnclaimed
+	}
+	if err := cp.selectMemberWorkspace(ctx, subject, legacy); err != nil {
+		return "", err
+	}
+	return legacy, nil
 }
 
 // Email workspaces already use the auth service's immutable user ID, never an
