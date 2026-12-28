@@ -126,6 +126,26 @@ describe("GET /api/auth/session", () => {
     expect(body.data).not.toHaveProperty("analytics_id");
   });
 
+  it("clears a session the control plane refuses on an unclaimed email-slug workspace", async () => {
+    vi.stubGlobal(
+      "fetch",
+      backend(() =>
+        Promise.resolve(
+          Response.json(
+            { error: "legacy_workspace_unclaimed", message: "sign in again" },
+            { status: 401 }
+          )
+        )
+      )
+    );
+    const response = await GET(sessionRequest(tokenWith({ sub: "oauth:google:lookalike" })));
+    expect(response.status).toBe(401);
+    expect(response.headers.get("set-cookie")).toContain("auth_token=");
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "legacy_workspace_unclaimed" },
+    });
+  });
+
   it("rejects legacy sessions that embedded an API key", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

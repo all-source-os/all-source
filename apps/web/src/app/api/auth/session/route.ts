@@ -26,6 +26,8 @@ interface AnalyticsIdentityResult {
   id?: string;
   /** The workspace was erased from analytics; the browser must forget it. */
   erased?: boolean;
+  /** The control plane refused this session on an email-slug workspace it is not a member of. */
+  unclaimed?: boolean;
 }
 
 async function fetchAnalyticsId(token: string): Promise<AnalyticsIdentityResult> {
@@ -37,6 +39,10 @@ async function fetchAnalyticsId(token: string): Promise<AnalyticsIdentityResult>
       signal: AbortSignal.timeout(3_000),
     });
     if (response.status === 410) return { erased: true };
+    if (response.status === 401) {
+      const refusal = (await response.json()) as { error?: unknown };
+      return refusal.error === "legacy_workspace_unclaimed" ? { unclaimed: true } : {};
+    }
     if (!response.ok) return {};
     const body = (await response.json()) as { analytics_id?: unknown };
     return typeof body.analytics_id === "string" && ANALYTICS_ID.test(body.analytics_id)
@@ -89,6 +95,20 @@ export async function GET(request: NextRequest) {
       fetch(`${apiUrl}/api/tenant`, requestOptions),
       fetchAnalyticsId(token),
     ]);
+
+    if (analytics.unclaimed) {
+      const response = NextResponse.json(
+        {
+          error: {
+            code: "legacy_workspace_unclaimed",
+            message: "This session is not a recorded member of its workspace",
+          },
+        },
+        { status: 401 }
+      );
+      response.cookies.delete("auth_token");
+      return response;
+    }
 
     if (!meResponse.ok) {
       if (meResponse.status !== 401 && meResponse.status !== 403) {

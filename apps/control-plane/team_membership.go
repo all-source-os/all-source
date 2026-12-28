@@ -108,6 +108,7 @@ func teamRole(state teamState, subject string) string {
 }
 
 func (cp *ControlPlane) saveTeamSnapshot(ctx context.Context, tenant, actor string, snapshot teamSnapshot) error {
+	defer cp.legacySessions.forget(tenant)
 	encoded, err := json.Marshal(snapshot.State)
 	if err != nil || len(encoded) > 60_000 {
 		return errTeamUnavailable

@@ -61,6 +61,12 @@ tenant page for the owner's verified email, then send the owner
 equal to the invited one, makes the subject the team's admin and writes the
 pointer.
 
+Sessions the old binding already issued stay signed for 7 days, so the control
+plane rechecks every OAuth session on an email-slug tenant against the team
+record (`legacySessionGate`, `apps/control-plane/legacy_session_gate.go`) and
+refuses a non-member with `401 legacy_workspace_unclaimed`; the dashboard then
+shows the login page's recovery copy.
+
 Since no durable record names the owner of a slug tenant, no tenant is healed
 automatically. Each affected owner needs an invitation before or after deploy.
 

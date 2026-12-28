@@ -60,7 +60,7 @@ func (cp *ControlPlane) clientKeyOwner(c *gin.Context) (tenant, actor string, ok
 		ownerRequired(c, "sign in to the dashboard as the tenant's owner")
 		return "", "", false
 	}
-	if kind, err := credentialType(claims); err != nil || kind != "human" || claims.ViewAs || claims.IsDemo || claims.UserID == "" {
+	if kind, err := credentialType(claims); err != nil || kind != humanKind || claims.ViewAs || claims.IsDemo || claims.UserID == "" {
 		ownerRequired(c, "client keys are managed by the tenant's owner from a dashboard session")
 		return "", "", false
 	}

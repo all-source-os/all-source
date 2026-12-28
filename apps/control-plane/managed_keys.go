@@ -24,6 +24,7 @@ import (
 const managedKeyKind = "managed_api_key"
 const retainedEntityIntegrity = "retained-entity-v1"
 const delegationKind = "service_delegation"
+const humanKind = "human"
 const delegationClockSkew = 5
 const managedScopeRead = "events:read"
 const managedScopeWrite = "events:write"
@@ -308,7 +309,7 @@ func credentialType(claims *Claims) (string, error) {
 		if claims.CredentialKind != "" || claims.Role == entities.RoleServiceAccount {
 			return "", errors.New("invalid credential kind")
 		}
-		return "human", nil
+		return humanKind, nil
 	}
 	if claims.CredentialKind == delegationKind || (claims.CredentialKind == "" && claims.Name == "" && claims.Username == "" && claims.ExpiresAt-claims.IssuedAt <= 60) {
 		if claims.Issuer != "allsource" || claims.IssuedAt <= 0 || claims.IssuedAt > time.Now().Unix()+delegationClockSkew || claims.ExpiresAt <= claims.IssuedAt || claims.ExpiresAt-claims.IssuedAt > 60 || claims.Name != "" || claims.Username != "" {

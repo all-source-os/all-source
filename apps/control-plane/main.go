@@ -103,6 +103,7 @@ type ControlPlane struct {
 	jwks            *jwksFetcher
 	jwksSync        *jwksSync
 	jwksManual      manualSyncLimiter
+	legacySessions  legacySessionCache
 	egressPrepaid   *usecases.EgressPrepaid
 	egressExchange  egressExchange
 	leases          *leaseBook
@@ -610,6 +611,7 @@ func (cp *ControlPlane) setupMiddleware() {
 
 	// Auth middleware (applied globally, skips /health and /metrics)
 	cp.router.Use(AuthMiddleware(cp.authClient))
+	cp.router.Use(cp.legacySessionGate())
 
 	// View-as write-refusal (ADMIN_TENANT_POWER_TOOL §5.2 layer 2). Runs DIRECTLY
 	// after AuthMiddleware (which stashes the validated claims under "auth_claims")

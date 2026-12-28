@@ -30,8 +30,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     try {
       const response = await fetch("/api/auth/session", { cache: "no-store" });
       if (response.status === 401 || response.status === 403) {
+        const refusal = (await response.json().catch(() => null)) as {
+          error?: { code?: string };
+        } | null;
         logout();
-        router.replace("/login?redirect=/dashboard");
+        router.replace(
+          refusal?.error?.code === "legacy_workspace_unclaimed"
+            ? "/login?error=legacy_workspace_unclaimed"
+            : "/login?redirect=/dashboard"
+        );
         return;
       }
       if (!response.ok) {
