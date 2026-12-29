@@ -4,7 +4,7 @@ import { constructMetadata } from "@/lib/utils";
 export const metadata: Metadata = constructMetadata({
   title: "AllSource Use Cases: Audit, Replay, Agent Memory",
   description:
-    "See how Core durability and Query Service HTTP, realtime, analytics, and projection reads support audit, replay, agent memory, and financial history.",
+    "AllSource Event Store use cases: audit trails, event replay and debugging, AI-agent memory with provenance, and financial transaction history.",
   canonical: "/use-cases",
 });
 

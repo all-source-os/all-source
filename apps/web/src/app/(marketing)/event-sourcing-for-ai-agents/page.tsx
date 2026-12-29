@@ -7,9 +7,9 @@ import { breadcrumbSchema, faqPageSchema } from "@/lib/structured-data";
 import { constructMetadata } from "@/lib/utils";
 
 export const metadata: Metadata = constructMetadata({
-  title: "Event Sourcing for AI Agents",
+  title: "Event Sourcing for AI Agents: Durable Agent Memory",
   description:
-    "Direct answers about event sourcing for AI agents: restart-safe memory, provenance, time-travel queries, Core versus Prime, and deployment without PostgreSQL.",
+    "Event-driven memory for AI agents: store each decision as an ordered event, replay what the agent knew, and keep memory across process restarts.",
   canonical: "/event-sourcing-for-ai-agents",
 });
 

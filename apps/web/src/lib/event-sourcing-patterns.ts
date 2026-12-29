@@ -529,7 +529,7 @@ stored v1 payload remains unchanged`,
     shortTitle: "Temporal queries",
     title: "Temporal Queries and Point-in-Time State",
     description:
-      "Answer what changed, what was known, and what state existed at a past time using ordered events, snapshots, and AllSource queries.",
+      "Temporal queries rebuild state at a past version or timestamp by replaying ordered events, from a snapshot when one exists, with source events as proof.",
     directAnswer:
       "A temporal query reconstructs entity or system state at a specified stream version or timestamp by selecting only facts accepted by that coordinate and folding them in order. It answers what was recorded then, while current-state query answers what is recorded now.",
     problem: [
