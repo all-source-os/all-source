@@ -28,8 +28,8 @@ started machine assumes it runs all month.
   it.
 - **The Cloudflare moves had stalled since 12-20 and are now deployed.**
   sponsor-ledger-uk is fully off Fly; edit-scope-ledger-uk and talk-run-card-uk
-  pages now come from Workers, and their Fly web or app apps are destroyed except
-  `edit-scope-ledger-uk-app`, held until a real sign-in is checked.
+  pages now come from Workers, and their Fly web and app apps are destroyed.
+  A real sign-in through `app.editscopeledger.com` has not been checked.
 - **Egress is still not a lever.** AllSource sent 27.7 GB in 7 days, about $2.4 a
   month.
 
@@ -121,10 +121,44 @@ which this report did not measure.
 | `ready-play-days-api-preview`: autostop on, `min_machines_running = 0`, same image | before 14:45 | wolven-tech/ready-play-days#142; `readyplaydays.com` 200, `/api/auth/get-session` 401 through the Worker | −$6.46 |
 | talk-run-card-uk: web, app and `www` Workers deployed (#41); `talk-run-card-uk-app` destroyed | 14:45 | 8 sitemap routes 200 from `server: cloudflare`, no `fly-request-id`; `www` 301; `/nope` 404 | rootfs only |
 | edit-scope-ledger-uk: web, app and `www` Workers deployed (#63); `edit-scope-ledger-uk-web` destroyed | 14:47 | 13 sitemap routes 200, no `fly-request-id`; `www` 308; `/auth/sign-out` 401 from the API; `/checkout` 503 `checkout_unavailable` | rootfs only |
+| `edit-scope-ledger-uk-app` destroyed on the owner's go, without a sign-in check | by 16:20 | `app.editscopeledger.com` 200 from the Worker; no volumes | rootfs only |
+| `jbt-fit-api`: stopped second `video` machine `48ee602a035758` destroyed; `fly.toml` deploys `video` with one | 18:02 | `fly machine destroy` | rootfs only |
+| `longhand-control-plane-api`: one `app` machine (`891ed0ef411758`) performance-1x → shared-cpu-2x 2 GB, as a trial | 18:04:11–18:04:21 | see [Re-check](#re-check-at-1756z) | about −$21 per machine if kept |
 
-Held: `edit-scope-ledger-uk-app` stays on Fly until a real sign-in through
-`app.editscopeledger.com` is checked. Core's rollback is `cpus = 6`,
-`memory_mb = 12288` in `apps/core/fly.toml` and a deploy of the same image.
+Core's rollback is `cpus = 6`, `memory_mb = 12288` in `apps/core/fly.toml` and a
+deploy of the same image. Getting `edit-scope-ledger-uk-app` back means rebuilding
+and redeploying it, because the Fly app is gone.
+
+## Re-check at 17:56Z
+
+All four PRs are merged: all-source#506, wolven-tech/ready-play-days#142,
+talk-run-card-uk#41, edit-scope-ledger-uk#63.
+
+| Item | Measured | Reading |
+|---|---|---|
+| `allsource-core` at 8 GiB, 14:39–17:56 | peak used 3.47 GB, now 3.34 GB; peak RSS 3.01 GB; `allsource_hydration_refusals_total` +0 | holding; the one-week check still stands |
+| `allsource-embed` | `te_embed_count` +2 in 7 days; stopped since 14:44 | idle by design |
+| Flycast wake | from Core, `curl http://allsource-embed.flycast:8080/health` → 200 after 7 s | wakes, inside Core's 10 s embed timeout with 3 s to spare |
+| `ready-play-days-api-preview` | stopped since 14:50 | stops as configured |
+| `jbt-fit-api` `video` worker | one shared-cpu-2x 2 GB started | always-on by decision: jbt-fit ADR-017 accepts one always-on worker because it serves no HTTP and cannot auto-stop. Cutting it needs the API to start the worker on demand, a code change |
+| `longhand-control-plane-api`, 7 days on performance-1x | busy cores avg 0.03–0.04, p99 0.09; peak used 1.04 GB of 2 GB; 3,077,324 edge requests | dedicated CPU is idle |
+
+Longhand's `control-plane/api/fly.toml` records why it runs dedicated CPU: on
+shared-cpu-1x on 2026-08-10, `/health` took 0.69–3.36 s and desktop queue pulls
+timed out. The trial uses shared-cpu-2x, whose baseline (2/16 core) is above the
+measured p99 (0.09 cores). After the resize, `/health` server time from a laptop
+was 133–159 ms on the trial machine and 138–160 ms on the dedicated one, which is
+the network round trip. `fly_instance_cpu_throttle` was 0 and
+`fly_instance_cpu_balance` was building on the trial machine.
+
+Read before keeping it: `fly_instance_cpu_throttle` and `fly_instance_cpu_balance`
+for `891ed0ef411758` over a weekday with desktop clients, and the desktop's
+`queue_pull_failed` events. If they hold, set `size = "shared-cpu-2x"` in
+Longhand's `fly.toml` and resize the second machine (about −$41 for both: about $32 each on performance-1x, $11.39 on shared-cpu-2x). If they do
+not, roll back with
+`fly machine update 891ed0ef411758 --vm-cpu-kind performance --vm-cpus 1 --vm-memory 2048`.
+The next `fly deploy` of Longhand puts the machine back on performance-1x, because
+`fly.toml` still says so.
 
 ## Sources
 
