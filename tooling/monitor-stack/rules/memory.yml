@@ -34,4 +34,4 @@ groups:
           service: allsource-core
         annotations:
           summary: Core refused to load a tenant because free memory could not hold its archive
-          action: Core's "refusing to hydrate tenant" warning names the tenant, needed_bytes and available_bytes. To roll back the 12 GiB downsize, set cpus = 8 and memory_mb = 16384 in apps/core/fly.toml and deploy Core. Sizing evidence is in docs/reports/2026-12-08-infra-costs-status.md.
+          action: Core's "refusing to hydrate tenant" warning names the tenant, needed_bytes and available_bytes. To roll back the 8 GiB downsize, set cpus = 6 and memory_mb = 12288 in apps/core/fly.toml and deploy Core. Sizing evidence is in docs/reports/2026-12-29-infra-costs-status.md.

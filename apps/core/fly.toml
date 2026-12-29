@@ -82,12 +82,16 @@ kill_timeout = 65
   ALLSOURCE_SYSTEM_CHECKPOINT_VERIFY = "false"
 
   # Event search (docs/adr/023-hosted-event-search.md). Embeddings come from the
-  # internal-only allsource-embed app (TEI, all-MiniLM-L6-v2, 384 dims) over the
-  # private network; Core installs the embedder once a probe returns 384 finite
-  # values and retries every 60 s until the app answers. Only tenants that have
-  # searched are indexed, each capped at 256 MiB of index memory and all of them
-  # at 1 GiB; a tenant idle for 30 days is unenrolled at boot.
-  ALLSOURCE_EMBED_ENDPOINT = "http://allsource-embed.internal:8080/v1/embeddings"
+  # internal-only allsource-embed app (TEI, all-MiniLM-L6-v2, 384 dims) over
+  # Flycast, so the proxy wakes the embedder when it has stopped; `.internal`
+  # bypasses the proxy and never wakes a stopped machine. A cold boot measured
+  # 7.1 s on 2026-12-29, inside the client's 10 s timeout. Core installs the
+  # embedder once a probe returns 384 finite values and retries every 60 s until
+  # the app answers. Only tenants that have searched are indexed, each capped at
+  # 256 MiB of index memory and all of them at 1 GiB; a tenant idle for 30 days
+  # is unenrolled at boot.
+  ALLSOURCE_EMBED_ENDPOINT = "http://allsource-embed.flycast:8080/v1/embeddings"
+  ALLSOURCE_EMBED_ALLOWED_HOSTS = "allsource-embed.flycast"
   ALLSOURCE_EMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
   ALLSOURCE_SEARCH_MAX_TENANT_BYTES = "268435456"
   ALLSOURCE_SEARCH_MAX_BYTES = "1073741824"
@@ -134,21 +138,21 @@ min_machines_running = 1
   path = "/metrics"
 
 [[vm]]
-  # Shared CPUs allow at most 2 GiB each, so 12 GiB needs shared-cpu-6x. On
+  # Shared CPUs allow at most 2 GiB each, so 8 GiB needs shared-cpu-4x. On
   # 8 GiB, Core refused to hydrate the largest tenant on 2026-10-24 (needed
-  # 2,474,258,624 B, 1,969,930,240 B available). 12 GiB rests on a resident
-  # peak of 9,627,951,104 B over the 7 days to 2026-12-08
-  # (docs/reports/2026-12-04-infra-costs-status.md); it would not hold the
-  # 12.64 GiB peak of 2026-11-08, which hydration refusal now turns into a
-  # refused load.
+  # 2,474,258,624 B, 1,969,930,240 B available). The owner chose 8 GiB on
+  # 2026-12-29 on a 7-day peak of 3.92 GB (mem_total - mem_available) and
+  # 2.99 GiB RSS, before the no-tenant-lockout work; a hydration refusal is the
+  # signal to go back to shared-cpu-6x 12288
+  # (docs/reports/2026-12-29-infra-costs-status.md).
   cpu_kind = "shared"
-  cpus = 6
+  cpus = 4
   # 2 GiB estimated cache target and one strict archive worker.
   # Constrained Linux evidence supports 600,000 rows for the measured
   # synthetic shape, not arbitrary concurrent load. See
   # docs/evidence/2026-09-27-isolated-archive-capacity/. Do not downsize or
   # widen row/worker limits without new headroom evidence.
-  memory_mb = 12288
+  memory_mb = 8192
 
 [mounts]
   source = "allsource_data"

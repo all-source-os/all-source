@@ -1,9 +1,10 @@
 # Fly.io configuration for allsource-embed: the embedding service behind
 # Core's hosted event search (docs/adr/023-hosted-event-search.md).
 # Deploy from the repo root:
-#   fly deploy --config apps/embed/fly.toml
-# Private only: no [[services]] and no [http_service], so the app gets no
-# public IP. Core reaches it at http://allsource-embed.internal:8080.
+#   fly deploy --config apps/embed/fly.toml --no-public-ips
+# Private only: the one IP is a Flycast address (`fly ips allocate-v6
+# --private`), never a public one. Core reaches it at
+# http://allsource-embed.flycast:8080 so the proxy wakes a stopped machine.
 
 app = "allsource-embed"
 primary_region = "iad"  # Core's region; embeddings cross no region boundary.
@@ -44,6 +45,19 @@ primary_region = "iad"  # Core's region; embeddings cross no region boundary.
   source = "embed_data"
   destination = "/data"
   initial_size = "1gb"
+
+# Core embeds a handful of times a week (1 in the 7 days to 2026-12-29), so
+# the machine stops when idle. A cold boot to TEI's Ready took 7.1 s, inside
+# Core's 10 s request timeout.
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[services.ports]]
+    port = 8080
 
 # Machine check on the private address; it exposes nothing publicly.
 [checks.health]
