@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fly cost cutting</title>
+<script src="https://cdn.tailwindcss.com/3.4.5"></script>
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+<script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+<script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+<style>
+  :root {
+    --background: 0 0% 100%; --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%; --muted: 240 4.8% 95.9%; --muted-foreground: 240 3.8% 46.1%;
+    --border: 240 5.9% 90%;
+    --chart-1: 12 76% 61%; --chart-2: 173 58% 39%; --chart-3: 197 37% 24%;
+    --chart-4: 43 74% 66%; --chart-5: 27 87% 67%;
+    --good: 142 71% 35%; --warn: 38 92% 45%;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --background: 240 10% 3.9%; --foreground: 0 0% 98%;
+      --card: 240 10% 5.5%; --muted: 240 3.7% 15.9%; --muted-foreground: 240 5% 64.9%;
+      --border: 240 3.7% 15.9%;
+      --chart-1: 220 70% 50%; --chart-2: 160 60% 45%; --chart-3: 30 80% 55%;
+      --chart-4: 280 65% 60%; --chart-5: 340 75% 55%;
+      --good: 142 60% 50%; --warn: 38 92% 55%;
+    }
+  }
+  :root[data-theme="dark"] {
+    --background: 240 10% 3.9%; --foreground: 0 0% 98%;
+    --card: 240 10% 5.5%; --muted: 240 3.7% 15.9%; --muted-foreground: 240 5% 64.9%;
+    --border: 240 3.7% 15.9%;
+    --chart-1: 220 70% 50%; --chart-2: 160 60% 45%; --chart-3: 30 80% 55%;
+    --chart-4: 280 65% 60%; --chart-5: 340 75% 55%;
+    --good: 142 60% 50%; --warn: 38 92% 55%;
+  }
+  body { background: hsl(var(--background)); color: hsl(var(--foreground));
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .card { background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 0.75rem; }
+  .muted { color: hsl(var(--muted-foreground)); }
+  .bd { border-color: hsl(var(--border)); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em;
+    background: hsl(var(--muted)); padding: 0.1em 0.35em; border-radius: 0.3em; overflow-wrap: anywhere; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  th { text-align: left; font-weight: 500; color: hsl(var(--muted-foreground)); }
+  th, td { padding: 0.5rem 0.75rem; border-bottom: 1px solid hsl(var(--border)); vertical-align: top; }
+  td code { white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .recharts-cartesian-grid line { stroke: hsl(var(--border)); }
+  .recharts-text { fill: hsl(var(--muted-foreground)); font-size: 12px; }
+  .tip { background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 0.5rem;
+    padding: 0.5rem 0.625rem; font-size: 0.75rem; box-shadow: 0 4px 12px rgb(0 0 0 / 0.08); }
+  .dot { display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 0.15rem; margin-right: 0.375rem; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const CORE = [  {    "t": "12-22 00:00",    "used": 3.49,    "limit": 12.55,    "rss": 0  },  {    "t": "12-22 03:00",    "used": 3.49,    "limit": 12.55,    "rss": 0  },  {    "t": "12-22 06:00",    "used": 3.38,    "limit": 12.55,    "rss": 0  },  {    "t": "12-22 09:00",    "used": 3.51,    "limit": 12.55,    "rss": 2.81  },  {    "t": "12-22 12:00",    "used": 3.36,    "limit": 12.55,    "rss": 2.89  },  {    "t": "12-22 15:00",    "used": 3.43,    "limit": 12.55,    "rss": 2.73  },  {    "t": "12-22 18:00",    "used": 3.54,    "limit": 12.55,    "rss": 2.77  },  {    "t": "12-22 21:00",    "used": 3.52,    "limit": 12.55,    "rss": 2.85  },  {    "t": "12-23 00:00",    "used": 3.59,    "limit": 12.55,    "rss": 2.78  },  {    "t": "12-23 03:00",    "used": 3.48,    "limit": 12.55,    "rss": 2.75  },  {    "t": "12-23 06:00",    "used": 3.5,    "limit": 12.55,    "rss": 2.77  },  {    "t": "12-23 09:00",    "used": 3.46,    "limit": 12.55,    "rss": 2.84  },  {    "t": "12-23 12:00",    "used": 3.36,    "limit": 12.55,    "rss": 2.8  },  {    "t": "12-23 15:00",    "used": 3.48,    "limit": 12.55,    "rss": 2.78  },  {    "t": "12-23 18:00",    "used": 3.53,    "limit": 12.55,    "rss": 2.81  },  {    "t": "12-23 21:00",    "used": 3.59,    "limit": 12.55,    "rss": 2.87  },  {    "t": "12-24 00:00",    "used": 3.56,    "limit": 12.55,    "rss": 2.86  },  {    "t": "12-24 03:00",    "used": 3.55,    "limit": 12.55,    "rss": 2.86  },  {    "t": "12-24 06:00",    "used": 3.51,    "limit": 12.55,    "rss": 2.87  },  {    "t": "12-24 09:00",    "used": 3.51,    "limit": 12.55,    "rss": 2.86  },  {    "t": "12-24 12:00",    "used": 3.53,    "limit": 12.55,    "rss": 2.85  },  {    "t": "12-24 15:00",    "used": 3.48,    "limit": 12.55,    "rss": 2.74  },  {    "t": "12-24 18:00",    "used": 3.5,    "limit": 12.55,    "rss": 2.82  },  {    "t": "12-24 21:00",    "used": 3.51,    "limit": 12.55,    "rss": 2.77  },  {    "t": "12-25 00:00",    "used": 3.58,    "limit": 12.55,    "rss": 2.77  },  {    "t": "12-25 03:00",    "used": 3.51,    "limit": 12.55,    "rss": 2.84  },  {    "t": "12-25 06:00",    "used": 3.49,    "limit": 12.55,    "rss": 2.78  },  {    "t": "12-25 09:00",    "used": 3.49,    "limit": 12.55,    "rss": 2.79  },  {    "t": "12-25 12:00",    "used": 3.38,    "limit": 12.55,    "rss": 2.82  },  {    "t": "12-25 15:00",    "used": 3.6,    "limit": 12.55,    "rss": 2.81  },  {    "t": "12-25 18:00",    "used": 3.58,    "limit": 12.55,    "rss": 2.87  },  {    "t": "12-25 21:00",    "used": 3.37,    "limit": 12.55,    "rss": 2.82  },  {    "t": "12-26 00:00",    "used": 3.57,    "limit": 12.55,    "rss": 2.87  },  {    "t": "12-26 03:00",    "used": 3.54,    "limit": 12.55,    "rss": 2.91  },  {    "t": "12-26 06:00",    "used": 3.59,    "limit": 12.55,    "rss": 2.86  },  {    "t": "12-26 09:00",    "used": 3.54,    "limit": 12.55,    "rss": 2.92  },  {    "t": "12-26 12:00",    "used": 3.53,    "limit": 12.55,    "rss": 2.91  },  {    "t": "12-26 15:00",    "used": 3.32,    "limit": 12.55,    "rss": 2.88  },  {    "t": "12-26 18:00",    "used": 3.51,    "limit": 12.55,    "rss": 2.84  },  {    "t": "12-26 21:00",    "used": 3.44,    "limit": 12.55,    "rss": 2.82  },  {    "t": "12-27 00:00",    "used": 3.42,    "limit": 12.55,    "rss": 2.77  },  {    "t": "12-27 03:00",    "used": 3.46,    "limit": 12.55,    "rss": 2.82  },  {    "t": "12-27 06:00",    "used": 3.4,    "limit": 12.55,    "rss": 2.73  },  {    "t": "12-27 09:00",    "used": 3.48,    "limit": 12.55,    "rss": 2.81  },  {    "t": "12-27 12:00",    "used": 3.44,    "limit": 12.55,    "rss": 2.91  },  {    "t": "12-27 15:00",    "used": 3.54,    "limit": 12.55,    "rss": 2.78  },  {    "t": "12-27 18:00",    "used": 3.37,    "limit": 12.55,    "rss": 2.81  },  {    "t": "12-27 21:00",    "used": 3.45,    "limit": 12.55,    "rss": 2.85  },  {    "t": "12-28 00:00",    "used": 3.47,    "limit": 12.55,    "rss": 2.81  },  {    "t": "12-28 03:00",    "used": 3.51,    "limit": 12.55,    "rss": 2.8  },  {    "t": "12-28 06:00",    "used": 3.5,    "limit": 12.55,    "rss": 2.81  },  {    "t": "12-28 09:00",    "used": 3.56,    "limit": 12.55,    "rss": 2.79  },  {    "t": "12-28 12:00",    "used": 3.49,    "limit": 12.55,    "rss": 2.84  },  {    "t": "12-28 15:00",    "used": 3.51,    "limit": 12.55,    "rss": 3.05  },  {    "t": "12-28 18:00",    "used": 3.65,    "limit": 12.55,    "rss": 2.89  },  {    "t": "12-28 21:00",    "used": 3.61,    "limit": 12.55,    "rss": 2.96  },  {    "t": "12-29 00:00",    "used": 3.6,    "limit": 12.55,    "rss": 2.87  },  {    "t": "12-29 03:00",    "used": 3.71,    "limit": 12.55,    "rss": 2.97  },  {    "t": "12-29 06:00",    "used": 3.75,    "limit": 12.55,    "rss": 3.04  },  {    "t": "12-29 09:00",    "used": 3.71,    "limit": 12.55,    "rss": 3  },  {    "t": "12-29 12:00",    "used": 3.71,    "limit": 12.55,    "rss": 3.02  },  {    "t": "12-29 15:00",    "used": 3.36,    "limit": 8.33,    "rss": 2.79  },  {    "t": "12-29 18:00",    "used": 3.61,    "limit": 8.33,    "rss": 2.93  },  {    "t": "12-29 21:00",    "used": 3.65,    "limit": 8.33,    "rss": 2.85  },  {    "t": "12-30 00:00",    "used": 3.62,    "limit": 8.33,    "rss": 2.92  },  {    "t": "12-30 03:00",    "used": 3.73,    "limit": 8.33,    "rss": 3.06  },  {    "t": "12-30 06:00",    "used": 3.62,    "limit": 8.33,    "rss": 2.88  },  {    "t": "12-30 09:00",    "used": 3.83,    "limit": 8.33,    "rss": 3.1  },  {    "t": "12-30 12:00",    "used": 3.74,    "limit": 8.33,    "rss": 2.9  },  {    "t": "12-30 15:00",    "used": 3.83,    "limit": 8.33,    "rss": 2.9  },  {    "t": "12-30 18:00",    "used": 3.73,    "limit": 8.33,    "rss": 2.97  },  {    "t": "12-30 21:00",    "used": 3.73,    "limit": 8.33,    "rss": 2.94  },  {    "t": "12-31 00:00",    "used": 4.01,    "limit": 8.33,    "rss": 3.09  },  {    "t": "12-31 03:00",    "used": 3.64,    "limit": 8.33,    "rss": 2.84  },  {    "t": "12-31 06:00",    "used": 3.78,    "limit": 8.33,    "rss": 2.98  },  {    "t": "12-31 09:00",    "used": 3.91,    "limit": 8.33,    "rss": 3.01  },  {    "t": "12-31 12:00",    "used": 3.81,    "limit": 8.33,    "rss": 2.98  },  {    "t": "12-31 15:00",    "used": 3.75,    "limit": 8.33,    "rss": 2.96  },  {    "t": "12-31 18:00",    "used": 3.91,    "limit": 8.33,    "rss": 3.01  },  {    "t": "12-31 21:00",    "used": 3.83,    "limit": 8.33,    "rss": 2.96  },  {    "t": "01-01 00:00",    "used": 4.06,    "limit": 8.33,    "rss": 2.98  },  {    "t": "01-01 03:00",    "used": 3.94,    "limit": 8.33,    "rss": 3.01  },  {    "t": "01-01 06:00",    "used": 3.92,    "limit": 8.33,    "rss": 3.11  },  {    "t": "01-01 09:00",    "used": 3.97,    "limit": 8.33,    "rss": 3.03  },  {    "t": "01-01 12:00",    "used": 3.88,    "limit": 8.33,    "rss": 2.99  },  {    "t": "01-01 15:00",    "used": 3.98,    "limit": 8.33,    "rss": 3.06  },  {    "t": "01-01 18:00",    "used": 4,    "limit": 8.33,    "rss": 3.03  },  {    "t": "01-01 21:00",    "used": 4,    "limit": 8.33,    "rss": 3.04  },  {    "t": "01-02 00:00",    "used": 4.07,    "limit": 8.33,    "rss": 3.2  },  {    "t": "01-02 03:00",    "used": 4.07,    "limit": 8.33,    "rss": 3.18  }];
+const LH = [  {    "t": "12-26 00:00",    "a": 30,    "b": 35,    "base": 125  },  {    "t": "12-26 02:00",    "a": 27,    "b": 37,    "base": 125  },  {    "t": "12-26 04:00",    "a": 26,    "b": 34,    "base": 125  },  {    "t": "12-26 06:00",    "a": 27,    "b": 37,    "base": 125  },  {    "t": "12-26 08:00",    "a": 26,    "b": 32,    "base": 125  },  {    "t": "12-26 10:00",    "a": 28,    "b": 35,    "base": 125  },  {    "t": "12-26 12:00",    "a": 28,    "b": 36,    "base": 125  },  {    "t": "12-26 14:00",    "a": 37,    "b": 51,    "base": 125  },  {    "t": "12-26 16:00",    "a": 26,    "b": 35,    "base": 125  },  {    "t": "12-26 18:00",    "a": 26,    "b": 34,    "base": 125  },  {    "t": "12-26 20:00",    "a": 28,    "b": 37,    "base": 125  },  {    "t": "12-26 22:00",    "a": 28,    "b": 38,    "base": 125  },  {    "t": "12-27 00:00",    "a": 27,    "b": 36,    "base": 125  },  {    "t": "12-27 02:00",    "a": 26,    "b": 37,    "base": 125  },  {    "t": "12-27 04:00",    "a": 23,    "b": 33,    "base": 125  },  {    "t": "12-27 06:00",    "a": 27,    "b": 35,    "base": 125  },  {    "t": "12-27 08:00",    "a": 27,    "b": 34,    "base": 125  },  {    "t": "12-27 10:00",    "a": 28,    "b": 35,    "base": 125  },  {    "t": "12-27 12:00",    "a": 23,    "b": 33,    "base": 125  },  {    "t": "12-27 14:00",    "a": 28,    "b": 36,    "base": 125  },  {    "t": "12-27 16:00",    "a": 25,    "b": 35,    "base": 125  },  {    "t": "12-27 18:00",    "a": 26,    "b": 36,    "base": 125  },  {    "t": "12-27 20:00",    "a": 23,    "b": 30,    "base": 125  },  {    "t": "12-27 22:00",    "a": 27,    "b": 35,    "base": 125  },  {    "t": "12-28 00:00",    "a": 26,    "b": 35,    "base": 125  },  {    "t": "12-28 02:00",    "a": 27,    "b": 37,    "base": 125  },  {    "t": "12-28 04:00",    "a": 27,    "b": 37,    "base": 125  },  {    "t": "12-28 06:00",    "a": 26,    "b": 35,    "base": 125  },  {    "t": "12-28 08:00",    "a": 28,    "b": 36,    "base": 125  },  {    "t": "12-28 10:00",    "a": 33,    "b": 40,    "base": 125  },  {    "t": "12-28 12:00",    "a": 34,    "b": 42,    "base": 125  },  {    "t": "12-28 14:00",    "a": 32,    "b": 43,    "base": 125  },  {    "t": "12-28 16:00",    "a": 37,    "b": 46,    "base": 125  },  {    "t": "12-28 18:00",    "a": 46,    "b": 57,    "base": 125  },  {    "t": "12-28 20:00",    "a": 37,    "b": 45,    "base": 125  },  {    "t": "12-28 22:00",    "a": 36,    "b": 48,    "base": 125  },  {    "t": "12-29 00:00",    "a": 35,    "b": 45,    "base": 125  },  {    "t": "12-29 02:00",    "a": 23,    "b": 30,    "base": 125  },  {    "t": "12-29 04:00",    "a": 26,    "b": 34,    "base": 125  },  {    "t": "12-29 06:00",    "a": 27,    "b": 31,    "base": 125  },  {    "t": "12-29 08:00",    "a": 29,    "b": 33,    "base": 125  },  {    "t": "12-29 10:00",    "a": 25,    "b": 36,    "base": 125  },  {    "t": "12-29 12:00",    "a": 27,    "b": 35,    "base": 125  },  {    "t": "12-29 14:00",    "a": 42,    "b": 58,    "base": 125  },  {    "t": "12-29 16:00",    "a": 35,    "b": 48,    "base": 125  },  {    "t": "12-29 18:00",    "a": 38,    "b": 56,    "base": 125  },  {    "t": "12-29 20:00",    "a": 30,    "b": 38,    "base": 125  },  {    "t": "12-29 22:00",    "a": 32,    "b": 39,    "base": 125  },  {    "t": "12-30 00:00",    "a": 24,    "b": 27,    "base": 125  },  {    "t": "12-30 02:00",    "a": 18,    "b": 24,    "base": 125  },  {    "t": "12-30 04:00",    "a": 20,    "b": 26,    "base": 125  },  {    "t": "12-30 06:00",    "a": 21,    "b": 25,    "base": 125  },  {    "t": "12-30 08:00",    "a": 18,    "b": 26,    "base": 125  },  {    "t": "12-30 10:00",    "a": 17,    "b": 27,    "base": 125  },  {    "t": "12-30 12:00",    "a": 15,    "b": 22,    "base": 125  },  {    "t": "12-30 14:00",    "a": 19,    "b": 25,    "base": 125  },  {    "t": "12-30 16:00",    "a": 34,    "b": 41,    "base": 125  },  {    "t": "12-30 18:00",    "a": 24,    "b": 32,    "base": 125  },  {    "t": "12-30 20:00",    "a": 23,    "b": 34,    "base": 125  },  {    "t": "12-30 22:00",    "a": 46,    "b": 57,    "base": 125  },  {    "t": "12-31 00:00",    "a": 19,    "b": 27,    "base": 125  },  {    "t": "12-31 02:00",    "a": 12,    "b": 19,    "base": 125  },  {    "t": "12-31 04:00",    "a": 13,    "b": 19,    "base": 125  },  {    "t": "12-31 06:00",    "a": 17,    "b": 24,    "base": 125  },  {    "t": "12-31 08:00",    "a": 18,    "b": 25,    "base": 125  },  {    "t": "12-31 10:00",    "a": 22,    "b": 30,    "base": 125  },  {    "t": "12-31 12:00",    "a": 18,    "b": 22,    "base": 125  },  {    "t": "12-31 14:00",    "a": 22,    "b": 34,    "base": 125  },  {    "t": "12-31 16:00",    "a": 14,    "b": 21,    "base": 125  },  {    "t": "12-31 18:00",    "a": 28,    "b": 37,    "base": 125  },  {    "t": "12-31 20:00",    "a": 20,    "b": 29,    "base": 125  },  {    "t": "12-31 22:00",    "a": 15,    "b": 22,    "base": 125  },  {    "t": "01-01 00:00",    "a": 11,    "b": 15,    "base": 125  },  {    "t": "01-01 02:00",    "a": 11,    "b": 19,    "base": 125  },  {    "t": "01-01 04:00",    "a": 14,    "b": 21,    "base": 125  },  {    "t": "01-01 06:00",    "a": 14,    "b": 20,    "base": 125  },  {    "t": "01-01 08:00",    "a": 11,    "b": 23,    "base": 125  },  {    "t": "01-01 10:00",    "a": 10,    "b": 17,    "base": 125  },  {    "t": "01-01 12:00",    "a": 15,    "b": 20,    "base": 125  },  {    "t": "01-01 14:00",    "a": 10,    "b": 16,    "base": 125  },  {    "t": "01-01 16:00",    "a": 14,    "b": 19,    "base": 125  },  {    "t": "01-01 18:00",    "a": 12,    "b": 18,    "base": 125  },  {    "t": "01-01 20:00",    "a": 15,    "b": 23,    "base": 125  },  {    "t": "01-01 22:00",    "a": 6,    "b": 11,    "base": 125  },  {    "t": "01-02 00:00",    "a": 21,    "b": 23,    "base": 125  },  {    "t": "01-02 02:00",    "a": 21,    "b": 14,    "base": 125  },  {    "t": "01-02 04:00",    "a": 24,    "b": 17,    "base": 125  }];
+</script>
+<script>
+const { createElement: h, useState } = React;
+const html = htm.bind(h);
+const R = Recharts;
+const c = (n) => `hsl(var(--chart-${n}))`;
+const usd = (v) => `$${Number(v).toFixed(2)}`;
+
+const savings = [
+  { name: "Longhand API → shared-cpu-2x", v: 41.62 },
+  { name: "Core 12 GB → 8 GB", v: 25.38 },
+  { name: "Embedder stops when idle", v: 11.38 },
+  { name: "Ready Play Days API stops when idle", v: 6.48 },
+  { name: "thaw-651 + mantiscrab destroyed", v: 4.63 },
+];
+const byOrg = [
+  { org: "allsource", before: 100.41, now: 63.65 },
+  { org: "longhand", before: 72.14, now: 30.52 },
+  { org: "jbt-fit", before: 20.23, now: 20.23 },
+  { org: "personal", before: 6.48, now: 0 },
+  { org: "mantiscrab", before: 1.94, now: 0 },
+  { org: "thaw-651", before: 1.94, now: 0 },
+];
+const trend = [
+  { d: "11-08", v: 144.87 }, { d: "11-28", v: 127.68 }, { d: "12-04", v: 126.18 },
+  { d: "12-08", v: 100.80 }, { d: "12-12", v: 96.77 }, { d: "12-29", v: 108.31 },
+  { d: "01-02", v: 71.54 },
+];
+
+function Tip({ active, payload, label, fmt, names }) {
+  if (!active || !payload || !payload.length) return null;
+  return html`<div class="tip">
+    <div class="font-medium mb-1">${label}</div>
+    ${payload.filter(p => p.value != null).map(p => html`<div class="flex items-center justify-between gap-4">
+      <span><span class="dot" style=${{ background: p.color }}></span>${(names && names[p.dataKey]) || p.name}</span>
+      <span class="font-mono tabular-nums">${fmt ? fmt(p.value) : p.value}</span></div>`)}
+  </div>`;
+}
+
+function Legend({ items }) {
+  return html`<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs muted mt-2">
+    ${items.map(([label, color]) => html`<span><span class="dot" style=${{ background: color }}></span>${label}</span>`)}
+  </div>`;
+}
+
+function Card({ title, desc, children }) {
+  return html`<section class="card p-5">
+    <h2 class="font-semibold leading-none tracking-tight">${title}</h2>
+    ${desc && html`<p class="text-sm muted mt-1.5">${desc}</p>`}
+    <div class="mt-4">${children}</div>
+  </section>`;
+}
+
+function Kpi({ label, value, sub }) {
+  return html`<div class="card p-4">
+    <div class="text-xs muted">${label}</div>
+    <div class="text-2xl font-semibold tabular-nums mt-1">${value}</div>
+    ${sub && html`<div class="text-xs muted mt-1">${sub}</div>`}
+  </div>`;
+}
+
+function SavingsChart() {
+  return html`<div style=${{ height: 220 }}>
+    <${R.ResponsiveContainer} width="100%" height="100%">
+      <${R.BarChart} data=${savings} layout="vertical" margin=${{ left: 8, right: 48 }}>
+        <${R.CartesianGrid} horizontal=${false} />
+        <${R.XAxis} type="number" tickFormatter=${v => "$" + v} tickLine=${false} axisLine=${false} />
+        <${R.YAxis} type="category" dataKey="name" width=${150} tickLine=${false} axisLine=${false} />
+        <${R.Tooltip} cursor=${{ fill: "hsl(var(--muted))" }} content=${html`<${Tip} fmt=${v => usd(v) + "/mo"} names=${{ v: "Saved" }} />`} />
+        <${R.Bar} isAnimationActive=${false} dataKey="v" fill=${c(2)} radius=${[0, 4, 4, 0]}>
+          <${R.LabelList} dataKey="v" position="right" formatter=${usd} className="recharts-text" />
+        </${R.Bar}>
+      </${R.BarChart}>
+    </${R.ResponsiveContainer}>
+  </div>`;
+}
+
+function OrgChart() {
+  return html`<div style=${{ height: 260 }}>
+    <${R.ResponsiveContainer} width="100%" height="100%">
+      <${R.BarChart} data=${byOrg} margin=${{ left: -8 }}>
+        <${R.CartesianGrid} vertical=${false} />
+        <${R.XAxis} dataKey="org" tickLine=${false} axisLine=${false} interval=${0} angle=${-20} textAnchor="end" height=${44} />
+        <${R.YAxis} tickFormatter=${v => "$" + v} tickLine=${false} axisLine=${false} />
+        <${R.Tooltip} cursor=${{ fill: "hsl(var(--muted))" }} content=${html`<${Tip} fmt=${usd} names=${{ before: "12-29, before", now: "01-02" }} />`} />
+        <${R.Bar} isAnimationActive=${false} dataKey="before" fill=${c(1)} radius=${[4, 4, 0, 0]} />
+        <${R.Bar} isAnimationActive=${false} dataKey="now" fill=${c(2)} radius=${[4, 4, 0, 0]} />
+      </${R.BarChart}>
+    </${R.ResponsiveContainer}>
+  </div>
+  <${Legend} items=${[["12-29, before the cuts", c(1)], ["01-02", c(2)]]} />`;
+}
+
+function TrendChart() {
+  return html`<div style=${{ height: 240 }}>
+    <${R.ResponsiveContainer} width="100%" height="100%">
+      <${R.AreaChart} data=${trend} margin=${{ left: -8, right: 12 }}>
+        <defs><linearGradient id="gt" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="5%" stop-color=${c(1)} stop-opacity="0.35" />
+          <stop offset="95%" stop-color=${c(1)} stop-opacity="0.02" />
+        </linearGradient></defs>
+        <${R.CartesianGrid} vertical=${false} />
+        <${R.XAxis} dataKey="d" tickLine=${false} axisLine=${false} />
+        <${R.YAxis} tickFormatter=${v => "$" + v} tickLine=${false} axisLine=${false} domain=${[0, 160]} />
+        <${R.Tooltip} content=${html`<${Tip} fmt=${v => usd(v) + "/mo"} names=${{ v: "AllSource" }} />`} />
+        <${R.Area} isAnimationActive=${false} type="monotone" dataKey="v" stroke=${c(1)} strokeWidth=${2} fill="url(#gt)" dot=${{ r: 3, fill: c(1) }} />
+      </${R.AreaChart}>
+    </${R.ResponsiveContainer}>
+  </div>`;
+}
+
+function CoreChart() {
+  const data = CORE.map(p => ({ ...p, rss: p.rss > 0 ? p.rss : null }));
+  return html`<div style=${{ height: 280 }}>
+    <${R.ResponsiveContainer} width="100%" height="100%">
+      <${R.ComposedChart} data=${data} margin=${{ left: -8, right: 12 }}>
+        <defs><linearGradient id="gu" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="5%" stop-color=${c(2)} stop-opacity="0.4" />
+          <stop offset="95%" stop-color=${c(2)} stop-opacity="0.03" />
+        </linearGradient></defs>
+        <${R.CartesianGrid} vertical=${false} />
+        <${R.XAxis} dataKey="t" tickLine=${false} axisLine=${false} minTickGap=${40} />
+        <${R.YAxis} unit=" GB" tickLine=${false} axisLine=${false} domain=${[0, 14]} />
+        <${R.Tooltip} content=${html`<${Tip} fmt=${v => v.toFixed(2) + " GB"} names=${{ limit: "Machine memory", used: "Used", rss: "Core RSS" }} />`} />
+        <${R.ReferenceLine} x="12-29 15:00" stroke=${c(3)} strokeDasharray="4 4" label=${{ value: "8 GB", position: "insideTopRight", className: "recharts-text" }} />
+        <${R.Line} isAnimationActive=${false} type="stepAfter" dataKey="limit" stroke=${c(1)} strokeWidth=${2} dot=${false} />
+        <${R.Area} isAnimationActive=${false} type="monotone" dataKey="used" stroke=${c(2)} strokeWidth=${2} fill="url(#gu)" />
+        <${R.Line} isAnimationActive=${false} type="monotone" dataKey="rss" stroke=${c(4)} strokeWidth=${1.5} dot=${false} connectNulls=${false} />
+      </${R.ComposedChart}>
+    </${R.ResponsiveContainer}>
+  </div>
+  <${Legend} items=${[["Machine memory", c(1)], ["Used (total − available)", c(2)], ["Core process RSS", c(4)]]} />`;
+}
+
+function LonghandChart() {
+  return html`<div style=${{ height: 280 }}>
+    <${R.ResponsiveContainer} width="100%" height="100%">
+      <${R.LineChart} data=${LH} margin=${{ left: -8, right: 12 }}>
+        <${R.CartesianGrid} vertical=${false} />
+        <${R.XAxis} dataKey="t" tickLine=${false} axisLine=${false} minTickGap=${40} />
+        <${R.YAxis} unit="m" tickLine=${false} axisLine=${false} domain=${[0, 140]} />
+        <${R.Tooltip} content=${html`<${Tip} fmt=${v => v + " millicores"} names=${{ a: "891ed0ef411758", b: "8dd714ceee0038", base: "shared-cpu-2x guarantee" }} />`} />
+        <${R.ReferenceLine} x="12-30 04:00" stroke=${c(3)} strokeDasharray="4 4" label=${{ value: "shared-cpu-2x", position: "insideTopRight", className: "recharts-text" }} />
+        <${R.Line} isAnimationActive=${false} type="monotone" dataKey="a" stroke=${c(1)} strokeWidth=${1.5} dot=${false} />
+        <${R.Line} isAnimationActive=${false} type="monotone" dataKey="b" stroke=${c(2)} strokeWidth=${1.5} dot=${false} />
+        <${R.Line} isAnimationActive=${false} type="monotone" dataKey="base" stroke=${c(5)} strokeWidth=${2} strokeDasharray="6 4" dot=${false} />
+      </${R.LineChart}>
+    </${R.ResponsiveContainer}>
+  </div>
+  <${Legend} items=${[["891ed0ef411758", c(1)], ["8dd714ceee0038", c(2)], ["shared-cpu-2x guarantee (125m)", c(5)]]} />`;
+}
+
+const changes = [
+  ["12-29 14:37", "allsource-embed", "Flycast IP, private service on 8080 that stops when idle, no public IP", "11.38"],
+  ["12-29 14:39", "allsource-core", "shared-cpu-6x 12 GB → shared-cpu-4x 8 GB; embed endpoint on allsource-embed.flycast", "25.38"],
+  ["12-29 14:45", "ready-play-days-api-preview", "autostop, min_machines_running = 0 (wolven-tech/ready-play-days#142)", "6.48"],
+  ["12-29 14:45", "talk-run-card-uk", "web, app, www on Cloudflare Workers (#41); talk-run-card-uk-app destroyed", "rootfs"],
+  ["12-29 14:47", "edit-scope-ledger-uk", "web, app, www on Cloudflare Workers (#63); web and app apps destroyed", "rootfs"],
+  ["12-29 18:02", "jbt-fit-api", "stray stopped video machine 48ee602a035758 destroyed", "rootfs"],
+  ["12-30 03:10", "longhand-control-plane-api", "all four app machines performance-1x → shared-cpu-2x 2 GB (technical-leaders/longhand#2408)", "41.62"],
+  ["12-29 → 01-02", "8 more personal apps", "chargewindow-mobile, -web, logo-handoff-card-uk-app, -web, reefdose-card, solarquote-check-uk-web, talk-run-card-uk-web, viewing-ledger-uk-web destroyed outside this work; all were suspended", "rootfs"],
+  ["01-02 04:50", "thaw-651 org", "thaw-db (Postgres, 1 GB volume) and thaw-api destroyed; owner: unused", "2.09"],
+  ["01-02 05:00", "mantiscrab org", "all 11 mantis-crab apps and their 4 GB of volumes destroyed; owner: unused. Recovery kit in mantis-crab/monorepo-v1; the pincer memory volume is not recoverable", "2.54"],
+];
+
+const floor = [
+  ["allsource-core", "1 × shared-4x 8 GB", "50.76", "Core; 10 GB volume"],
+  ["longhand-control-plane-api app", "2 × shared-2x 2 GB, min 2", "22.76", "queue reads need two warm machines"],
+  ["jbt-fit-api video", "1 × shared-2x 2 GB ams", "12.96", "always-on by jbt-fit ADR-017"],
+  ["jbt-fit-api app", "2 × shared-1x 512 MB ams, min 2", "7.27", ""],
+  ["allsource-control-plane", "2 × shared-1x 256 MB", "3.88", "16.7M edge requests a week on 12-29"],
+  ["allsource-query", "1 × shared-1x 512 MB, min 1", "3.19", ""],
+  ["7 × 256 MB singletons", "auth, prime, bandwidth-alerts, longhand-web, -admin, -legitscript-mcp, Longhand cron", "13.58", "$1.94 each"],
+  ["Volumes", "24 GB, none unattached", "3.60", "$0.15/GB"],
+];
+
+const levers = [
+  ["jbt-fit video worker started on demand", "up to 12.96", "sand", "Longhand already does this for transcribe: its cron starts the machine through the Machines API and the machine exits when idle. ADR-017 would need amending."],
+  ["Core 8 GB → 6 GB", "about 12.00", "sand", "Peak since the cut is 4.08 GB used, 3.15 GiB RSS, but only over a holiday week. Wait for a working week at 8 GB."],
+  ["jbt-fit-api app min 2 → 1", "3.64", "water", "Its fly.toml keeps min 2; the reason was not read for this report."],
+  ["Longhand's two spare stopped app machines", "rootfs only", "rock", "82d1d71f5091e8, d891d150f57268 are above min_machines_running = 2."],
+];
+
+function Table({ head, rows, num }) {
+  return html`<div class="overflow-x-auto -mx-1"><table>
+    <thead><tr>${head.map((x, i) => html`<th class=${num && num.includes(i) ? "num" : ""}>${x}</th>`)}</tr></thead>
+    <tbody>${rows.map(r => html`<tr>${r.map((x, i) => html`<td class=${num && num.includes(i) ? "num" : ""}>${x}</td>`)}</tr>`)}</tbody>
+  </table></div>`;
+}
+
+function App() {
+  return html`<main class="max-w-5xl mx-auto px-4 py-8 space-y-6">
+    <header class="space-y-2">
+      <div class="text-xs muted">all-source · docs/reports · 2027-01-02</div>
+      <h1 class="text-3xl font-semibold tracking-tight">Fly cost cutting</h1>
+      <p class="muted max-w-3xl">The always-on Fly floor went from about <b>$207.49</b> to about <b>$118.00</b> a month at list price (−$89.49, −43%, about $1,074 a year). Most of it comes from Longhand's API on shared CPU, Core at 8 GB, and the embedder and Ready Play Days' API stopping when idle; the thaw-651 and mantiscrab orgs are now empty. Nothing
+        measured since the cuts shows a capacity problem. Every measurement after the cuts falls in a holiday week.</p>
+    </header>
+
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <${Kpi} label="Always-on floor" value="$118.00" sub="from $207.49 on 12-29" />
+      <${Kpi} label="Saved per month" value="$89.49" sub="−43% · ≈ $1,074 a year" />
+      <${Kpi} label="Fly apps" value="58" sub="from 82 on 12-29" />
+      <${Kpi} label="AllSource (report series)" value="$71.54" sub="from $144.87 on 11-08" />
+    </div>
+
+    <div class="grid md:grid-cols-2 gap-6">
+      <${Card} title="Savings by change" desc="Per month at list price. Cloudflare moves and app deletions save root filesystem only.">
+        <${SavingsChart} />
+      </${Card}>
+      <${Card} title="Always-on floor by org" desc="Compute only, per month. Volumes ($4.35 → $3.60) are left out.">
+        <${OrgChart} />
+      </${Card}>
+    </div>
+
+    <${Card} title="AllSource monthly bill, report by report" desc="Headline figure of each infra-costs report. 12-29 is the figure before that day's cuts; 01-02 is 12-29 minus the Core and embedder savings.">
+      <${TrendChart} />
+    </${Card}>
+
+    <${Card} title="Core memory, 12-22 to 01-02" desc="Hourly max, sampled every 3 hours. Core moved to 8 GB at 14:39Z on 12-29.">
+      <${CoreChart} />
+      <div class="grid sm:grid-cols-3 gap-3 mt-4 text-sm">
+        <div><div class="muted text-xs">Peak used since the cut</div><div class="font-semibold tabular-nums">4.08 GB of 8.33</div></div>
+        <div><div class="muted text-xs">Peak RSS since the cut</div><div class="font-semibold tabular-nums">3.15 GiB</div></div>
+        <div><div class="muted text-xs">Hydration refusals 12-22 → 01-02</div><div class="font-semibold tabular-nums">0</div></div>
+      </div>
+      <p class="text-sm muted mt-3">The peak before the cut in this window was 3.82 GB, so usage rose about 0.26 GB after the
+        restart with 4.25 GB still free. The 12-09 burst (7.48 GB during hydration after a resize) has not recurred. Rollback:
+        <code>cpus = 6</code>, <code>memory_mb = 12288</code> in <code>apps/core/fly.toml</code> and a deploy of the same image.</p>
+    </${Card}>
+
+    <${Card} title="Longhand API CPU, 12-26 to 01-02" desc="Busy CPU per app machine (excluding idle and steal), in millicores. Before 12-30 03:10Z each machine had a dedicated core.">
+      <${LonghandChart} />
+      <div class="grid sm:grid-cols-4 gap-3 mt-4 text-sm">
+        <div><div class="muted text-xs">Busy max after switch</div><div class="font-semibold tabular-nums">57m</div></div>
+        <div><div class="muted text-xs">CPU throttle events</div><div class="font-semibold tabular-nums">0</div></div>
+        <div><div class="muted text-xs">Burst balance low point</div><div class="font-semibold tabular-nums">11,252</div></div>
+        <div><div class="muted text-xs">/health in-machine</div><div class="font-semibold tabular-nums">4.0–6.3 ms</div></div>
+      </div>
+      <p class="text-sm muted mt-3">Edge p95 latency rose, but it started rising on 12-28 08:00, while the machines were still
+        dedicated. It tracks a fall in traffic: 758,946 requests in the 2 days to 12-30 03:00Z against 233,820 in the 2 days to
+        01-02 04:00Z, so fast polls make up less of the mix. Median response time moved from 48 ms to 82 ms, and 503s fell from 77
+        to 3 over the same windows. CPU pressure (PSI <code>some avg10</code>) read 0.00 on both machines on 01-02.</p>
+    </${Card}>
+
+    <${Card} title="Changes" desc="Dollar figures per month at list price.">
+      <${Table} head=${["When (Z)", "App", "Change", "Δ $/mo"]} rows=${changes.map(r => [r[0], html`<code>${r[1]}</code>`, r[2], r[3] === "rootfs" ? "rootfs" : "−" + r[3]])} num=${[3]} />
+    </${Card}>
+
+    <${Card} title="What still runs all month" desc="Started machines that cannot stop: no autostop, or counted in min_machines_running. Snapshot 01-02 04:21Z.">
+      <${Table} head=${["App", "Machines", "$/mo", "Note"]} rows=${floor} num=${[2]} />
+      <p class="text-sm muted mt-3">Every app in the <code>personal</code> org now scales to zero. Machines that happened to be
+        awake at snapshot time (aplaceahead, worthwake, saved-ledger, huddleboard, ready-play-days-preview)
+        are not counted.</p>
+    </${Card}>
+
+    <${Card} title="Remaining levers" desc="Tier: rock = shape known, sand = needs shaping first, water = unmapped.">
+      <${Table} head=${["Lever", "$/mo", "Tier", "What it takes"]} rows=${levers} num=${[1]} />
+      <p class="text-sm muted mt-3">Not levers: egress (27.7 GB a week, about $2.40 a month), allsource-control-plane (16.7M
+        requests a week), longhand-legitscript-mcp (static egress IP needs one always-on machine).</p>
+    </${Card}>
+
+    <div class="grid md:grid-cols-2 gap-6">
+      <${Card} title="Checks still open">
+        <ul class="text-sm space-y-2 list-disc pl-5">
+          <li>Core at 8 GB through a working week: memory and <code>allsource_hydration_refusals_total</code>.</li>
+          <li>Longhand on shared-cpu-2x with desktops polling on a working day: throttle, burst balance, and the desktop's
+            <code>queue_pull_failed</code> events with <code>error_kind = "network_timeout"</code>.</li>
+          <li>A real sign-in through <code>app.editscopeledger.com</code> since its Fly app was destroyed.</li>
+        </ul>
+      </${Card}>
+      <${Card} title="Not checked">
+        <ul class="text-sm space-y-2 list-disc pl-5">
+          <li>The Fly invoice. Every figure is list price × what runs.</li>
+          <li>Cloudflare's bill for the new Workers.</li>
+          <li>The desktop's <code>queue_pull_failed</code> events.</li>
+          <li>ams list prices; ams and lhr use lhr's 1.139 × iad.</li>
+          <li>Who destroyed the 8 suspended personal apps after 12-29.</li>
+        </ul>
+      </${Card}>
+    </div>
+
+    <${Card} title="Method">
+      <div class="text-sm space-y-2">
+        <p><b>Inventory:</b> <code>fly apps list --json</code>, then <code>fly machines list --json</code> and
+          <code>fly volumes list --json</code> for each of the 71 apps, 2027-01-02 04:21Z; 13 of them were destroyed afterwards (see Changes). The 12-29 figures come from the same
+          commands run 2026-12-29 14:00Z.</p>
+        <p><b>Prices (iad, per month):</b> shared CPU $1.94 per vCPU with 256 MB each, plus $5.00 per extra GB, which matches
+          Fly's list prices for 256 MB, 512 MB, 1 GB, 2 GB and shared-cpu-2x 2 GB. Core keeps the 12-08 report's convention
+          ($0.69 per shared vCPU + $6.00/GB), so the report series stays comparable. performance-1x 2 GB about $32. lhr and ams ×
+          1.139. Volumes $0.15/GB. A started machine that cannot stop is billed all month. Stopped or suspended machines count as $0
+          apart from their root filesystem.</p>
+        <p><b>Metrics:</b> Fly managed Prometheus per org, with one-hour read-only org tokens:
+          <code>fly_instance_memory_mem_total − mem_available</code>, <code>allsource_process_resident_bytes</code>,
+          <code>allsource_hydration_refusals_total</code>, <code>te_embed_count</code>, <code>fly_instance_cpu</code>,
+          <code>fly_instance_cpu_throttle</code>, <code>fly_instance_cpu_balance</code>,
+          <code>fly_edge_http_response_time_seconds</code>, <code>fly_edge_http_responses_count</code>. In-machine
+          <code>/health</code> was timed over bash <code>/dev/tcp</code> through <code>fly ssh console</code>.</p>
+        <p><b>Earlier reports:</b> <a class="underline" href="2026-12-29-infra-costs-status.md">2026-12-29</a>,
+          <a class="underline" href="2026-12-12-infra-costs-status.md">2026-12-12</a>,
+          <a class="underline" href="2026-12-08-infra-costs-status.md">2026-12-08</a>,
+          <a class="underline" href="2026-12-04-infra-costs-status.md">2026-12-04</a>,
+          <a class="underline" href="2026-11-28-infra-costs-status.html">2026-11-28</a>,
+          <a class="underline" href="2026-11-08-infra-costs-status.html">2026-11-08</a>.</p>
+      </div>
+    </${Card}>
+  </main>`;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(html`<${App} />`);
+</script>
+</body>
+</html>
